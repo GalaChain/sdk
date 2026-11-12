@@ -37,5 +37,7 @@ export function signPlain(
   const key = normalizePrivateKey(privateKey);
   const signature = signatures.getSignature(payload, key);
   const signed = { ...payload, signature };
-  return Object.assign(signed, { serialize: () => serialize(signed) });
+  // Serialize the plain signed data directly instead of dispatching back
+  // through the returned object's own serialize method, which would recurse.
+  return Object.assign({ ...signed }, { serialize: () => serialize(signed) });
 }

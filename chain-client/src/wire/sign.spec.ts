@@ -15,6 +15,7 @@
 import { signatures } from "@gala-chain/api";
 
 import { genKeyPair } from "../generic/keys";
+import { serialize } from "./serialize";
 import { signPlain } from "./sign";
 
 describe("signPlain", () => {
@@ -59,5 +60,31 @@ describe("signPlain", () => {
     // Then
     const transported = asTransported(dto, signed.signature as string);
     expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
+  });
+
+  it("should serialize the returned DTO through the transport serializer", () => {
+    // Given
+    const { privateKey } = genKeyPair();
+    const dto = { user: "client|alice", quantity: "1", uniqueKey: "key-1" };
+    const signed = signPlain(dto, privateKey);
+
+    // When
+    const wire = serialize(signed);
+
+    // Then
+    expect(JSON.parse(wire)).toEqual({ ...dto, signature: signed.signature });
+  });
+
+  it("should serialize the returned DTO through its own serialize method", () => {
+    // Given
+    const { privateKey } = genKeyPair();
+    const dto = { user: "client|alice", quantity: "1", uniqueKey: "key-1" };
+    const signed = signPlain(dto, privateKey);
+
+    // When
+    const wire = signed.serialize();
+
+    // Then
+    expect(JSON.parse(wire)).toEqual({ ...dto, signature: signed.signature });
   });
 });
