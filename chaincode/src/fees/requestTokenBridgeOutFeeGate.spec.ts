@@ -15,11 +15,13 @@
 import {
   ChainId,
   ExpiredError,
+  FeeExemption,
   OracleBridgeFeeAssertion,
   OracleBridgeFeeAssertionDto,
   OracleDefinition,
   UnauthorizedError,
   ValidationFailedError,
+  createValidChainObject,
   createValidSubmitDTO
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
@@ -156,6 +158,33 @@ describe("requestTokenBridgeOutFeeGate", () => {
     const { getWrites, runGate } = await run([oracle.identityKey], oracle.identityKey, oracle.privateKey, 0);
 
     await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("does not meter or charge an exempt caller when the oracle is defined", async () => {
+    // Given a defined bridge oracle and an exemption for the calling user
+    const oracleDefinition = new OracleDefinition();
+    oracleDefinition.name = KnownOracles.Bridge;
+    oracleDefinition.authorities = [oracle.identityKey];
+    const exemption = await createValidChainObject(FeeExemption, { user: oracle.identityKey });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(oracle)
+      .registeredUsers(oracle)
+      .savedState(oracleDefinition, exemption);
+
+    const assertion = await feeAssertion(oracle.identityKey, oracle.privateKey, ctx.txUnixTime);
+
+    // When
+    await requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+    await ctx.stub.flushWrites();
+
+    // Then no usage, payment, or assertion record is written
     expect(getWrites()).toEqual({});
   });
 

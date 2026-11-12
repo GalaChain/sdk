@@ -37,6 +37,31 @@ export interface GalaFeeGateParams {
 }
 
 /**
+ * Checks whether the given user is exempt from paying the provided fee code.
+ * An exemption with no `limitedTo` list covers every fee code; otherwise it
+ * only covers the listed codes.
+ */
+export async function isFeeExempt(ctx: GalaChainContext, user: string, feeCode: string): Promise<boolean> {
+  const exemption: FeeExemption | ChainError = await getObjectByKey(
+    ctx,
+    FeeExemption,
+    FeeExemption.getCompositeKeyFromParts(FeeExemption.INDEX_KEY, [user])
+  ).catch((e) => ChainError.from(e));
+
+  if (exemption instanceof ChainError && exemption.code !== ErrorCode.NOT_FOUND) {
+    throw exemption;
+  }
+
+  if (exemption instanceof FeeExemption) {
+    if (exemption.limitedTo === undefined || exemption.limitedTo?.includes(feeCode)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * A standardized, pre-defined Fee Gate designed to work with `FeeUsageThreshold`,
  * `FeeCodeDefinition`, and `FeeCodeDefintion.FeeAccelerationRateType` schemes to
  * increase fees for heavy, abusive, or denial-of-service level usage by individual
@@ -50,21 +75,9 @@ export interface GalaFeeGateParams {
 export async function galaFeeGate(ctx: GalaChainContext, data: GalaFeeGateParams) {
   const user = data.activeUser ?? ctx.callingUser;
 
-  const exemption: FeeExemption | ChainError = await getObjectByKey(
-    ctx,
-    FeeExemption,
-    FeeExemption.getCompositeKeyFromParts(FeeExemption.INDEX_KEY, [user])
-  ).catch((e) => ChainError.from(e));
-
-  if (exemption instanceof ChainError && exemption.code !== ErrorCode.NOT_FOUND) {
-    throw exemption;
-  }
-
-  if (exemption instanceof FeeExemption) {
-    if (exemption.limitedTo === undefined || exemption.limitedTo?.includes(data.feeCode)) {
-      // user is exempt from this fee, end any further fee gate processing
-      return;
-    }
+  if (await isFeeExempt(ctx, user, data.feeCode)) {
+    // user is exempt from this fee, end any further fee gate processing
+    return;
   }
 
   const { feeAmount, selectedDefinition } = await writeUsageAndCalculateFeeAmount(ctx, data);

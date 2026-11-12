@@ -59,7 +59,7 @@ import { resolveUserAlias } from "../services/resolveUserAlias";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKey, putChainObject } from "../utils";
 import { burnToMintProcessing } from "./extendedFeeGateProcessing";
-import { galaFeeGate, writeUsageAndCalculateFeeAmount } from "./galaFeeGate";
+import { galaFeeGate, isFeeExempt, writeUsageAndCalculateFeeAmount } from "./galaFeeGate";
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
@@ -178,6 +178,14 @@ export async function requestTokenBridgeOutFeeGate(
   // Different external chain may have differing methods of calculating transaction fees
   // Supported chains are currently defined in @gala-chain/api
   if (!ChainsWithBridgeFeeSupport.includes(destinationChainId)) {
+    return;
+  }
+
+  // Apply the fee exemption policy before any dynamic bridge metering or payment,
+  // keeping exemption behavior consistent whether or not a bridge oracle is
+  // configured. An exempt caller accrues no usage and pays neither the usage nor
+  // the oracle-quoted gas component.
+  if (await isFeeExempt(ctx, ctx.callingUser, FeeGateCodes.BridgeTokenOut)) {
     return;
   }
 
