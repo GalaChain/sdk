@@ -14,9 +14,84 @@
  */
 import { Contract, Gateway, Network } from "fabric-network";
 
-import { ChainClient, ClassType, ContractConfig, Inferred, Serializable, isClassType } from "../generic";
+import {
+  ChainClient,
+  ChainClientRequestOptions,
+  ClassType,
+  ContractConfig,
+  Inferred,
+  Serializable,
+  isClassType
+} from "../generic";
 import { GalaChainResponse, serialize } from "../wire";
 import { HFClientBuilder } from "./HFClientBuilder";
+
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error(typeof reason === "string" ? reason : "The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+// Bounds the caller's wait on provisioning and the Fabric operation by the requested
+// timeout and abort signal. The Fabric SDK cannot stop an already-dispatched operation,
+// so a submitted write may still commit after the caller stops waiting; the returned
+// promise only reflects when the caller stops waiting, not the final ledger state.
+async function runWithRequestOptions<R>(
+  operation: () => Promise<R>,
+  options?: ChainClientRequestOptions
+): Promise<R> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw abortError(signal);
+  }
+
+  const timeoutMs = options?.timeoutMs;
+  if (timeoutMs === undefined && signal === undefined) {
+    return operation();
+  }
+
+  return new Promise<R>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (settle: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (signal !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+      }
+      settle();
+    };
+
+    function onAbort() {
+      finish(() => reject(abortError(signal as AbortSignal)));
+    }
+
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(
+        () => finish(() => reject(new Error(`Request timed out after ${timeoutMs} ms`))),
+        timeoutMs
+      );
+    }
+    if (signal !== undefined) {
+      signal.addEventListener("abort", onAbort);
+    }
+
+    operation().then(
+      (result) => finish(() => resolve(result)),
+      (error: unknown) => finish(() => reject(error))
+    );
+  });
+}
 
 export class HFClient extends ChainClient {
   private contractPromise: Promise<{ contract: Contract; gateway: Gateway; network: Network }> | undefined;
@@ -73,18 +148,21 @@ export class HFClient extends ChainClient {
   public async submitTransaction<T>(
     method: string,
     dtoOrResp?: Serializable | ClassType<Inferred<T>>,
-    resp?: ClassType<Inferred<T>>
+    resp?: ClassType<Inferred<T>>,
+    options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = dto ? serialize(dto) : undefined;
 
-    const contract = await this.contract;
-    const transaction = contract.createTransaction(method);
+    const responseString = await runWithRequestOptions(async () => {
+      const contract = await this.contract;
+      const transaction = contract.createTransaction(method);
 
-    const responseBuffer =
-      serialized === undefined ? await transaction.submit() : await transaction.submit(serialized);
+      const responseBuffer =
+        serialized === undefined ? await transaction.submit() : await transaction.submit(serialized);
 
-    const responseString = responseBuffer.toString();
+      return responseBuffer.toString();
+    }, options);
 
     return GalaChainResponse.deserialize<T>(responseType, responseString);
   }
@@ -92,18 +170,21 @@ export class HFClient extends ChainClient {
   public async evaluateTransaction<T>(
     method: string,
     dtoOrResp?: Serializable | ClassType<Inferred<T>>,
-    resp?: ClassType<Inferred<T>>
+    resp?: ClassType<Inferred<T>>,
+    options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = dto ? serialize(dto) : undefined;
 
-    const contract = await this.contract;
-    const transaction = contract.createTransaction(method);
+    const responseString = await runWithRequestOptions(async () => {
+      const contract = await this.contract;
+      const transaction = contract.createTransaction(method);
 
-    const responseBuffer =
-      serialized === undefined ? await transaction.evaluate() : await transaction.evaluate(serialized);
+      const responseBuffer =
+        serialized === undefined ? await transaction.evaluate() : await transaction.evaluate(serialized);
 
-    const responseString = responseBuffer.toString();
+      return responseBuffer.toString();
+    }, options);
 
     return GalaChainResponse.deserialize<T>(responseType, responseString);
   }

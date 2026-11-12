@@ -14,6 +14,7 @@
  */
 import { Gateway } from "fabric-network";
 
+import { GalaChainResponseType } from "../wire";
 import { HFClient } from "./HFClient";
 import { HFClientBuilder, loadGatewayContract } from "./HFClientBuilder";
 
@@ -48,5 +49,93 @@ describe("Fabric client startup", () => {
       "missing channel"
     );
     expect(gateway.disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Fabric client request options", () => {
+  const builder = { orgMsp: "Org1MSP" } as HFClientBuilder;
+
+  const successBuffer = Buffer.from(JSON.stringify({ Status: GalaChainResponseType.Success, Data: "ok" }));
+
+  const makeClient = (
+    submit: jest.Mock,
+    createTransaction = jest.fn(() => ({ submit, evaluate: submit }))
+  ) => {
+    const gateway = { disconnect: jest.fn() };
+    const contract = { createTransaction };
+    const createContractPromise = jest.fn().mockResolvedValue({ contract, gateway, network: {} });
+    const client = new HFClient(builder, "admin", contractConfig, createContractPromise);
+    return { client, createTransaction, submit };
+  };
+
+  it("rejects a submit whose signal is already aborted before dispatch", async () => {
+    // Given
+    const submit = jest.fn().mockResolvedValue(successBuffer);
+    const { client, createTransaction } = makeClient(submit);
+    const controller = new AbortController();
+    controller.abort();
+
+    // When & Then
+    await expect(
+      client.submitTransaction("TransferToken", undefined, undefined, { signal: controller.signal })
+    ).rejects.toThrow();
+    expect(createTransaction).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects an evaluate whose signal is already aborted before dispatch", async () => {
+    // Given
+    const evaluate = jest.fn().mockResolvedValue(successBuffer);
+    const { client, createTransaction } = makeClient(evaluate);
+    const controller = new AbortController();
+    controller.abort();
+
+    // When & Then
+    await expect(
+      client.evaluateTransaction("FetchBalances", undefined, undefined, {
+        signal: controller.signal
+      })
+    ).rejects.toThrow();
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects a submit that exceeds the requested timeout", async () => {
+    // Given
+    const submit = jest.fn(() => new Promise<Buffer>(() => undefined));
+    const { client } = makeClient(submit as jest.Mock);
+
+    // When & Then
+    await expect(
+      client.submitTransaction("TransferToken", undefined, undefined, { timeoutMs: 10 })
+    ).rejects.toThrow("Request timed out after 10 ms");
+  });
+
+  it("rejects a pending submit when the signal fires during the wait", async () => {
+    // Given
+    const submit = jest.fn(() => new Promise<Buffer>(() => undefined));
+    const { client } = makeClient(submit as jest.Mock);
+    const controller = new AbortController();
+
+    // When
+    const pending = client.submitTransaction("TransferToken", undefined, undefined, {
+      signal: controller.signal
+    });
+    controller.abort();
+
+    // Then
+    await expect(pending).rejects.toThrow();
+  });
+
+  it("resolves a transaction that completes within the requested timeout", async () => {
+    // Given
+    const submit = jest.fn().mockResolvedValue(successBuffer);
+    const { client } = makeClient(submit);
+
+    // When
+    const result = await client.submitTransaction("TransferToken", undefined, undefined, { timeoutMs: 1000 });
+
+    // Then
+    expect(result).toEqual({ Status: GalaChainResponseType.Success, Data: "ok" });
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });
