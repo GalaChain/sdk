@@ -658,6 +658,50 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual({});
   });
 
+  it("grants a finite-quantity mint allowance with unlimited uses", async () => {
+    // Given
+    const nftInstance = await createValidChainObject(TokenInstance, {
+      ...nft.tokenInstance1(),
+      owner: users.testUser2.identityKey
+    });
+    const nftClass = nft.tokenClass();
+    const { collection, category, type, additionalKey } = nft.tokenInstance1KeyPlain();
+    const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
+    const nftInstanceQueryKey = await createValidDTO(TokenInstanceQueryKey, {
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, nftInstance);
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: nftInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("100") }],
+      allowanceType: AllowanceType.Mint,
+      uses: new BigNumber(Infinity)
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success(expect.any(Array)));
+
+    const requests = Object.entries(getWrites())
+      .filter(([key]) => key.startsWith(TokenMintAllowanceRequest.INDEX_KEY))
+      .map(([, value]) => RangedChainObject.deserialize(TokenMintAllowanceRequest, value));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].uses).toEqual(new BigNumber(Infinity));
+    expect(requests[0].quantity).toEqual(new BigNumber("100"));
+  });
+
   it("prevents issuing duplicate Lock allowances", async () => {
     // Given
     const nftInstance = await createValidChainObject(TokenInstance, {

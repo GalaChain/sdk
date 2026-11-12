@@ -76,7 +76,7 @@ export class TokenMintAllowanceRequest extends RangedChainObject {
   public id: string;
 
   @IsNotEmpty()
-  @BigNumberProperty()
+  @BigNumberProperty({ allowInfinity: true })
   public uses: BigNumber;
 
   @JSONSchema({
