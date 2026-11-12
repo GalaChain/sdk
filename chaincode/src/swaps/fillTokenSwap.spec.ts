@@ -383,6 +383,101 @@ describe("FillTokenSwap", () => {
     );
   });
 
+  test("should reject filling when the offered NFT hold authority no longer matches the swap", async () => {
+    // Given
+    const currencyClass = currency.tokenClass();
+    const currencyInstance = currency.tokenInstance();
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const nftSalePrice = new BigNumber("1000000");
+    const tokenBalance = plainToInstance(TokenBalance, {
+      ...currency.tokenBalance(),
+      quantity: nftSalePrice,
+      owner: users.testUser2.identityKey
+    });
+
+    const nftInstance = nft.tokenInstance1();
+    const nftInstanceKey = nft.tokenInstance1Key();
+    const nftClass = nft.tokenClass();
+    const tokenAllowance = nft.tokenAllowance();
+
+    const expectedCurrencySwap = plainToInstance(TokenSwapRequest, {
+      created: 1,
+      txid: "test-tx-id",
+      offered: [
+        {
+          tokenInstance: nftInstanceKey,
+          quantity: new BigNumber("1")
+        }
+      ],
+      wanted: [
+        {
+          tokenInstance: currencyInstanceKey,
+          quantity: nftSalePrice
+        }
+      ],
+      offeredBy: users.testUser1.identityKey,
+      offeredTo: users.testUser2.identityKey,
+      fillIds: [],
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0"),
+      expires: 0
+    });
+
+    expectedCurrencySwap.swapRequestId = expectedCurrencySwap.getCompositeKey();
+
+    // the reservation was replaced by a hold with the same name but a different
+    // release authority, so the offering user can no longer release it
+    const nftBalance = plainToInstance(TokenBalance, {
+      ...nft.tokenBalance(),
+      lockedHolds: [
+        {
+          createdBy: users.testUser1.identityKey,
+          instanceId: nftInstance.instance,
+          quantity: new BigNumber("1"),
+          name: expectedCurrencySwap.swapRequestId,
+          lockAuthority: users.testUser2.identityKey,
+          created: 1,
+          expires: 0
+        }
+      ]
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser2)
+      .savedState(
+        nftClass,
+        nftInstance,
+        currencyClass,
+        currencyInstance,
+        tokenAllowance,
+        expectedCurrencySwap,
+        tokenBalance,
+        nftBalance
+      );
+
+    const dto = (
+      await createValidDTO(FillTokenSwapDto, {
+        swapRequestId: expectedCurrencySwap.getCompositeKey(),
+        uses: new BigNumber("1"),
+        uniqueKey: "test-fill-token-swap-replaced-hold"
+      })
+    )
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FillTokenSwap")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const failedResponse = await contract.FillTokenSwap(ctx, dto).catch((e) => e);
+
+    // Then
+    expect(failedResponse).toEqual(
+      expect.objectContaining({
+        Status: 0,
+        Message: expect.stringContaining("cannot be released by the offering user")
+      })
+    );
+    expect(getWrites()).toEqual({});
+  });
+
   test("should reject filling 2 uses when wanted side is one NFT", async () => {
     const currencyClass = currency.tokenClass();
     const currencyInstance = currency.tokenInstance();

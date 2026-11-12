@@ -53,15 +53,10 @@ export async function unlockToken(
   const applicableHold = balance.findLockedHold(tokenInstanceKey.instance, name, ctx.txUnixTime);
 
   // determine if user is authorized to unlock
-  let authorized = false;
-
-  if (applicableHold?.lockAuthority !== undefined) {
-    // there is lock authority, so only lock authority can unlock
-    authorized = applicableHold.lockAuthority === ctx.callingUser;
-  } else {
-    // there is no lock authority, so only lock creator or balance owner can unlock
-    authorized = applicableHold?.createdBy === ctx.callingUser || balance.owner === ctx.callingUser;
-  }
+  const authorized =
+    applicableHold !== undefined
+      ? balance.isNftHoldReleasableBy(applicableHold, ctx.callingUser)
+      : balance.owner === ctx.callingUser;
 
   // if calling user is not authorized, always token class authority can unlock
   if (!authorized) {

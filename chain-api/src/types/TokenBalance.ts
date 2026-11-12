@@ -273,6 +273,20 @@ export class TokenBalance extends ChainObject {
     this.lockedHolds = updated;
   }
 
+  /**
+   * Determine whether the given NFT hold may be released by the provided user,
+   * following the same rules as ordinary NFT unlocking: when a lock authority
+   * is set, only that authority may release it; otherwise the hold creator or
+   * the balance owner may release it.
+   */
+  public isNftHoldReleasableBy(hold: TokenHold, user: UserAlias): boolean {
+    if (hold.lockAuthority !== undefined) {
+      return hold.lockAuthority === user;
+    }
+
+    return hold.createdBy === user || this.owner === user;
+  }
+
   public clearHolds(instanceId: BigNumber, currentTime: number): void {
     this.ensureInstanceIsNft(instanceId);
 
