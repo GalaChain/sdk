@@ -23,7 +23,8 @@ import {
   chaincodeDirsForChannels,
   configtxProfileName,
   createConfigtxProfiles,
-  customValidation
+  customValidation,
+  watchModeCommand
 } from "./index";
 
 function flags(overrides: Record<string, unknown> = {}): {
@@ -258,6 +259,19 @@ function arg(channel: string, channelType: SingleArg["channelType"] = "curator")
     chaincodeDir: "."
   };
 }
+
+describe("watchModeCommand", () => {
+  it("passes the selected network root to the watch helper", () => {
+    // Given
+    const fabloRoot = "/tmp/custom-network-root";
+
+    // When
+    const command = watchModeCommand(fabloRoot, "product");
+
+    // Then
+    expect(command).toContain(`./chaincode-dev-start.sh "watch" "product" "${fabloRoot}"`);
+  });
+});
 
 describe("configtxProfileName", () => {
   it.each([

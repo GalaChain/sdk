@@ -226,10 +226,18 @@ function printTestAdminCredentials(fabloRoot: string): void {
   execSyncStdio(commands.join(" && "));
 }
 
+// Pass the selected network root to the watch helper so its cleanup prunes that network
+// rather than resolving a default root relative to the chaincode directory.
+export function watchModeCommand(fabloRoot: string, chaincodeName: string): string {
+  const commands = [
+    `cd "${fabloRoot}"`,
+    `./chaincode-dev-start.sh "watch" "${chaincodeName}" "${fabloRoot}"`
+  ];
+  return commands.join(" && ");
+}
+
 function startChaincodeInWatchMode(fabloRoot: string, args: SingleArg[]): void {
-  const chaincodeName = args[0].chaincodeName;
-  const commands = [`cd "${fabloRoot}"`, `./chaincode-dev-start.sh "watch" "${chaincodeName}"`];
-  execSyncStdio(commands.join(" && "));
+  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName));
 }
 
 function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chaincodeDirs: string[]): void {

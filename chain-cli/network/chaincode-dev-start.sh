@@ -23,6 +23,9 @@ current_script="$current_dir/$(basename "$0")"
 mode="${1:-"watch"}"
 chaincode_name="${2:-"basic-asset"}"
 chaincode_id="$chaincode_name:0.0.1"
+# Network root to clean up on exit. Defaults to this script's directory, which is the network root
+# the scripts are copied into, so cleanup stays independent of the chaincode working directory.
+fablo_root="${3:-"$current_dir"}"
 chaincode_path="$current_dir/$(jq -r ".chaincodes[] | select(.name==\"$chaincode_name\") | .directory" "$current_dir/fablo-config.json")"
 
 # if $LOCALHOST_NAME is not set, set it to the localhost IP
@@ -32,7 +35,7 @@ fi
 
 function networkDown() {
   echo "Stopping chaincode $chaincode_id build in watch mode"
-  galachain network:prune
+  galachain network:prune -r "$fablo_root"
 }
 
 (
