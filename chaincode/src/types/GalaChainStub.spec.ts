@@ -21,6 +21,7 @@ import {
   DuplicateInvokeChaincodeError,
   ForwardedInvokeChaincodeError,
   NestedInvokeChaincodeError,
+  SimulatedInvokeChaincodeError,
   createGalaChainStub
 } from "./GalaChainStub";
 
@@ -527,6 +528,72 @@ describe("invokeChaincode", () => {
     ]);
 
     expect(internalStub.invokeChaincode).toHaveBeenCalledTimes(3);
+  });
+
+  it("should reject a same-channel invocation during a simulation", async () => {
+    // Given
+    const internalStub = new TestChaincodeStub([], {}, {});
+    internalStub.invokeChaincode = jest.fn(internalStub.invokeChaincode);
+    const gcStub = createGalaChainStub(internalStub, false, undefined);
+    gcStub.setSimulation(true);
+    const args = ["Contract:Transfer", "{}"];
+    const channel = internalStub.getChannelID();
+
+    // When
+    const result = await gcStub.invokeChaincode("chaincode-1", args, channel).catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new SimulatedInvokeChaincodeError("chaincode-1", args, channel));
+    expect(internalStub.invokeChaincode).not.toHaveBeenCalled();
+  });
+
+  it("should allow a cross-channel invocation during a simulation", async () => {
+    // Given
+    const internalStub = new TestChaincodeStub([], {}, {});
+    internalStub.invokeChaincode = jest.fn(internalStub.invokeChaincode);
+    const gcStub = createGalaChainStub(internalStub, false, undefined);
+    gcStub.setSimulation(true);
+    const args = ["Contract:Transfer", "{}"];
+
+    // When
+    const result = await gcStub.invokeChaincode("chaincode-1", args, "other-channel");
+
+    // Then
+    expect(result).toEqual(successInvoke);
+    expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1", args, "other-channel");
+  });
+
+  it("should allow a same-channel DryRun invocation during a simulation", async () => {
+    // Given
+    const internalStub = new TestChaincodeStub([], {}, {});
+    internalStub.invokeChaincode = jest.fn(internalStub.invokeChaincode);
+    const gcStub = createGalaChainStub(internalStub, false, undefined);
+    gcStub.setSimulation(true);
+    const dryRunArgs = ["Contract:DryRun", "{}"];
+    const channel = internalStub.getChannelID();
+
+    // When
+    const result = await gcStub.invokeChaincode("chaincode-1", dryRunArgs, channel);
+
+    // Then
+    expect(result).toEqual(successInvoke);
+    expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1", dryRunArgs, channel);
+  });
+
+  it("should allow a same-channel invocation when not simulating", async () => {
+    // Given
+    const internalStub = new TestChaincodeStub([], {}, {});
+    internalStub.invokeChaincode = jest.fn(internalStub.invokeChaincode);
+    const gcStub = createGalaChainStub(internalStub, false, undefined);
+    const args = ["Contract:Transfer", "{}"];
+    const channel = internalStub.getChannelID();
+
+    // When
+    const result = await gcStub.invokeChaincode("chaincode-1", args, channel);
+
+    // Then
+    expect(result).toEqual(successInvoke);
+    expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1", args, channel);
   });
 
   it("should treat an empty channel as the current channel", async () => {

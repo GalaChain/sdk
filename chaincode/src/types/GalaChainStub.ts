@@ -50,11 +50,23 @@ class StubCache {
   /** Fallback parent when AsyncLocalStorage is missing (Fabric lifecycle). */
   private activeOtelSpan: Span | undefined = undefined;
 
+  /**
+   * True when this execution is a simulation whose local writes are never committed
+   * (dry run or a read-only batch evaluate). Such an execution must not invoke a
+   * same-channel chaincode, because Fabric would still join that call's writes to the
+   * transaction while the local writes are discarded.
+   */
+  private isSimulation = false;
+
   constructor(
     private readonly stub: ChaincodeStub,
     private readonly isReadOnly: boolean,
     private readonly index: number | undefined
   ) {}
+
+  setSimulation(value: boolean): void {
+    this.isSimulation = value;
+  }
 
   setActiveOtelSpan(span: Span | undefined): void {
     this.activeOtelSpan = span;
@@ -206,6 +218,16 @@ class StubCache {
         }
 
         const isDryRun = args?.[0].endsWith(":DryRun");
+
+        // During a simulation (dry run or a read-only batch evaluate) the local write
+        // cache is never committed, but Fabric still joins same-channel invoked-chaincode
+        // writes to the enclosing transaction. Reject such calls so a simulation cannot
+        // leave external effects behind. Cross-channel invocations run as queries and do
+        // not persist, and a nested DryRun is itself a simulation.
+        if (this.isSimulation && !isDryRun && effectiveChannel === this.stub.getChannelID()) {
+          throw new SimulatedInvokeChaincodeError(targetName, args, effectiveChannel);
+        }
+
         if (!isDryRun) {
           this.invokeChaincodeCalls[key] = args;
         }
@@ -376,6 +398,16 @@ export class ForwardedInvokeChaincodeError extends NotImplementedError {
   }
 }
 
+export class SimulatedInvokeChaincodeError extends NotImplementedError {
+  constructor(chaincodeName: string, args: string[], channel: string) {
+    const msg =
+      `Chaincode ${chaincodeName} on channel ${channel} cannot be invoked (method: ${args[0]}) ` +
+      `during a simulation, because its writes would join the enclosing transaction while the ` +
+      `simulated writes are discarded; run the simulated method directly instead`;
+    super(msg, { chaincodeName, args, channel });
+  }
+}
+
 function sameArgs(a: ReadonlyArray<Uint8Array | string>, b: ReadonlyArray<Uint8Array | string>): boolean {
   return a.length === b.length && a.every((arg, i) => Buffer.from(arg).equals(Buffer.from(b[i])));
 }
@@ -402,6 +434,9 @@ export interface GalaChainStub extends ChaincodeStub {
   setWrites(writes: Record<string, Uint8Array>): void;
 
   setDeletes(deletes: Record<string, true>): void;
+
+  /** Mark the stub as a simulation so same-channel external calls are rejected. */
+  setSimulation(value: boolean): void;
 
   /** Bind the transaction span so stub spans parent correctly when ALS is lost. */
   setActiveOtelSpan(span: Span | undefined): void;

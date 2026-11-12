@@ -421,8 +421,11 @@ export abstract class GalaContract extends Contract {
           "gala.batch.type": "evaluate"
         },
         async (span) => {
-          // Create a new context for each operation
+          // Create a new context for each operation. A batch evaluate never commits its
+          // writes, so reject same-channel external calls that would otherwise join the
+          // enclosing transaction.
           const sandboxCtx = ctx.createReadOnlyContext(index);
+          sandboxCtx.stub.setSimulation(true);
 
           // Execute the operation. Collect both successful and failed responses.
           let opResponse: GalaChainResponse<unknown>;

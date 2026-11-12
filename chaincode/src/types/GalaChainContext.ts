@@ -337,6 +337,9 @@ export class GalaChainContext extends Context {
     this.callingUserAllowedSignersValue = [];
     this.isMultisigValue = false;
     this.isDryRun = true;
+    // The stub was created before dry run was known. Mark it as a simulation now so a
+    // simulated handler cannot join same-channel external writes to the transaction.
+    this.stub.setSimulation(true);
   }
 
   get txUnixTime(): number {

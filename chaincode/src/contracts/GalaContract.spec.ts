@@ -510,6 +510,29 @@ describe("GalaContract.DryRun", () => {
 
     expect(response).toEqual(transactionErrorMessageContains("CuratorOrg"));
   });
+
+  it("should reject a same-channel external call during DryRun", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = plainToInstance(KVDto, { key: "test-key-1" });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "ReadViaExternalCall",
+      callerPublicKey,
+      dto: instanceToPlain(dto) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionErrorKey("SIMULATED_INVOKE_CHAINCODE")
+        })
+      )
+    );
+  });
 });
 
 describe("unique keys", () => {
@@ -660,6 +683,20 @@ describe("GalaContract.Batch", () => {
     // Then
     await expect(response).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
     expect(chaincode.getWrites()).toEqual({});
+  });
+
+  it("should reject a same-channel external call during batch evaluate", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [{ method: "ReadViaExternalCall", dto: { key: "test-key-1" } }]
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(transactionSuccess([transactionErrorKey("SIMULATED_INVOKE_CHAINCODE")]));
   });
 
   it("should fail the transaction when a handler returns an error after invoking external chaincode", async () => {

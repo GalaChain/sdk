@@ -279,6 +279,14 @@ export default class TestGalaContract extends GalaContract {
     throw new NotImplementedError("Some error after external call was invoked");
   }
 
+  @UnsignedEvaluate({
+    in: KVDto
+  })
+  public async ReadViaExternalCall(ctx: GalaChainContext, dto: KVDto): Promise<string> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Get", "{}"], "");
+    return dto.key;
+  }
+
   @Transaction()
   public async IncrementTwiceWrong(ctx: GalaChainContext, key: string): Promise<GalaChainResponse<void>> {
     const getOrZero = async (): Promise<number> => +(await ctx.stub.getState(key)).toString();
