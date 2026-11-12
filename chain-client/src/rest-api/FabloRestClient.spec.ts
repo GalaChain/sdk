@@ -80,4 +80,33 @@ describe("Fablo REST client", () => {
     expect(GalaChainResponse.isSuccess(result)).toBe(true);
     expect(post.mock.calls[0][0]).toBe(`${url}/invoke/${contract.channel}/${contract.chaincode}`);
   });
+
+  it("does not leave the derived readiness promise unobserved when its builder fails", async () => {
+    // Given a builder that rejects during initialization
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const failingBuilder = Promise.reject(new Error("builder failed"));
+      void failingBuilder.catch(() => undefined); // observe the input; only the derived promise is under test
+      const client = new FabloRestClient(
+        failingBuilder,
+        url,
+        contract,
+        credentials,
+        Promise.resolve("token-a"),
+        "Org1"
+      );
+
+      // When the caller observes readiness through its normal path and catches the failure
+      await expect(client.isReady()).rejects.toThrow("builder failed");
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Then no derived promise rejects without a handler
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });

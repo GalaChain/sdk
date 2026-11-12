@@ -75,6 +75,9 @@ export class RestApiClient extends ChainClient {
     super(builder, "default-user", contractConfig, orgMsp);
     requireSecureRestApiUrl(restApiUrl);
     this.restApiUrl = builder.then(() => restApiUrl);
+    // Observe the derived promise so a failed builder is not reported as an
+    // unhandled rejection; callers awaiting it still receive the error.
+    void this.restApiUrl.catch(() => undefined);
   }
 
   public async isReady(): Promise<true> {
