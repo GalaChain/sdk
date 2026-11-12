@@ -16,13 +16,18 @@ import {
   FetchBurnsDto,
   GalaChainResponse,
   TokenBurn,
+  TokenBurnCounter,
   createValidChainObject,
   createValidDTO
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
+import BigNumber from "bignumber.js";
+import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { nft } from "../testdata/index";
+import { inverseTime, lookbackTimeOffset, lookbackTxCount } from "../utils";
+import { fetchKnownBurnCount } from "./fetchBurns";
 
 describe("FetchBurns", () => {
   it("should FetchBurns", async () => {
@@ -48,5 +53,44 @@ describe("FetchBurns", () => {
     // Then
     expect(response).toEqual(GalaChainResponse.Success([nftTokenBurn, nftTokenBurn2]));
     expect(getWrites()).toEqual({});
+  });
+});
+
+describe("fetchKnownBurnCount", () => {
+  it("should count every quantity in a same-baseline cohort larger than the record window", async () => {
+    // Given
+    const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
+
+    const fx = fixture(GalaChainTokenContract);
+
+    // A batch burning more distinct instances than the record window, all written
+    // against the same pre-batch baseline of zero known burns.
+    const cohortSize = lookbackTxCount + 5;
+    const cohortTimeKey = new BigNumber(inverseTime(fx.ctx, lookbackTimeOffset))
+      .plus(1000)
+      .toFixed(0)
+      .padStart(22, "0");
+
+    const counters = Array.from({ length: cohortSize }, (_, i) =>
+      plainToInstance(TokenBurnCounter, {
+        ...token,
+        timeKey: cohortTimeKey,
+        burnedBy: users.testUser1.identityKey,
+        instance: new BigNumber(i + 1),
+        totalKnownBurnsCount: new BigNumber(0),
+        created: 1,
+        quantity: new BigNumber(1),
+        referenceId: `ref-${i + 1}`,
+        epoch: "0"
+      })
+    );
+
+    fx.savedRangeState(counters);
+
+    // When
+    const result = await fetchKnownBurnCount(fx.ctx, token);
+
+    // Then
+    expect(result.toNumber()).toEqual(cohortSize);
   });
 });

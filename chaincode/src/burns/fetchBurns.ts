@@ -148,15 +148,28 @@ export async function fetchKnownBurnCount(
 
   try {
     for await (const kv of iterator) {
-      if (!seekingFirstResult && resultsCount >= minResults) {
-        break;
-      }
       if (kv.value) {
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenBurnCounter, stringResult);
 
         // timeKey is a string padded with leading zeros. BigNumber will parse into an integer.
         // const entryTime = new BigNumber(entry.timeKey);
+
+        // Entries are read most recent first. Once the minimum window is covered,
+        // keep reading while the oldest retained entry shares a baseline with
+        // still-older entries, which happens when a batch writes many counters
+        // against the same pre-batch baseline. Stop only when an older entry
+        // reports a strictly lower baseline, because at that boundary the oldest
+        // retained entry's baseline already accounts for every older entry and no
+        // quantity is dropped.
+        if (
+          !seekingFirstResult &&
+          resultsCount >= minResults &&
+          previousRequests.length > 0 &&
+          entry.totalKnownBurnsCount.isLessThan(previousRequests[0].totalKnownBurnsCount)
+        ) {
+          break;
+        }
 
         seekingFirstResult = false;
 
