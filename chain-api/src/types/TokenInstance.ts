@@ -341,12 +341,13 @@ export class TokenInstance extends ChainObject {
   public static GetFungibleInstanceFromClass(token: TokenClassKeyProperties): string {
     const { collection, category, type, additionalKey } = token;
 
+    // Encode the instance id as a canonical decimal string, consistently with other key producers
     return ChainObject.joinKeyParts([
       collection,
       category,
       type,
       additionalKey,
-      this.FUNGIBLE_TOKEN_INSTANCE
+      this.FUNGIBLE_TOKEN_INSTANCE.toFixed()
     ]);
   }
 

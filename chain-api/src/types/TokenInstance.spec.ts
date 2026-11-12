@@ -73,6 +73,30 @@ it("should build the same lookup key list as the persisted key for a large insta
   expect(TokenInstance.buildInstanceKeyList(instance)[4]).toEqual(bigInstanceNumber.toFixed());
 });
 
+it("should build a fungible instance key from a token class", () => {
+  // Given
+  const token = {
+    collection: "Test",
+    category: "Currency",
+    type: "TEST",
+    additionalKey: "none"
+  };
+
+  // When
+  const key = TokenInstance.GetFungibleInstanceFromClass(token);
+
+  // Then
+  expect(key).toEqual(
+    ChainObject.joinKeyParts([
+      token.collection,
+      token.category,
+      token.type,
+      token.additionalKey,
+      TokenInstance.FUNGIBLE_TOKEN_INSTANCE.toFixed()
+    ])
+  );
+});
+
 it("should encode and decode token instance key from base58 encoded string", async () => {
   // Given
   const instance = new TokenInstanceKey();
