@@ -18,7 +18,8 @@ import {
   PostMintLockConfiguration,
   TokenClass,
   TokenMintConfiguration,
-  UnauthorizedError
+  UnauthorizedError,
+  ValidationFailedError
 } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
@@ -67,6 +68,20 @@ export async function saveTokenMintConfiguration(
           `${existingTokenClass ? "Authorities: " + existingTokenClass.authorities.join(", ") : ""}`
       );
     }
+  }
+
+  // Burn-on-mint and lock-on-mint post-processing is only applied to fungible
+  // tokens. Reject these settings for a non-fungible token class instead of
+  // accepting a configuration whose effects would be silently skipped at mint.
+  if (
+    existingTokenClass?.isNonFungible &&
+    (preMintBurn !== undefined || postMintBurn !== undefined || postMintLock !== undefined)
+  ) {
+    throw new ValidationFailedError(
+      `TokenMintConfiguration for ${[collection, category, type, additionalKey].join("|")} ` +
+        `cannot define preMintBurn, postMintBurn, or postMintLock for a non-fungible token class. ` +
+        `These post-processing effects are not supported for non-fungible tokens.`
+    );
   }
 
   const newConfiguration = plainToInstance(TokenMintConfiguration, {
