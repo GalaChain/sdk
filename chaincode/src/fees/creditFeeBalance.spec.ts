@@ -18,6 +18,7 @@ import {
   FeeAuthorization,
   FeeAuthorizationDto,
   FeeAuthorizationResDto,
+  FeePendingBalance,
   FeePropertiesDto,
   FeeVerificationDto,
   GalaChainResponse,
@@ -26,6 +27,7 @@ import {
   TokenClass,
   TokenInstance,
   UserRole,
+  asValidUserRef,
   createValidChainObject,
   createValidDTO,
   createValidSubmitDTO
@@ -145,6 +147,58 @@ describe("creditFeeBalance", () => {
     const replayResponse = replay as { Status: GalaChainResponseType; Message?: string };
     expect(replayResponse.Status).toEqual(GalaChainResponseType.Error);
     expect(replayResponse.Message).toContain(authDto.uniqueKey);
+  });
+
+  it("credits the pending balance under the resolved authority alias", async () => {
+    // Given
+    const authorizedFeeQuantity = new BigNumber("100");
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+      authority: asValidUserRef(`eth|${feeAuthority.ethAddress}`),
+      quantity: authorizedFeeQuantity,
+      signerPublicKey: feeAuthority.publicKey
+    });
+    authDto.sign(feeAuthority.privateKey, true);
+
+    const savedPublicKey = new TestPublicKey();
+    savedPublicKey.publicKey = feeAuthority.publicKey;
+    savedPublicKey.userId = feeAuthority.identityKey;
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(feeAuthority)
+      .savedState(savedPublicKey);
+
+    const verificationDto = await createValidSubmitDTO(FeeVerificationDto, {
+      authorization: authDto.serialize(),
+      authority: asValidUserRef(`eth|${feeAuthority.ethAddress}`),
+      created: 1,
+      txId: "tx-1",
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "outer-key-1"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = await contract.CreditFeeBalance(ctx, verificationDto);
+
+    // Then
+    const resDto = await createValidDTO(FeeAuthorizationResDto, {
+      authority: feeAuthority.identityKey,
+      authorization: authDto.serialize(),
+      created: ctx.txUnixTime,
+      txId: ctx.stub.getTxID(),
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "outer-key-1"
+    });
+    expect(response).toEqual(GalaChainResponse.Success(resDto));
+
+    const pendingKey = ChainObject.getCompositeKeyFromParts(FeePendingBalance.INDEX_KEY, [
+      feeAuthority.identityKey
+    ]);
+    expect(getWrites()).toHaveProperty(pendingKey);
   });
 
   it("rejects the same signed authorization under a new key", async () => {

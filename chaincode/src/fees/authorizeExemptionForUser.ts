@@ -15,6 +15,7 @@
 import { FeeExemption, FeeExemptionDto } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 
@@ -37,7 +38,7 @@ import { putChainObject } from "../utils";
  */
 export async function authorizeExemptionForUser(ctx: GalaChainContext, dto: FeeExemptionDto) {
   const exemption: FeeExemption = plainToInstance(FeeExemption, {
-    user: dto.user
+    user: await resolveUserAlias(ctx, dto.user)
   });
 
   if (dto.limitTo) {

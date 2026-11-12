@@ -21,6 +21,7 @@ import {
   TokenBalance,
   TokenClass,
   TokenInstance,
+  asValidUserRef,
   createValidDTO
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
@@ -79,6 +80,65 @@ describe("authorizeFee", () => {
     ]);
     const resDto = plainToInstance(FeeAuthorizationResDto, {
       authority: dto.authority,
+      quantity: dto.quantity,
+      authorization: dto
+        .withOperation("asset-channel_basic-asset_GalaChainFee:AuthorizeFee")
+        .signed(users.testUser1.privateKey, false)
+        .serialize(),
+      feeAuthorizationKey: feeAuthorizationKey,
+      created: ctx.txUnixTime,
+      txId: txId
+    });
+
+    expect(response).toEqual(GalaChainResponse.Success(resDto));
+  });
+
+  it("should accept an authority spelled as the calling user's address", async () => {
+    // Given
+    const currencyInstance: TokenInstance = currency.tokenInstance();
+    const currencyClass: TokenClass = currency.tokenClass();
+    const userBalance: TokenBalance = currency.tokenBalance();
+    const authorizedFeeQuantity = new BigNumber("100");
+
+    const { collection, category, type, additionalKey, instance } = currencyInstance;
+    const feeProperties: FeeProperties = plainToInstance(FeeProperties, {
+      id: "galachain",
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx, contract } = fixture(GalaChainFeeContract)
+      .registeredUsers(users.testUser1)
+      .savedState(feeProperties, currencyInstance, currencyClass, userBalance);
+
+    const dto = await createValidDTO(FeeAuthorizationDto, {
+      authority: asValidUserRef(`eth|${users.testUser1.ethAddress}`),
+      quantity: authorizedFeeQuantity,
+      uniqueKey: randomUUID()
+    });
+
+    const signedDto = dto
+      .withOperation("asset-channel_basic-asset_GalaChainFee:AuthorizeFee")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.AuthorizeFee(ctx, signedDto);
+
+    // Then
+    const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+    const txId = ctx.stub.getTxID();
+    const feeAuthorizationKey = FeeAuthorization.getStringKeyFromParts([
+      users.testUser1.identityKey,
+      year,
+      month,
+      day,
+      txId
+    ]);
+    const resDto = plainToInstance(FeeAuthorizationResDto, {
+      authority: users.testUser1.identityKey,
       quantity: dto.quantity,
       authorization: dto
         .withOperation("asset-channel_basic-asset_GalaChainFee:AuthorizeFee")

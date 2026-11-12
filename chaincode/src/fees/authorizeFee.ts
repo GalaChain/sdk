@@ -27,6 +27,7 @@ import {
 import { plainToClass as plainToInstance } from "class-transformer";
 
 import { burnTokens } from "../burns";
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 import { txUnixTimeToDateIndexKeys } from "../utils";
@@ -56,8 +57,9 @@ export async function authorizeFee(
   dto: FeeAuthorizationDto
 ): Promise<FeeAuthorizationResDto> {
   const authorizingUser = ctx.callingUser;
+  const requestedAuthority = await resolveUserAlias(ctx, dto.authority);
 
-  if (authorizingUser !== dto.authority) {
+  if (authorizingUser !== requestedAuthority) {
     throw new UnauthorizedError(
       `ctx.callingUser (${authorizingUser} !== FeeAuthorizationDto.authority (${dto.authority}))`
     );

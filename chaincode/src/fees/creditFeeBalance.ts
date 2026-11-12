@@ -26,7 +26,7 @@ import BigNumber from "bignumber.js";
 import { plainToClass as plainToInstance } from "class-transformer";
 
 import { ensureIsAuthenticatedBy } from "../contracts";
-import { UniqueTransactionService } from "../services";
+import { UniqueTransactionService, resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
 
@@ -61,9 +61,13 @@ export async function creditFeeBalance(
 
   const authzDto: FeeAuthorizationDto = ChainCallDTO.deserialize(FeeAuthorizationDto, authorization);
 
-  await ensureIsAuthenticatedBy(ctx, authzDto, authzDto.authority, undefined);
+  // Resolve both references to canonical aliases so channel-local spellings of the
+  // same identity stay consistent across the burn and credit phases.
+  const authorizedBy = await resolveUserAlias(ctx, authzDto.authority);
 
-  if (authority !== authzDto.authority) {
+  await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined);
+
+  if ((await resolveUserAlias(ctx, authority)) !== authorizedBy) {
     throw new UnauthorizedError(
       `FeeVerificationDto.authority (${authority} !== FeeAuthorizationDto.authority (${authzDto.authority}))`
     );
@@ -86,7 +90,7 @@ export async function creditFeeBalance(
   }
   await UniqueTransactionService.ensureUniqueTransaction(ctx, feeAuthorizationKey, { global: true });
 
-  const userPendingAuthorizationBalanceChainKeys = [authority];
+  const userPendingAuthorizationBalanceChainKeys = [authorizedBy];
 
   const userPendingAuthorizationBalanceChainKey = ChainObject.getCompositeKeyFromParts(
     FeePendingBalance.INDEX_KEY,
@@ -102,7 +106,7 @@ export async function creditFeeBalance(
   const userPendingAuthorizationBalance =
     existingBalance ??
     plainToInstance(FeePendingBalance, {
-      owner: authority,
+      owner: authorizedBy,
       quantity: new BigNumber("0"),
       created: ctx.txUnixTime
     });
@@ -117,7 +121,7 @@ export async function creditFeeBalance(
   const txId = ctx.stub.getTxID();
 
   const res = plainToInstance(FeeAuthorizationResDto, {
-    authority,
+    authority: authorizedBy,
     authorization,
     created,
     txId,
