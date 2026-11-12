@@ -23,6 +23,23 @@ import { getProposalArgs } from "./OperationContext";
 const stateKeyAttr = formatOtelStateKey;
 
 /**
+ * Copy a stored byte value so a cached buffer is never shared with a caller.
+ * Keeping each value a Buffer preserves the utf8 `toString()` that readers rely on.
+ */
+function copyBytes(value: Uint8Array): Uint8Array {
+  return Buffer.from(value);
+}
+
+/** Copy a key/value map so each byte buffer is owned independently of its source. */
+function copyBytesMap(map: Record<string, Uint8Array>): Record<string, Uint8Array> {
+  const copy: Record<string, Uint8Array> = {};
+  for (const key of Object.keys(map)) {
+    copy[key] = copyBytes(map[key]);
+  }
+  return copy;
+}
+
+/**
  * The main purpose of this class is to keep the state clean when the transaction fails. In this
  * case (1) we don't want to save any keys and (2) we want to have all errors caught to produce
  * meaningful error messages. However, when transaction does not end uncaught error, Fabric updates
@@ -121,19 +138,21 @@ class StubCache {
       return new Uint8Array();
     }
 
+    // Return independent copies so a caller mutating the returned buffer cannot
+    // change the cached payload, which could otherwise be flushed to the ledger.
     if (key in this.writes) {
-      return this.writes[key];
+      return copyBytes(this.writes[key]);
     }
 
     if (key in this.reads) {
-      return this.reads[key];
+      return copyBytes(this.reads[key]);
     }
 
     // Cache miss: instrumented getState records the Fabric I/O.
     const result = await this.getState(key);
     this.reads[key] = result;
 
-    return result;
+    return copyBytes(result);
   }
 
   getCachedStateByPartialCompositeKey(objectType: string, attributes: string[]): FabricIterable<CachedKV> {
@@ -141,7 +160,7 @@ class StubCache {
 
     const cached = Object.entries({ ...this.reads, ...this.writes })
       .filter(([k, v]) => k.startsWith(partialCompositeKey) && (k in this.writes || v.length > 0))
-      .map(([k, v]) => ({ key: k, value: v }));
+      .map(([k, v]) => ({ key: k, value: copyBytes(v) }));
 
     const keysToExclude = new Set(cached.map((kv) => kv.key).concat(Object.keys(this.deletes)));
 
@@ -156,7 +175,9 @@ class StubCache {
 
   putState(key: string, value: Uint8Array): Promise<void> {
     // Cache-only — no span (would always be ~0ms). Real I/O is timed in flushWrites.
-    this.writes[key] = value;
+    // Store an independent copy so a caller reusing or mutating the passed buffer
+    // after this call cannot change the staged payload.
+    this.writes[key] = copyBytes(value);
 
     if (key in this.deletes) {
       delete this.deletes[key];
@@ -344,11 +365,11 @@ class StubCache {
   }
 
   getReads(): Record<string, Uint8Array> {
-    return { ...this.reads };
+    return copyBytesMap(this.reads);
   }
 
   getWrites(): Record<string, Uint8Array> {
-    return { ...this.writes };
+    return copyBytesMap(this.writes);
   }
 
   getWritesCount(): number {
@@ -360,11 +381,15 @@ class StubCache {
   }
 
   setReads(reads: Record<string, Uint8Array>): void {
-    this.reads = { ...reads };
+    // Import independent copies so the source (for example a parent journal seeding a
+    // sandbox) and this cache never share buffers across the boundary.
+    this.reads = copyBytesMap(reads);
   }
 
   setWrites(writes: Record<string, Uint8Array>): void {
-    this.writes = { ...writes };
+    // Import independent copies so the source (for example a parent journal seeding a
+    // sandbox) and this cache never share buffers across the boundary.
+    this.writes = copyBytesMap(writes);
   }
 
   setDeletes(deletes: Record<string, true>): void {

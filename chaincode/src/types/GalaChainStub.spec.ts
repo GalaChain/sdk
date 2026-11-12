@@ -243,6 +243,54 @@ describe("cached reads", () => {
   });
 });
 
+describe("buffer isolation", () => {
+  it("should not let a mutated putState buffer change the staged payload", async () => {
+    // Given
+    const { gcStub } = setupTest();
+    const key = "name";
+    const value = Buffer.from("Willy Wonka");
+    await gcStub.putState(key, value);
+
+    // When - the caller mutates the buffer it passed in after the write
+    value[0] = 0;
+
+    // Then
+    expect(await gcStub.getCachedState(key)).toEqual(Buffer.from("Willy Wonka"));
+    expect(gcStub.getWrites()[key]).toEqual(Buffer.from("Willy Wonka"));
+  });
+
+  it("should not let a mutated read buffer change the cache", async () => {
+    // Given
+    const { gcStub } = setupTest({ name: "Kate Dibiasky" });
+    const key = "name";
+    const result = await gcStub.getCachedState(key);
+
+    // When - the caller mutates the returned buffer
+    result[0] = 0;
+
+    // Then
+    expect(await gcStub.getCachedState(key)).toEqual(Buffer.from("Kate Dibiasky"));
+  });
+
+  it("should not let a seeded sandbox mutation reach the parent journal", async () => {
+    // Given
+    const parent = setupTest().gcStub;
+    const key = "name";
+    await parent.putState(key, Buffer.from("Willy Wonka"));
+
+    const sandbox = setupTest().gcStub;
+    sandbox.setWrites(parent.getWrites());
+    sandbox.setDeletes(parent.getDeletes());
+
+    // When - the sandbox reads the seeded value, mutates it, then is discarded
+    const seen = await sandbox.getCachedState(key);
+    seen[0] = 0;
+
+    // Then
+    expect(parent.getWrites()[key]).toEqual(Buffer.from("Willy Wonka"));
+  });
+});
+
 describe("cached range queries", () => {
   const separator = ChainObject.MIN_UNICODE_RUNE_VALUE;
 
