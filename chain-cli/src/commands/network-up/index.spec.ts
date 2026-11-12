@@ -18,6 +18,7 @@ import path from "path";
 
 import {
   SingleArg,
+  assertApiConfigMatchesNetwork,
   assertNetworkUpPlatform,
   chaincodeDirsForChannels,
   configtxProfileName,
@@ -157,6 +158,95 @@ describe("network path checks", () => {
         })
       )
     ).toThrow(networkRoot);
+  });
+});
+
+describe("assertApiConfigMatchesNetwork", () => {
+  function apiConfig(pairs: { channel: string; chaincode: string }[]): unknown {
+    return {
+      channels: pairs.map(({ channel, chaincode }) => ({
+        pathFragment: channel,
+        channelName: channel,
+        asLocalHost: true,
+        contracts: [{ contractName: "Product", chaincodeName: chaincode, pathFragment: "Product" }]
+      }))
+    };
+  }
+
+  function withConfigFile(content: string | undefined, run: (apiConfigPath: string) => void): void {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-api-config-"));
+    const apiConfigPath = path.join(root, "api-config.json");
+    if (content !== undefined) {
+      fs.writeFileSync(apiConfigPath, content);
+    }
+    try {
+      run(apiConfigPath);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("accepts a config describing exactly the requested channels and chaincodes", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "product-channel", chaincode: "product" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() =>
+          assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])
+        ).not.toThrow();
+      }
+    );
+  });
+
+  it("rejects a missing config before provisioning", () => {
+    // Given
+    withConfigFile(undefined, (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /REST API startup requires an API configuration/
+      );
+    });
+  });
+
+  it("rejects a config left over from a different network", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "old-channel", chaincode: "old" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+          /does not match the requested network/
+        );
+      }
+    );
+  });
+
+  it("rejects a config missing a requested channel-chaincode pair", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "product-channel", chaincode: "product" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() =>
+          assertApiConfigMatchesNetwork(
+            apiConfigPath,
+            ["product-channel", "asset-channel"],
+            ["product", "asset"]
+          )
+        ).toThrow(/does not match the requested network/);
+      }
+    );
+  });
+
+  it("rejects a malformed config file", () => {
+    // Given
+    withConfigFile("{ not json", (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /is not valid JSON/
+      );
+    });
   });
 });
 

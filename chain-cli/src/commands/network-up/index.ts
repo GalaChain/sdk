@@ -119,6 +119,13 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
       await saveApiConfig(fabloRoot, flags.contracts, flags.channel, flags.chaincodeName);
     }
 
+    // The REST API reads api-config.json to route to the started channels and chaincodes.
+    // Require and validate it before provisioning, so a missing or stale file fails fast
+    // instead of after the network has been brought up.
+    if (!flags.watch && !flags["no-rest-api"]) {
+      assertApiConfigMatchesNetwork(apiConfigPath, flags.channel ?? [], flags.chaincodeName ?? []);
+    }
+
     const localhostName = process.env.LOCALHOST_NAME ?? "localhost";
     console.log("Network root directory:", fabloRoot);
 
@@ -235,6 +242,74 @@ function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chain
     const chaincodeEnvPath = path.resolve("./", dir, ".env");
     writeFileSync(chaincodeEnvPath, envConfig);
   });
+}
+
+function apiConfigPairKey(channel: string, chaincodeName: string): string {
+  return `${channel} ${chaincodeName}`;
+}
+
+// Collect the (channel, chaincode) pairs an api-config.json routes to, failing on a malformed file.
+function apiConfigPairs(parsed: unknown, apiConfigPath: string): Set<string> {
+  const channels = (parsed as { channels?: unknown })?.channels;
+  if (!Array.isArray(channels)) {
+    throw new Error(`Error: API configuration at "${apiConfigPath}" has no "channels" list.`);
+  }
+
+  const pairs = new Set<string>();
+  channels.forEach((channel) => {
+    const channelName = (channel as { channelName?: unknown })?.channelName;
+    const contracts = (channel as { contracts?: unknown })?.contracts;
+    if (typeof channelName !== "string" || !Array.isArray(contracts)) {
+      throw new Error(`Error: API configuration at "${apiConfigPath}" has an invalid channel entry.`);
+    }
+    contracts.forEach((contract) => {
+      const chaincodeName = (contract as { chaincodeName?: unknown })?.chaincodeName;
+      if (typeof chaincodeName !== "string") {
+        throw new Error(
+          `Error: API configuration at "${apiConfigPath}" has a contract without a chaincode name.`
+        );
+      }
+      pairs.add(apiConfigPairKey(channelName, chaincodeName));
+    });
+  });
+  return pairs;
+}
+
+// REST startup needs an api-config.json that describes exactly the channels and chaincodes being
+// started. Require the file and reject one that is missing, malformed, or left over from a different
+// network, rather than relying on its existence alone.
+export function assertApiConfigMatchesNetwork(
+  apiConfigPath: string,
+  channels: string[],
+  chaincodeNames: string[]
+): void {
+  if (!fs.existsSync(apiConfigPath)) {
+    throw new Error(
+      `Error: REST API startup requires an API configuration at "${apiConfigPath}". ` +
+        "Pass --contracts to generate it, create the file before starting the network, " +
+        "or start with --no-rest-api."
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(apiConfigPath, "utf-8"));
+  } catch (error) {
+    throw new Error(`Error: API configuration at "${apiConfigPath}" is not valid JSON.`);
+  }
+
+  const configured = apiConfigPairs(parsed, apiConfigPath);
+  const requested = new Set(channels.map((channel, i) => apiConfigPairKey(channel, chaincodeNames[i])));
+
+  const missing = [...requested].filter((pair) => !configured.has(pair));
+  const extra = [...configured].filter((pair) => !requested.has(pair));
+  if (missing.length > 0 || extra.length > 0) {
+    throw new Error(
+      `Error: API configuration at "${apiConfigPath}" does not match the requested network. ` +
+        "Pass --contracts to regenerate it, or update the file so its channels and chaincodes " +
+        "match the ones being started."
+    );
+  }
 }
 
 function updateConfigTxWithChannelProfile(fabloRoot: string, args: SingleArg[]) {
