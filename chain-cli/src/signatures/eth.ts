@@ -56,6 +56,13 @@ const secpPrivKeyLength = {
 };
 
 function normalizePrivateKey(input: string): Buffer {
+  // Determine the encoding before stripping a hexadecimal prefix. A base64 key
+  // can legitimately begin with the letters "0x", so recognize a base64 key by
+  // its full length first and keep those leading characters intact.
+  if (secpPrivKeyLength.isBase64(input.length) && isValidBase64(input)) {
+    return Buffer.from(input, "base64");
+  }
+
   const startsWith0x = input.startsWith("0x");
   const inputNo0x = startsWith0x ? input.slice(2) : input;
   const length = inputNo0x.length;

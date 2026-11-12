@@ -31,6 +31,13 @@ export function genKeyPair(): { privateKey: string; publicKey: string } {
 // Accepts a secp256k1 private key as hex (with or without "0x", possibly missing
 // a leading zero) or as base64, and returns the raw 32 key bytes.
 export function normalizePrivateKey(privateKey: string): Buffer {
+  // Determine the encoding before stripping a hexadecimal prefix. A base64 key
+  // can legitimately begin with the letters "0x", so recognize a base64 key by
+  // its full length first and keep those leading characters intact.
+  if (privateKey.length === 44 && /^[A-Za-z0-9+/]{43}=$/.test(privateKey)) {
+    return Buffer.from(privateKey, "base64");
+  }
+
   const input = privateKey.startsWith("0x") ? privateKey.slice(2) : privateKey;
 
   if (input.length >= 61 && input.length <= 64 && /^[0-9a-fA-F]+$/.test(input)) {
