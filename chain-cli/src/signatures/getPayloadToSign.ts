@@ -40,6 +40,13 @@ export function getPayloadToSign(obj: object, _eipOverride: { chainId?: number |
     throw new Error("EIP-712 typed data is not supported by the CLI signer");
   }
 
+  // Drop the EIP-712 metadata fields the chain excludes from personal-sign
+  // verification, so the CLI and chain reconstruct the same body. Without this a
+  // DTO carrying a leftover domain/types value (for example domain: null) would
+  // be signed over bytes the chain never hashes.
+  delete plain.domain;
+  delete plain.types;
+
   const serialized = serialize(plain);
   if (typeof prefix === "string" && prefix.startsWith("0x")) {
     const hex = prefix.slice(2);
