@@ -14,6 +14,7 @@
  */
 import {
   ChainId,
+  ExpiredError,
   OracleBridgeFeeAssertion,
   OracleBridgeFeeAssertionDto,
   OracleDefinition,
@@ -45,7 +46,12 @@ describe("requestTokenBridgeOutFeeGate", () => {
       .savedState(oracleDefinition);
   }
 
-  async function feeAssertion(signingIdentity: string, signerKey: string, timestamp: number) {
+  async function feeAssertion(
+    signingIdentity: string,
+    signerKey: string,
+    timestamp: number,
+    dtoExpiresAt?: number
+  ) {
     return createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
       galaDecimals: 8,
       bridgeToken: currency.tokenClassKey(),
@@ -56,7 +62,8 @@ describe("requestTokenBridgeOutFeeGate", () => {
       estimatedTotalTxFeeInGala: new BigNumber("0"),
       destinationChainId: ChainId.Ethereum,
       timestamp,
-      signingIdentity
+      signingIdentity,
+      dtoExpiresAt
     }).signed(signerKey);
   }
 
@@ -66,9 +73,20 @@ describe("requestTokenBridgeOutFeeGate", () => {
       .map(([, value]) => JSON.parse(value));
   }
 
-  async function run(authorities: string[], signingIdentity: string, signerKey: string, timestamp?: number) {
+  async function run(
+    authorities: string[],
+    signingIdentity: string,
+    signerKey: string,
+    timestamp?: number,
+    dtoExpiresAt?: number
+  ) {
     const { ctx, getWrites } = setup(authorities);
-    const assertion = await feeAssertion(signingIdentity, signerKey, timestamp ?? ctx.txUnixTime);
+    const assertion = await feeAssertion(
+      signingIdentity,
+      signerKey,
+      timestamp ?? ctx.txUnixTime,
+      dtoExpiresAt
+    );
     const runGate = requestTokenBridgeOutFeeGate(ctx, {
       destinationChainId: ChainId.Ethereum,
       tokenInstance: currency.tokenInstanceKey(),
@@ -138,6 +156,21 @@ describe("requestTokenBridgeOutFeeGate", () => {
     const { getWrites, runGate } = await run([oracle.identityKey], oracle.identityKey, oracle.privateKey, 0);
 
     await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("rejects an assertion past its signed expiration deadline", async () => {
+    // Given a fresh assertion whose signed dtoExpiresAt deadline has already passed
+    const { getWrites, runGate } = await run(
+      [oracle.identityKey],
+      oracle.identityKey,
+      oracle.privateKey,
+      undefined,
+      1
+    );
+
+    // When & Then
+    await expect(runGate).rejects.toThrow(ExpiredError);
     expect(getWrites()).toEqual({});
   });
 });

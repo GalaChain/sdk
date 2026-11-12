@@ -22,6 +22,7 @@ import {
   ChainsWithBridgeFeeSupport,
   CreateNftCollectionDto,
   ErrorCode,
+  ExpiredError,
   FeeAccelerationRateType,
   FeeCodeDefinition,
   FeeGateCodes,
@@ -228,6 +229,15 @@ export async function requestTokenBridgeOutFeeGate(
         `Received expired assertion with timestamp: ${assertionTimestamp}. ` +
         `Conifigured ORACLE_ASSERTION_EXPIRATION: ${assertionExpirationLimit}, ` +
         `Calculated expiration time: ${assertionExpirationTime}. `
+    );
+  }
+
+  // Enforce the assertion's own signed expiration deadline, which the fee gate
+  // authenticates directly and so is not checked by the calling transaction.
+  if (oracleAssertion.dtoExpiresAt !== undefined && oracleAssertion.dtoExpiresAt < ctx.txUnixTime) {
+    throw new ExpiredError(
+      `BridgeTokenOut to destination chain ${destinationChainId} received an Oracle Assertion ` +
+        `that expired at ${new Date(oracleAssertion.dtoExpiresAt).toISOString()}. `
     );
   }
 
