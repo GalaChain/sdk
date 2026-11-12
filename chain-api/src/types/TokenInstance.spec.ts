@@ -50,6 +50,29 @@ it("should get proper value for long instance key", async () => {
   expect([key1, key2]).toEqual([expectedKey1Parts.join(""), expectedKey2Parts.join("")]);
 });
 
+it("should build the same lookup key list as the persisted key for a large instance id", async () => {
+  // Given
+  const bigInstanceNumber = new BigNumber(Number.MAX_SAFE_INTEGER).pow(2);
+
+  const instance = new TokenInstance();
+  instance.collection = "Test";
+  instance.category = "Very";
+  instance.type = "Large";
+  instance.additionalKey = "Instance";
+  instance.instance = bigInstanceNumber;
+
+  // When
+  const lookupKey = ChainObject.getCompositeKeyFromParts(
+    TokenInstance.INDEX_KEY,
+    TokenInstance.buildInstanceKeyList(instance)
+  );
+  const persistedKey = instance.getCompositeKey();
+
+  // Then
+  expect(lookupKey).toEqual(persistedKey);
+  expect(TokenInstance.buildInstanceKeyList(instance)[4]).toEqual(bigInstanceNumber.toFixed());
+});
+
 it("should encode and decode token instance key from base58 encoded string", async () => {
   // Given
   const instance = new TokenInstanceKey();

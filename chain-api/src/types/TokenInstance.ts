@@ -377,7 +377,8 @@ export class TokenInstance extends ChainObject {
     token: TokenInstanceKeyProperties
   ): [collection: string, category: string, type: string, additionalKey: string, instance: string] {
     const { collection, category, type, additionalKey, instance } = token;
-    return [collection, category, type, additionalKey, instance.toString()];
+    // Use the same fixed-decimal encoding as persisted keys so lookups match writes for large ids
+    return [collection, category, type, additionalKey, new BigNumber(instance).toFixed()];
   }
 
   public static async buildInstanceKeyObject(token: TokenInstanceKeyProperties): Promise<TokenInstanceKey> {
