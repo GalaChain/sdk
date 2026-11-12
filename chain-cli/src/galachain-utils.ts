@@ -613,23 +613,32 @@ export async function saveApiConfig(
     throw new Error("Invalid arguments: contracts, channel and chaincodeName must have the same length");
   }
 
-  const apiConfig = {
-    channels: channel.map((channel, index) =>
-      getApiConfigForChannel(channel, chaincodeName[index], contracts[index])
-    )
-  };
-
+  // Repeated references to the same channel combine their contracts into one channel
+  // entry. Only distinct channels that resolve to the same API path fragment collide.
+  const channelsByName = new Map<string, ApiChannelConfig>();
   const channelsByPathFragment = new Map<string, string>();
-  for (const { pathFragment, channelName } of apiConfig.channels) {
-    const existing = channelsByPathFragment.get(pathFragment);
-    if (existing !== undefined) {
+
+  channel.forEach((channelName, index) => {
+    const built = getApiConfigForChannel(channelName, chaincodeName[index], contracts[index]);
+
+    const existingChannel = channelsByName.get(channelName);
+    if (existingChannel !== undefined) {
+      mergeChannelContracts(existingChannel, built);
+      return;
+    }
+
+    const existingName = channelsByPathFragment.get(built.pathFragment);
+    if (existingName !== undefined) {
       throw new Error(
-        `Channels "${existing}" and "${channelName}" have the same API path fragment "${pathFragment}". ` +
+        `Channels "${existingName}" and "${channelName}" have the same API path fragment "${built.pathFragment}". ` +
           "Use channel names that differ after removing the -channel suffix."
       );
     }
-    channelsByPathFragment.set(pathFragment, channelName);
-  }
+    channelsByPathFragment.set(built.pathFragment, channelName);
+    channelsByName.set(channelName, built);
+  });
+
+  const apiConfig = { channels: [...channelsByName.values()] };
 
   // Ensure directory exists
   if (!fs.existsSync(dir)) {
@@ -641,7 +650,35 @@ export async function saveApiConfig(
   fs.writeFileSync(apiConfigPath, JSON.stringify(apiConfig, null, 2));
 }
 
-function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string) {
+interface ApiContractConfig {
+  contractName: string;
+  chaincodeName: string;
+  pathFragment: string;
+}
+
+interface ApiChannelConfig {
+  pathFragment: string;
+  channelName: string;
+  asLocalHost: boolean;
+  contracts: ApiContractConfig[];
+}
+
+// Append the contracts of a second reference to the same channel, rejecting any
+// contract whose API path fragment already exists on that channel.
+function mergeChannelContracts(target: ApiChannelConfig, source: ApiChannelConfig): void {
+  const seen = new Set(target.contracts.map((contract) => contract.pathFragment));
+  for (const contract of source.contracts) {
+    if (seen.has(contract.pathFragment)) {
+      throw new Error(
+        `Duplicate contract path fragment "${contract.pathFragment}" on channel "${target.channelName}".`
+      );
+    }
+    seen.add(contract.pathFragment);
+    target.contracts.push(contract);
+  }
+}
+
+function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string): ApiChannelConfig {
   const contractNamesArr = JSON.parse(contracts) as { contractName?: unknown }[];
 
   if (!contractNamesArr || !Array.isArray(contractNamesArr)) {

@@ -61,6 +61,51 @@ describe("saveApiConfig contract names", () => {
     expect(stripped.channels[0].pathFragment).toEqual("product");
   });
 
+  it("combines multiple chaincodes on one channel into a single channel entry", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When
+    await saveApiConfig(
+      dir,
+      ['[{"contractName":"Assets"}]', '[{"contractName":"Market"}]'],
+      ["app-channel", "app-channel"],
+      ["assets", "market"]
+    );
+
+    // Then
+    const config = JSON.parse(fs.readFileSync(path.join(dir, "api-config.json"), "utf8")) as {
+      channels: {
+        channelName: string;
+        pathFragment: string;
+        contracts: { contractName: string; chaincodeName: string; pathFragment: string }[];
+      }[];
+    };
+    expect(config.channels).toHaveLength(1);
+    expect(config.channels[0].channelName).toEqual("app-channel");
+    expect(config.channels[0].pathFragment).toEqual("app");
+    expect(config.channels[0].contracts).toEqual([
+      { contractName: "Assets", chaincodeName: "assets", pathFragment: "Assets" },
+      { contractName: "Market", chaincodeName: "market", pathFragment: "Market" }
+    ]);
+  });
+
+  it("rejects colliding contract path fragments on one channel", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When & Then
+    await expect(
+      saveApiConfig(
+        dir,
+        ['[{"contractName":"Shared"}]', '[{"contractName":"Shared"}]'],
+        ["app-channel", "app-channel"],
+        ["assets", "market"]
+      )
+    ).rejects.toThrow(/Duplicate contract path fragment "Shared" on channel "app-channel"/);
+    expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
+  });
+
   it("rejects channels with the same path fragment", async () => {
     // Given
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
