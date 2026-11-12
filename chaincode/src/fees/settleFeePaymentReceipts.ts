@@ -22,7 +22,7 @@ import {
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, getObjectsByKeys, putChainObject } from "../utils";
+import { getObjectByKey, getObjectsByKeys, getObjectsByPartialCompositeKey, putChainObject } from "../utils";
 
 export interface SettleFeePaymentReceiptsParams {
   chainKeys: string[];
@@ -33,6 +33,12 @@ export async function settleFeePaymentReceipts(
   data: SettleFeePaymentReceiptsParams
 ): Promise<SettleFeePaymentReceiptsResponse> {
   const results = await getObjectsByKeys(ctx, FeeChannelPaymentReceipt, data.chainKeys);
+
+  // A user receipt aggregates channel receipts across every fee code charged
+  // to the user for a given day and transaction. Settle the selected channel
+  // receipts first, then derive each affected user receipt's status once, so a
+  // user receipt is only marked settled when all its components are settled.
+  const userReceiptKeys = new Set<string>();
 
   for (const receipt of results) {
     receipt.status = FeeReceiptStatus.Settled;
@@ -48,9 +54,38 @@ export async function settleFeePaymentReceipts(
       txId
     ]);
 
+    userReceiptKeys.add(userReceiptKey);
+  }
+
+  const channelReceiptsByDay = new Map<string, FeeChannelPaymentReceipt[]>();
+
+  for (const userReceiptKey of userReceiptKeys) {
     const userReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
 
-    userReceipt.status = FeeReceiptStatus.Settled;
+    const { paidByUser, year, month, day, txId } = userReceipt;
+
+    // The fee code precedes the user and transaction in the channel receipt
+    // key, so query the day and filter to the components of this user receipt.
+    const dayKey = `${year}/${month}/${day}`;
+    let dayReceipts = channelReceiptsByDay.get(dayKey);
+    if (dayReceipts === undefined) {
+      dayReceipts = await getObjectsByPartialCompositeKey(
+        ctx,
+        FeeChannelPaymentReceipt.INDEX_KEY,
+        [year, month, day],
+        FeeChannelPaymentReceipt
+      );
+      channelReceiptsByDay.set(dayKey, dayReceipts);
+    }
+
+    const components = dayReceipts.filter(
+      (receipt) => receipt.paidByUser === paidByUser && receipt.txId === txId
+    );
+
+    const allSettled =
+      components.length > 0 && components.every((receipt) => receipt.status === FeeReceiptStatus.Settled);
+
+    userReceipt.status = allSettled ? FeeReceiptStatus.Settled : FeeReceiptStatus.Open;
 
     await putChainObject(ctx, userReceipt);
   }

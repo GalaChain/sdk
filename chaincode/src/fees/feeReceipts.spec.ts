@@ -25,9 +25,11 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainFeeContract } from "../__test__/GalaChainFeeContract";
+import { getObjectByKey } from "../utils";
 import { fetchFeeAuthorizations } from "./fetchFeeAuthorizations";
 import { fetchFeeCreditReceipts } from "./fetchFeeCreditReceipts";
 import { fetchFeePayments } from "./fetchFeePayments";
+import { settleFeePaymentReceipts } from "./settleFeePaymentReceipts";
 import { writeChannelPaymentReceipt } from "./writeChannelPaymentReceipt";
 import { writeUserPaymentReceipt } from "./writeUserPaymentReceipt";
 
@@ -88,6 +90,94 @@ describe("fee receipts", () => {
     });
 
     expect(getWrites()).toEqual(writesMap(expected));
+  });
+
+  it("keeps a user receipt open while any contributing channel receipt is open", async () => {
+    // Given
+    const base = {
+      year: "2026",
+      month: "01",
+      day: "02",
+      paidByUser,
+      txId: "tx-1"
+    };
+    const channelA = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "TransferToken",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    const channelB = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Open
+    });
+    const userReceipt = await createValidChainObject(FeeUserPaymentReceipt, {
+      ...base,
+      quantity: new BigNumber("5"),
+      status: FeeReceiptStatus.Open
+    });
+    const { ctx } = fixture(GalaChainFeeContract).savedState(channelA, channelB, userReceipt);
+
+    // When
+    await settleFeePaymentReceipts(ctx, { chainKeys: [channelA.getCompositeKey()] });
+
+    // Then
+    const settledChannelA = await getObjectByKey(ctx, FeeChannelPaymentReceipt, channelA.getCompositeKey());
+    const stillOpenChannelB = await getObjectByKey(ctx, FeeChannelPaymentReceipt, channelB.getCompositeKey());
+    const aggregatedUserReceipt = await getObjectByKey(
+      ctx,
+      FeeUserPaymentReceipt,
+      userReceipt.getCompositeKey()
+    );
+
+    expect(settledChannelA.status).toBe(FeeReceiptStatus.Settled);
+    expect(stillOpenChannelB.status).toBe(FeeReceiptStatus.Open);
+    expect(aggregatedUserReceipt.status).toBe(FeeReceiptStatus.Open);
+  });
+
+  it("settles a user receipt once every contributing channel receipt settles", async () => {
+    // Given
+    const base = {
+      year: "2026",
+      month: "01",
+      day: "02",
+      paidByUser,
+      txId: "tx-1"
+    };
+    const channelA = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "TransferToken",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    const channelB = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Open
+    });
+    const userReceipt = await createValidChainObject(FeeUserPaymentReceipt, {
+      ...base,
+      quantity: new BigNumber("5"),
+      status: FeeReceiptStatus.Open
+    });
+    const { ctx } = fixture(GalaChainFeeContract).savedState(channelA, channelB, userReceipt);
+
+    // When
+    await settleFeePaymentReceipts(ctx, {
+      chainKeys: [channelA.getCompositeKey(), channelB.getCompositeKey()]
+    });
+
+    // Then
+    const aggregatedUserReceipt = await getObjectByKey(
+      ctx,
+      FeeUserPaymentReceipt,
+      userReceipt.getCompositeKey()
+    );
+
+    expect(aggregatedUserReceipt.status).toBe(FeeReceiptStatus.Settled);
   });
 
   it("finds a channel payment when feeCode is queried without an hour", async () => {
