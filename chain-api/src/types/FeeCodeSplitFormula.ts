@@ -88,6 +88,18 @@ export class FeeCodeSplitFormula extends ChainObject {
     const transferPercentages: FeeCodeTransferPercentage[] = this.transferPercentages;
     const transferQuantities: FeeCodeTransferQuantity[] = [];
 
+    // Reject a fee that carries more decimal places than the payment token supports.
+    // Silently rounding it here would make the distributed amounts sum to less than the
+    // assessed quantity recorded by the caller.
+    const feeDecimalPlaces = totalFeeQuantity.decimalPlaces() ?? 0;
+    if (feeDecimalPlaces > tokenDecimals) {
+      throw new ValidationFailedError(
+        `FeeCodeSplitFormula cannot split a fee quantity with more decimal places than the ` +
+          `payment token supports. Received ${totalFeeQuantity.toFixed()} with ` +
+          `${feeDecimalPlaces} decimal places for a token with ${tokenDecimals} decimals.`
+      );
+    }
+
     let remainingFeeQuantity = totalFeeQuantity.decimalPlaces(tokenDecimals);
 
     for (let i = 0; i < transferPercentages.length; i++) {

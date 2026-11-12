@@ -37,10 +37,7 @@ test("calculateAmounts() method calculates correct amounts and respects TokenCla
 
   const simpleIntegerFee = new BigNumber("100");
 
-  const decimalFee = new BigNumber(
-    "3.14159265358979323846264338327950288419716939937510582097" +
-      "49445923078164062862089986280348253421170679"
-  );
+  const decimalFee = new BigNumber("3.14159265");
 
   const tokenClassDecimalPlaces = 8;
 
@@ -225,6 +222,21 @@ test("calculateAmounts() does not assign a negative burn when rounded transfers 
 
   expect(burnQuantity.isNegative()).toBe(false);
   expect(burnQuantity.plus(transferSum).toFixed()).toBe(new BigNumber("0.02").toFixed());
+});
+
+test("calculateAmounts() rejects a fee with more decimals than the token supports", () => {
+  // Given
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 1,
+    transferPercentages: []
+  });
+
+  // When
+  const call = () => splitFormula.calculateAmounts(new BigNumber("0.004"), 2);
+
+  // Then
+  expect(call).toThrow(ValidationFailedError);
 });
 
 test("calculateAmounts() assigns a zero burn for a zero-burn formula", () => {
