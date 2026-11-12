@@ -126,7 +126,13 @@ export async function hasPendingApplyRequests(
   const minDelayMs = dto.minDelayMs ?? MIN_DELAY_MS;
   const cutoffTime = Math.max(0, ctx.txUnixTime - minDelayMs);
   const { startKey, stopKey } = getApplyRequestsKeyRange(contractName, cutoffTime);
+  // A range scan reads committed rows, so skip rows already deleted earlier in this
+  // transaction to keep the pending check consistent with what a sweep would apply.
+  const stagedDeletes = ctx.stub.getDeletes();
   for await (const kv of ctx.stub.getStateByRange(startKey, stopKey)) {
+    if (kv.key in stagedDeletes) {
+      continue;
+    }
     if (kv.value) {
       return true;
     }
@@ -147,6 +153,12 @@ export async function applySavedRequests(
   const { startKey, stopKey } = getApplyRequestsKeyRange(contractName, cutoffTime);
   const iterator = ctx.stub.getStateByRange(startKey, stopKey);
 
+  // A range scan reads committed rows, so a row already deleted earlier in this
+  // transaction (for example by an earlier sweep in the same batch) would be read
+  // again. Skip rows staged for deletion so a saved request is applied at most once
+  // per transaction.
+  const stagedDeletes = ctx.stub.getDeletes();
+
   const responses: AppliedRequest[] = [];
 
   for await (const kv of iterator) {
@@ -155,6 +167,9 @@ export async function applySavedRequests(
     }
 
     const requestKey = kv.key;
+    if (requestKey in stagedDeletes) {
+      continue;
+    }
     const request = JSON.parse(Buffer.from(kv.value).toString("utf8")) as SavedRequest;
     const sandboxCtx = ctx.createReadOnlyContext(responses.length);
     sandboxCtx.stub.setWrites(ctx.stub.getWrites());

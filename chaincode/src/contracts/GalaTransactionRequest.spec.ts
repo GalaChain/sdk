@@ -18,10 +18,11 @@ import {
   UpdateUserRolesDto,
   createValidSubmitDTO
 } from "@gala-chain/api";
-import { TestChaincode, transactionSuccess } from "@gala-chain/test";
+import { TestChaincode, fixture, transactionSuccess, users } from "@gala-chain/test";
 import { plainToInstance } from "class-transformer";
 
 import TestGalaContract, { KVDto } from "../__test__/TestGalaContract";
+import { RequestMethodHandler, applySavedRequests, saveRequest } from "./GalaTransactionRequest";
 import { PublicKeyContract } from "./PublicKeyContract";
 import { createRegisteredUser } from "./authenticate.testutils.spec";
 
@@ -111,5 +112,47 @@ describe("ApplyRequests uniqueKey", () => {
     // Then
     await expect(applyResponse).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
     expect(await chaincode.invoke("TestGalaContract:Get", "queued-key")).toEqual(transactionSuccess(""));
+  });
+});
+
+describe("applySavedRequests repeated sweeps", () => {
+  it("applies a saved request at most once across sweeps in the same transaction", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    let applyCount = 0;
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ApplyPutKv"]: async (sandboxCtx, params) => {
+        applyCount += 1;
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      }
+    };
+
+    // Commit a queued request, then start the sweeps with a fresh write cache so the row
+    // is only present in committed state, as it would be in a later transaction.
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const first = await applySavedRequests(ctx, contractName, dto, handlers);
+    const second = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(first).toHaveLength(1);
+    expect(first[0].uniqueKey).toEqual("request-uk-1");
+    expect(second).toHaveLength(0);
+    expect(applyCount).toEqual(1);
   });
 });
