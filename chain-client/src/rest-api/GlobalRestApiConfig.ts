@@ -125,13 +125,19 @@ export class GlobalRestApiConfig {
     }
   }
 
-  public setContractApi(restApiUrl: string, params: SetContractApiParams) {
-    const key = contractApiKey(restApiUrl, params.channelName, params.chaincodeName, params.contractName);
+  public setContractApi(restApiUrl: string, params: SetContractApiParams, scope = "") {
+    const key = contractApiKey(
+      restApiUrl,
+      params.channelName,
+      params.chaincodeName,
+      params.contractName,
+      scope
+    );
     this.contractApis[key] = { contractPath: params.contractPath, api: params.api };
   }
 
-  public getContractApi(restApiUrl: string, params: ContractConfig) {
-    const key = contractApiKey(restApiUrl, params.channel, params.chaincode, params.contract);
+  public getContractApi(restApiUrl: string, params: ContractConfig, scope = "") {
+    const key = contractApiKey(restApiUrl, params.channel, params.chaincode, params.contract, scope);
     if (!Object.prototype.hasOwnProperty.call(this.contractApis, key)) {
       throw new Error(`Cannot find contract API for key ${key}`);
     }
@@ -199,8 +205,14 @@ export function requireSecureRestApiUrl(apiUrl: string): void {
   throw new Error("REST API URL must use https. http is allowed only for localhost.");
 }
 
-function contractApiKey(apiUrl: string, channel: string, chaincode: string, contract: string): string {
-  return JSON.stringify([normalizeRestApiUrl(apiUrl), channel, chaincode, contract]);
+function contractApiKey(
+  apiUrl: string,
+  channel: string,
+  chaincode: string,
+  contract: string,
+  scope: string
+): string {
+  return JSON.stringify([normalizeRestApiUrl(apiUrl), channel, chaincode, contract, scope]);
 }
 
 function fabloAuthKey(apiUrl: string, credentials: RestApiAdminCredentials, orgMsp: string): string {

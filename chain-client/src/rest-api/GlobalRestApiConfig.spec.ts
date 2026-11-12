@@ -95,11 +95,47 @@ describe("REST cache scope", () => {
     });
 
     await first.forContract(contract).disconnect();
-    await second.forContract(extra).disconnect();
+    const extraClient = second.forContract(extra);
+    await extraClient.disconnect();
 
     const urls = post.mock.calls.map((call) => String(call[0]));
     expect(urls.some((called) => called.includes("/user/enroll"))).toBe(false);
-    expect(globalRestApiConfig.getContractApi(url, extra).contractPath).toBe("product/extra");
+
+    post.mockClear();
+    await extraClient.evaluateTransaction("Ping");
+    const called = post.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain(`${url}/product/extra/Ping`);
+  });
+
+  it("keeps each builder's route when another scope publishes the same contract", async () => {
+    // Given two builders at one endpoint resolving the same contract via different routes
+    const url = "https://shared-endpoint.example";
+    const credsA = { adminKey: "admin", adminSecret: "a" };
+    const credsB = { adminKey: "admin", adminSecret: "b" };
+    const channelFor = (fragment: string) => ({
+      channelName: "product",
+      pathFragment: fragment,
+      contracts: [{ chaincodeName: "assets", contractName: "GalaChainToken", pathFragment: "tokens" }]
+    });
+    post.mockResolvedValue({
+      data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+    });
+
+    const builderA = new RestApiClientBuilder(url, "Org1", credsA, { channels: [channelFor("route-a")] });
+    const builderB = new RestApiClientBuilder(url, "Org1", credsB, { channels: [channelFor("route-b")] });
+
+    const clientA = builderA.forContract(contract);
+    await clientA.disconnect();
+
+    // When another builder publishes the same contract under a different route
+    await builderB.forContract(contract).disconnect();
+
+    // Then the first builder's client still targets its own route
+    post.mockClear();
+    await clientA.evaluateTransaction("Ping");
+    const called = post.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain(`${url}/route-a/tokens/Ping`);
+    expect(called.some((requested) => requested.includes("route-b"))).toBe(false);
   });
 });
 
@@ -108,7 +144,7 @@ describe("getContractApi", () => {
     const params = { channel: "missing", chaincode: "assets", contract: "Unknown" };
 
     expect(() => globalRestApiConfig.getContractApi("http://missing.example", params)).toThrow(
-      'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown"]'
+      'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown",""]'
     );
   });
 });

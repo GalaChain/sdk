@@ -40,9 +40,10 @@ async function getPath(
   restApiUrl: string,
   cfg: ContractConfig,
   method: string,
-  isWrite: boolean
+  isWrite: boolean,
+  scope: string
 ): Promise<string> {
-  const { api, contractPath } = globalRestApiConfig.getContractApi(restApiUrl, cfg);
+  const { api, contractPath } = globalRestApiConfig.getContractApi(restApiUrl, cfg, scope);
 
   const methodApi = api.methods.find((m) => m.methodName === method);
 
@@ -68,7 +69,8 @@ export class RestApiClient extends ChainClient {
     builder: Promise<ChainClientBuilder>,
     restApiUrl: string,
     contractConfig: ContractConfig,
-    orgMsp: string
+    orgMsp: string,
+    private readonly scope = ""
   ) {
     super(builder, "default-user", contractConfig, orgMsp);
     requireSecureRestApiUrl(restApiUrl);
@@ -91,7 +93,7 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true);
+    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true, this.scope);
 
     return this.post(path, dtoOrResp, resp, options);
   }
@@ -102,7 +104,7 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false);
+    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false, this.scope);
 
     return this.post(path, dtoOrResp, resp, options);
   }

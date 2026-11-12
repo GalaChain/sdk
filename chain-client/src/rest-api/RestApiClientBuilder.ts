@@ -70,7 +70,7 @@ export class RestApiClientBuilder extends ChainClientBuilder {
     const apis = await this.getContractApisFromGCRestApi(signal);
 
     for (const api of apis) {
-      globalRestApiConfig.setContractApi(this.restApiUrl, api);
+      globalRestApiConfig.setContractApi(this.restApiUrl, api, scope);
     }
 
     globalRestApiConfig.markBuilderScopePublished(scope);
@@ -83,8 +83,9 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   public forContract(config: ContractConfig): ChainClient {
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
     const readyBuilder = this.ensureInitializedRestApi().then(() => this);
-    return new AsyncProxyClient(readyBuilder, this.credentials.adminKey, config, this.orgMsp);
+    return new AsyncProxyClient(readyBuilder, this.credentials.adminKey, config, this.orgMsp, scope);
   }
 }
 
@@ -95,14 +96,21 @@ class AsyncProxyClient extends ChainClient {
     private readonly readyBuilder: Promise<RestApiClientBuilder>,
     adminKey: string,
     contractConfig: ContractConfig,
-    orgMsp: string
+    orgMsp: string,
+    private readonly scope: string
   ) {
     super(readyBuilder, adminKey, contractConfig, orgMsp);
     this.clientPromise = readyBuilder.then((b) => this.createClient(b, contractConfig));
   }
 
   private createClient(builder: RestApiClientBuilder, contractConfig: ContractConfig): ChainClient {
-    return new RestApiClient(Promise.resolve(builder), builder.restApiUrl, contractConfig, this.orgMsp);
+    return new RestApiClient(
+      Promise.resolve(builder),
+      builder.restApiUrl,
+      contractConfig,
+      this.orgMsp,
+      this.scope
+    );
   }
 
   public async disconnect(): Promise<void> {
