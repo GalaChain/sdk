@@ -333,6 +333,57 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual(writesMap(allowance));
   });
 
+  it("keeps a finite use count for an unlimited-quantity allowance", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const currencyClassKey = currency.tokenClassKey();
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const currencyBalance = plainToInstance(TokenBalance, {
+      owner: users.testUser2.identityKey,
+      ...currencyClassKey,
+      instanceIds: [],
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser2)
+      .savedState(currencyClass, currencyInstance, currencyBalance);
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber(Infinity) }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then - the requested finite use count is preserved and a use counter is initialized,
+    // while the unlimited quantity leaves no quantity counter
+    const allowance = currency.tokenAllowance((a) => ({
+      ...a,
+      created: ctx.txUnixTime,
+      quantity: new BigNumber(Infinity),
+      grantedBy: users.testUser2.identityKey,
+      grantedTo: users.testUser1.identityKey,
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0")
+    }));
+    delete allowance.quantitySpent;
+
+    expect(response).toEqual(GalaChainResponse.Success([allowance]));
+    expect(getWrites()).toEqual(writesMap(allowance));
+  });
+
   it("ensures a unique set of users", async () => {
     // Given
     const currencyInstance = currency.tokenInstance();

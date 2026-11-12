@@ -191,6 +191,7 @@ describe("BurnTokens", () => {
     const burnQty = new BigNumber("1");
     const tokenBurnAllowance = currency.tokenBurnAllowance();
     tokenBurnAllowance.quantity = new BigNumber(Infinity);
+    tokenBurnAllowance.uses = new BigNumber(Infinity);
     delete tokenBurnAllowance.usesSpent;
     delete tokenBurnAllowance.quantitySpent;
 

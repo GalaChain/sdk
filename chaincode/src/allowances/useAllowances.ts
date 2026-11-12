@@ -78,54 +78,59 @@ export async function useAllowances(
       continue;
     }
 
-    // Only update chain objects if quantitySpent and usesSpent are defined(and therefore the tokenAllowance quantity is finite)
-    if (tokenAllowance.quantitySpent !== undefined && tokenAllowance.usesSpent !== undefined) {
-      // we still need to remove
-      const quantityToRemove: BigNumber = BigNumber.min.apply(null, [
-        quantityRemaining,
-        tokenAllowance.quantity.minus(tokenAllowance.quantitySpent)
-      ]);
+    const quantityIsFinite = tokenAllowance.quantity.isFinite();
+    const usesAreFinite = tokenAllowance.uses.isFinite();
 
-      // Remove it from the allowance
-      tokenAllowance.quantitySpent = tokenAllowance.quantitySpent.plus(quantityToRemove);
+    // An allowance with both unlimited quantity and unlimited uses needs no accounting.
+    if (!quantityIsFinite && !usesAreFinite) {
+      hasInfiniteAllowances = true;
+      continue;
+    }
 
-      // Update running total of quantity to be removed
-      quantityRemaining = quantityRemaining.minus(quantityToRemove);
+    // Consume from this allowance, capped by its remaining quantity when the quantity is finite.
+    const quantitySpent = tokenAllowance.quantitySpent ?? new BigNumber(0);
+    const quantityToRemove: BigNumber = quantityIsFinite
+      ? BigNumber.min(quantityRemaining, tokenAllowance.quantity.minus(quantitySpent))
+      : quantityRemaining;
 
-      // Expend a use from the allowance
-      tokenAllowance.usesSpent = tokenAllowance.usesSpent.plus(1);
-
-      // TODO consider not doing this, it is not obvious and may complicate reasoning about the code
-      // probably we can have tokenAllowance.isStillValid(nowTimestamp) which would check quantities, uses and expiration
-      // if all uses are spent, mark the allowance as expired
-      if (
-        tokenAllowance.usesSpent?.isEqualTo(tokenAllowance.uses) ||
-        tokenAllowance.quantitySpent?.isEqualTo(tokenAllowance.quantity)
-      ) {
-        tokenAllowance.expires = ctx.txUnixTime;
-      }
-
-      // Create a claim on the allowance
-      const newClaim = new TokenClaim();
-
-      newClaim.ownerKey = tokenAllowance.grantedTo;
-      newClaim.issuerKey = tokenAllowance.grantedBy;
-      newClaim.collection = tokenAllowance.collection;
-      newClaim.category = tokenAllowance.category;
-      newClaim.type = tokenAllowance.type;
-      newClaim.additionalKey = tokenAllowance.additionalKey;
-      newClaim.instance = tokenAllowance.instance;
-      newClaim.action = tokenAllowance.allowanceType;
-      newClaim.quantity = quantityToRemove;
-      newClaim.allowanceCreated = tokenAllowance.created;
-      newClaim.claimSequence = tokenAllowance.usesSpent; // 1-based claim sequence
-      newClaim.created = ctx.txUnixTime;
-
-      await putChainObject(ctx, newClaim);
-      await putChainObject(ctx, tokenAllowance);
+    if (quantityIsFinite) {
+      tokenAllowance.quantitySpent = quantitySpent.plus(quantityToRemove);
     } else {
       hasInfiniteAllowances = true;
     }
+
+    // Update running total of quantity to be removed
+    quantityRemaining = quantityRemaining.minus(quantityToRemove);
+
+    // Expend a use from the allowance
+    tokenAllowance.usesSpent = (tokenAllowance.usesSpent ?? new BigNumber(0)).plus(1);
+
+    // If all uses or the full quantity are spent, mark the allowance as expired.
+    if (
+      (usesAreFinite && tokenAllowance.usesSpent.isGreaterThanOrEqualTo(tokenAllowance.uses)) ||
+      (quantityIsFinite && tokenAllowance.quantitySpent?.isGreaterThanOrEqualTo(tokenAllowance.quantity))
+    ) {
+      tokenAllowance.expires = ctx.txUnixTime;
+    }
+
+    // Create a claim on the allowance
+    const newClaim = new TokenClaim();
+
+    newClaim.ownerKey = tokenAllowance.grantedTo;
+    newClaim.issuerKey = tokenAllowance.grantedBy;
+    newClaim.collection = tokenAllowance.collection;
+    newClaim.category = tokenAllowance.category;
+    newClaim.type = tokenAllowance.type;
+    newClaim.additionalKey = tokenAllowance.additionalKey;
+    newClaim.instance = tokenAllowance.instance;
+    newClaim.action = tokenAllowance.allowanceType;
+    newClaim.quantity = quantityToRemove;
+    newClaim.allowanceCreated = tokenAllowance.created;
+    newClaim.claimSequence = tokenAllowance.usesSpent; // 1-based claim sequence
+    newClaim.created = ctx.txUnixTime;
+
+    await putChainObject(ctx, newClaim);
+    await putChainObject(ctx, tokenAllowance);
   }
 
   // This means there was an exception because we should not have started

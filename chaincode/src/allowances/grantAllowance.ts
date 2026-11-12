@@ -353,7 +353,7 @@ async function putAllowancesOnChain(
       additionalKey: instanceKey.additionalKey,
       instance: instanceKey.instance,
       quantity: quantities[index].quantity,
-      uses: quantities[index].quantity.isFinite() ? uses : new BigNumber(Infinity),
+      uses,
       expires,
       allowanceType: allowanceType,
       grantedBy: ctx.callingUser,
@@ -363,6 +363,11 @@ async function putAllowancesOnChain(
 
     if (quantities[index].quantity.isFinite()) {
       newAllowance.quantitySpent = new BigNumber(0);
+    }
+
+    // Keep a use counter whenever either the quantity or the use count is finite, so each
+    // consumption is recorded and a finite use count is enforced even when the quantity is unlimited.
+    if (quantities[index].quantity.isFinite() || uses.isFinite()) {
       newAllowance.usesSpent = new BigNumber(0);
     }
 
