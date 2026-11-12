@@ -23,6 +23,7 @@ import {
   FeeThresholdUses,
   GalaChainResponse,
   MintTokenDto,
+  PaymentRequiredError,
   TokenClassKey,
   TokenInstanceKey,
   TokenMintConfiguration,
@@ -33,6 +34,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
+import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
 import { mintTokenExitGate } from "./exitGateImplementations";
 import { percentageOfQuantity } from "./extendedFeeGateProcessing";
@@ -122,5 +124,89 @@ describe("mintTokenExitGate", () => {
     );
 
     expect(getWrites()).toEqual({});
+  });
+
+  it("rejects the post-mint burn when minting to another recipient without burn authority", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), currency.tokenBalance(), configuration);
+
+    // When
+    const result = mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("4"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+
+    // Then
+    await expect(result).rejects.toThrow(PaymentRequiredError);
+  });
+
+  it("burns the recipient balance when the recipient granted burn authority", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+    const burnAllowance = currency.tokenBurnAllowance();
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(
+        currency.tokenClass(),
+        currency.tokenInstance(),
+        currency.tokenBalance(),
+        burnAllowance,
+        configuration
+      );
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("4"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(getWrites()).not.toEqual({});
+  });
+
+  it("burns the caller's own balance on a self mint without a burn allowance", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), currency.tokenBalance(), configuration);
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("4"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(getWrites()).not.toEqual({});
   });
 });

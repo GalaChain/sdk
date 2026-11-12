@@ -120,10 +120,15 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
       instance
     });
 
+    // Only bypass the burn allowance check when the mint recipient is the
+    // calling user, who consents to burning their own balance. Burning a
+    // different recipient's balance requires that recipient's Burn authority.
+    const selfOwned = owner === ctx.callingUser;
+
     await burnTokens(ctx, {
       owner,
       toBurn: [{ tokenInstanceKey: token, quantity: mintQuantityToBurn }],
-      preValidated: true
+      preValidated: selfOwned
     }).catch((e) => {
       throw new PaymentRequiredError(
         `burnToMintProcessing failure for ${token.toStringKey()}: ${e.message}`,
