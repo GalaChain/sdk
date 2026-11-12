@@ -14,7 +14,7 @@
  */
 import { classToPlain as instanceToPlain } from "class-transformer";
 
-import { ChainKeyMetadata } from "../utils";
+import { getChainKeys } from "../utils";
 import { ChainObject, NestedCompositeKeyPart } from "./ChainObject";
 
 export function compositeKeyOmittingUnset(
@@ -22,11 +22,9 @@ export function compositeKeyOmittingUnset(
   indexKey: string,
   omitUnsetKeys: string[]
 ): string {
-  const fields: ChainKeyMetadata[] =
-    Reflect.getOwnMetadata("galachain:chainkey", Object.getPrototypeOf(instance)) || [];
+  const fields = getChainKeys(Object.getPrototypeOf(instance));
   const plain = instanceToPlain(instance);
   const keyParts = fields
-    .sort((a, b) => a.position - b.position)
     .filter((field) => {
       const name = field.key.toString();
       if (!omitUnsetKeys.includes(name)) {

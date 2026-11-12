@@ -14,6 +14,8 @@
  */
 import "reflect-metadata";
 
+import { ValidationFailedError } from "./error";
+
 export interface ChainKeyConfig {
   position: number;
   nestedCompositeKey?: boolean;
@@ -34,4 +36,46 @@ export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
       Reflect.defineMetadata("galachain:chainkey", fields, target);
     }
   };
+}
+
+/**
+ * Resolves the @ChainKey fields that identify an object, walking the whole
+ * prototype chain so that keys declared on parent classes are kept for
+ * subclass instances. A subclass declaration overrides an inherited one for
+ * the same property. The result is sorted by position; two different
+ * properties claiming the same position are rejected.
+ *
+ * @param prototype the instance prototype to resolve keys from, e.g. the value
+ *   returned by `Object.getPrototypeOf(instance)`
+ */
+export function getChainKeys(prototype: object | null): ChainKeyMetadata[] {
+  const byKey = new Map<string, ChainKeyMetadata>();
+
+  // Walk from the most-derived prototype up to the base; the first declaration
+  // seen for a property wins, so a subclass overrides its parent.
+  let proto = prototype;
+  while (proto && proto !== Object.prototype) {
+    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", proto) || [];
+    for (const field of fields) {
+      const name = String(field.key);
+      if (!byKey.has(name)) {
+        byKey.set(name, field);
+      }
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+
+  const byPosition = new Map<number, ChainKeyMetadata>();
+  for (const field of byKey.values()) {
+    const existing = byPosition.get(field.position);
+    if (existing !== undefined && existing.key !== field.key) {
+      throw new ValidationFailedError(
+        `@ChainKey position ${field.position} is declared by both ` +
+          `${String(existing.key)} and ${String(field.key)}`
+      );
+    }
+    byPosition.set(field.position, field);
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => a.position - b.position);
 }
