@@ -272,7 +272,11 @@ describe("EIP-712 Signing", () => {
   });
 
   it("signs the original numeric value through the signing client", async () => {
-    const client = new SigningClient("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const client = new SigningClient("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     const signed = (await client.sign("FeeSplit", {
       feeCode: "SPLIT",
       burnPercentage: 0.9,

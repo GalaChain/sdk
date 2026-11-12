@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, signatures, withDtoOperation } from "@gala-chain/api";
+import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
 import {
   BrowserProvider,
   Eip1193Provider,
@@ -149,7 +149,7 @@ export class BrowserConnectClient extends WebSigner {
     }
 
     try {
-      const stamped = withDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
       const record = stamped as T & Record<string, unknown>;
       const existing = existingSignatures(record);
       const signer = await this.provider.getSigner();

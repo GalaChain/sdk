@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, signatures, withDtoOperation } from "@gala-chain/api";
+import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
 import { ethers } from "ethers";
 
 import { CustomClient, GalaChainProviderOptions } from "../GalaChainClient";
@@ -46,7 +46,7 @@ export class SigningClient extends CustomClient {
     signingType: SigningType = this.options?.signingType ?? SigningType.SIGN_TYPED_DATA
   ): Promise<U & { signature: string; prefix?: string }> {
     try {
-      const message = withDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const message = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
       const prefix = calculatePersonalSignPrefix(message);
       const prefixedPayload = { ...message, prefix };
 

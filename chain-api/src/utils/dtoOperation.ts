@@ -71,3 +71,27 @@ export function withDtoOperation<T>(payload: T, operation: string | undefined): 
   }
   return { ...(payload as object), dtoOperation: operation } as T;
 }
+
+/**
+ * Stamps dtoOperation onto a payload that is about to be signed, and rejects
+ * the request when no operation can be derived. A signed payload without an
+ * operation is rejected by the chain, so the caller is stopped locally before
+ * the wallet is asked to approve it.
+ *
+ * A payload that already names an operation, or that already carries
+ * cryptographic material, is returned unchanged.
+ */
+export function requireDtoOperation<T>(payload: T, operation: string | undefined): T {
+  const stamped = withDtoOperation(payload, operation);
+  if (hasApproval(stamped)) {
+    return stamped;
+  }
+  const record = stamped as { dtoOperation?: unknown } | null;
+  if (record !== null && typeof record.dtoOperation === "string" && record.dtoOperation.length > 0) {
+    return stamped;
+  }
+  throw new Error(
+    "Cannot sign without an operation. Set channel, chaincode, and contract on the " +
+      "client, or set dtoOperation on the payload before signing."
+  );
+}

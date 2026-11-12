@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, hasApproval, withDtoOperation } from "./dtoOperation";
+import { configuredDtoOperation, hasApproval, requireDtoOperation, withDtoOperation } from "./dtoOperation";
 
 describe("configuredDtoOperation", () => {
   it("joins the channel, chaincode, contract, and method", () => {
@@ -59,6 +59,41 @@ describe("withDtoOperation", () => {
   it("does not add an operation to a payload carrying a public key proof", () => {
     const payload = { publicKeySignature: "abc" };
     expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+});
+
+describe("requireDtoOperation", () => {
+  it("sets the operation on an unsigned payload", () => {
+    // Given / When / Then
+    expect(
+      requireDtoOperation({ quantity: "1" }, "asset-channel_basic-asset_GalaChainToken:TransferToken")
+    ).toEqual({
+      quantity: "1",
+      dtoOperation: "asset-channel_basic-asset_GalaChainToken:TransferToken"
+    });
+  });
+
+  it("keeps an operation that is already set even when none can be derived", () => {
+    // Given
+    const payload = { dtoOperation: "kept" };
+
+    // When & Then
+    expect(requireDtoOperation(payload, undefined)).toBe(payload);
+  });
+
+  it("returns an approved payload unchanged even when none can be derived", () => {
+    // Given
+    const payload = { signature: "abc" };
+
+    // When & Then
+    expect(requireDtoOperation(payload, undefined)).toBe(payload);
+  });
+
+  it("rejects an unsigned payload when no operation can be derived", () => {
+    // Given / When & Then
+    expect(() => requireDtoOperation({ quantity: "1" }, undefined)).toThrow(
+      "Cannot sign without an operation"
+    );
   });
 });
 

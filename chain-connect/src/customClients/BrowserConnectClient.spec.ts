@@ -116,6 +116,17 @@ describe("BrowserConnectClient multisig", () => {
     expect(recoveredAddress(signed.multisig?.[1] as string, signed)).toBe(second.address);
   });
 
+  it("rejects a fresh signing request when no operation can be derived", async () => {
+    // Given
+    const client = new BrowserConnectClient(walletProvider(new Wallet(secondKey)));
+    await client.connect();
+
+    // When & Then
+    await expect(client.sign("TransferToken", { quantity: "1", uniqueKey: "k" })).rejects.toThrow(
+      "Cannot sign without an operation"
+    );
+  });
+
   it("rejects a payload whose signatures a wallet cannot match", async () => {
     // Given
     const client = new BrowserConnectClient(walletProvider(new Wallet(secondKey)));

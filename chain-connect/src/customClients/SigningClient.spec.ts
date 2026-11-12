@@ -23,7 +23,12 @@ import { SigningClient } from "./SigningClient";
 describe("SigningClient personal sign", () => {
   it("recovers through the chain verifier and drops typed-data metadata", async () => {
     const privateKey = "0x311e3750b1b698e70a2b37fd08b68fdcb389f955faea163f6ffa5be65cd0c251";
-    const client = new SigningClient(privateKey, { signingType: SigningType.PERSONAL_SIGN });
+    const client = new SigningClient(privateKey, {
+      signingType: SigningType.PERSONAL_SIGN,
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
 
     const signed = await client.sign("TransferToken", {
       quantity: "1",
@@ -39,7 +44,12 @@ describe("SigningClient personal sign", () => {
 
   it("uses the stage domain name and does not set chainId", async () => {
     const privateKey = "0x311e3750b1b698e70a2b37fd08b68fdcb389f955faea163f6ffa5be65cd0c251";
-    const client = new SigningClient(privateKey, { network: "STG" });
+    const client = new SigningClient(privateKey, {
+      network: "STG",
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
 
     const signed = await client.sign("TransferToken", { quantity: "1" });
 
@@ -64,6 +74,13 @@ describe("SigningClient personal sign", () => {
     );
     const recovered = signatures.recoverPublicKey(signed.signature, signed);
     expect("0x" + signatures.getEthAddress(recovered)).toBe(new Wallet(privateKey).address);
+  });
+
+  it("rejects signing when no operation can be derived", async () => {
+    const privateKey = "0x311e3750b1b698e70a2b37fd08b68fdcb389f955faea163f6ffa5be65cd0c251";
+    const client = new SigningClient(privateKey, { signingType: SigningType.PERSONAL_SIGN });
+
+    await expect(client.sign("GetMyProfile", {})).rejects.toThrow("Cannot sign without an operation");
   });
 
   it("uses the api contract instead of the signer contract", async () => {

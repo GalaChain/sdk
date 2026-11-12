@@ -86,7 +86,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -134,7 +138,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -181,7 +189,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -416,7 +428,12 @@ describe("BrowserConnectClient", () => {
   });
 
   it("uses the configured signing type when sign is called without one", async () => {
-    const client = new BrowserConnectClient(undefined, { signingType: SigningType.PERSONAL_SIGN });
+    const client = new BrowserConnectClient(undefined, {
+      signingType: SigningType.PERSONAL_SIGN,
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
     const request = jest.spyOn(window.ethereum as EthereumMock, "request");
 
@@ -481,7 +498,11 @@ describe("TrustConnectClient", () => {
     });
 
     // call connect
-    const client = new TrustWalletConnectClient();
+    const client = new TrustWalletConnectClient({
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {

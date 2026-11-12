@@ -76,7 +76,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const tokenApi = new TokenApi("https://example.com", connection);
@@ -113,7 +117,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const publicKeyApi = new PublicKeyApi("https://example.com", connection);
@@ -140,7 +148,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const tokenApi = new PublicKeyApi("https://example.com", connection);

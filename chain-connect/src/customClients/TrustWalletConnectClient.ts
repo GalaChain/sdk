@@ -14,6 +14,7 @@
  */
 import { BrowserProvider } from "ethers";
 
+import { GalaChainProviderOptions } from "../GalaChainClient";
 import { ExtendedEip1193Provider } from "../helpers";
 import { BrowserConnectClient } from "./BrowserConnectClient";
 
@@ -93,8 +94,8 @@ function getTrustWalletFromWindow() {
 }
 
 export class TrustWalletConnectClient extends BrowserConnectClient {
-  constructor() {
-    super();
+  constructor(options?: GalaChainProviderOptions) {
+    super(undefined, options);
     this.address = "";
   }
 
