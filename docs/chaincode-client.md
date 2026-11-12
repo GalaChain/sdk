@@ -3,8 +3,7 @@
 The `@gala-chain/client` package provides a client for interacting with the chaincode.
 Currently, it supports the following client types:
 * client for interacting directly with the Hyperledger Fabric network, built on top of the [`fabric-network`](https://www.npmjs.com/package/fabric-network) and [`fabric-ca-client`](https://www.npmjs.com/package/fabric-ca-client) packages;
-* client for interacting with the chaincode via REST API that meets the GalaChain REST API specification, used internally at GalaGames,
-  and is also compatible with the slightly different REST API exposed by [Fablo REST](https://github.com/fablo-io/fablo-rest).
+* client for interacting with the chaincode via REST API that meets the GalaChain REST API specification, used internally at GalaGames.
 
 All client types share the same API, so it is easy to switch between them, depending on your needs.
 
@@ -143,6 +142,25 @@ After you end interacting with the chaincode, you should disconnect the client:
 
 ```typescript
 await client.disconnect();
+```
+
+### Fablo REST
+
+The standard REST builder (`gcclient.forApiConfig`) targets the GalaChain REST API only.
+To interact with a [Fablo REST](https://github.com/fablo-io/fablo-rest) endpoint, construct the
+exported `FabloRestClient` directly. It expects a bearer token obtained from the Fablo enrollment
+endpoint and the contract metadata for the target channel and chaincode, and it sends Fablo's
+authenticated `invoke`/`query` requests.
+
+```typescript
+const client = new FabloRestClient(
+  Promise.resolve(builder),
+  apiUrl,
+  contract,
+  credentials,
+  Promise.resolve(token),
+  orgMsp
+);
 ```
 
 ## Builder and actual client
