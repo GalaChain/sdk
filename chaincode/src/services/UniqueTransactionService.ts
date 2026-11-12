@@ -39,7 +39,8 @@ export class UniqueTransactionService {
   private static async putUniqueTransaction(
     ctx: GalaChainContext,
     uniqueKey: string,
-    caller: string | undefined
+    caller: string | undefined,
+    rollbackWithEffect: boolean
   ): Promise<void> {
     const dto = caller === undefined ? new UniqueTransaction() : new CallerUniqueTransaction();
     dto.uniqueKey = uniqueKey;
@@ -47,6 +48,9 @@ export class UniqueTransactionService {
     dto.transactionId = ctx.stub.getTxID();
     if (dto instanceof CallerUniqueTransaction && caller !== undefined) {
       dto.caller = caller;
+    }
+    if (rollbackWithEffect) {
+      dto.rollbackWithEffect = true;
     }
     await putChainObject(ctx, dto);
   }
@@ -68,9 +72,10 @@ export class UniqueTransactionService {
   public static async ensureUniqueTransaction(
     ctx: GalaChainContext,
     uniqueKey: string,
-    options?: { global?: boolean }
+    options?: { global?: boolean; rollbackWithEffect?: boolean }
   ): Promise<void> {
     const global = options?.global === true;
+    const rollbackWithEffect = options?.rollbackWithEffect === true;
     const caller = global ? undefined : UniqueTransactionService.replayCaller(ctx);
     const parts = global ? [uniqueKey] : [caller as string, uniqueKey];
     await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, parts);
@@ -78,22 +83,40 @@ export class UniqueTransactionService {
     if (!global) {
       await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
     }
-    await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, caller);
+    await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, caller, rollbackWithEffect);
   }
 
   public static isUniqueTransactionKey(key: string): boolean {
     return key.startsWith(`\u0000${UniqueTransactionService.UT_INDEX_KEY}\u0000`);
   }
 
+  /**
+   * A record flagged rollbackWithEffect only counts once its business effect
+   * commits, so it must not be carried across a failed attempt on its own.
+   */
+  private static rollsBackWithEffect(value: Uint8Array): boolean {
+    try {
+      const parsed = JSON.parse(Buffer.from(value).toString("utf8")) as { rollbackWithEffect?: boolean };
+      return parsed?.rollbackWithEffect === true;
+    } catch {
+      return false;
+    }
+  }
+
   public static pickUniqueTransactionWrites(writes: Record<string, Uint8Array>): Record<string, Uint8Array> {
     return Object.fromEntries(
-      Object.entries(writes).filter(([key]) => UniqueTransactionService.isUniqueTransactionKey(key))
+      Object.entries(writes).filter(
+        ([key, value]) =>
+          UniqueTransactionService.isUniqueTransactionKey(key) &&
+          !UniqueTransactionService.rollsBackWithEffect(value)
+      )
     );
   }
 
   /**
    * Copy UNTX writes from a sandbox onto the parent context so a failed inner
-   * operation still consumes its uniqueKey.
+   * operation still consumes its uniqueKey. Proofs flagged to roll back with
+   * their effect are skipped, so they only persist when the effect merges.
    */
   public static copyUniqueTransactionWrites(from: GalaChainContext, to: GalaChainContext): void {
     const fromStub = from.stub as unknown as GalaChainStub;

@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { createValidDTO } from "@gala-chain/api";
+import { BatchDto, createValidDTO } from "@gala-chain/api";
 import {
   TestChaincode,
   transactionError,
@@ -20,6 +20,7 @@ import {
   transactionSuccess,
   writesMap
 } from "@gala-chain/test";
+import { plainToInstance } from "class-transformer";
 
 import TestGalaContract, { KVDto, SuperheroDto } from "../__test__/TestGalaContract";
 import { UniqueTransaction } from "./UniqueTransaction";
@@ -75,6 +76,37 @@ describe("UniqueTransactionService", () => {
     expect(first).toEqual(transactionError());
     expect(chaincode.getStateAll()["should-not-persist"]).toBeUndefined();
     expect(second).toEqual(transactionErrorKey("UNIQUE_TRANSACTION_CONFLICT"));
+  });
+
+  it("keeps a rollback-with-effect proof available when an atomic batch aborts", async () => {
+    // Given a no-partial-success batch whose first op records a proof and credits a
+    // value, and whose second op fails on a duplicate request key
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "batch-with-proof",
+      operations: [
+        { method: "PutKvWithProof", dto: { key: "credited-key", value: "proof-1", uniqueKey: "op-1" } },
+        { method: "PutKv", dto: { key: "other-key", value: "v", uniqueKey: "op-1" } }
+      ],
+      noPartialSuccess: true
+    });
+
+    // When the batch aborts
+    const response = await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    // Then the credited value is rolled back and the proof is not consumed
+    expect(response).toEqual(transactionErrorKey("BATCH_PARTIAL_SUCCESS_REQUIRED"));
+    expect(chaincode.getStateAll()["credited-key"]).toBeUndefined();
+
+    // And the same proof can be recorded again in a fresh transaction
+    const retry = await createValidDTO(KVDto, {
+      key: "credited-key",
+      value: "proof-1",
+      uniqueKey: "retry-1"
+    });
+    const retryResponse = await chaincode.invoke("TestGalaContract:PutKvWithProof", retry.serialize());
+    expect(retryResponse).toEqual(transactionSuccess());
+    expect(chaincode.getStateAll()["credited-key"]).toBeDefined();
   });
 
   it("rejects a key already stored without a caller", async () => {

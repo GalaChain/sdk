@@ -14,7 +14,7 @@
  */
 import { ChainKey, ChainObject } from "@gala-chain/api";
 import { Exclude } from "class-transformer";
-import { IsNotEmpty, IsString } from "class-validator";
+import { IsBoolean, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
 export class UniqueTransaction extends ChainObject {
@@ -37,6 +37,15 @@ export class UniqueTransaction extends ChainObject {
   @IsString()
   @IsNotEmpty()
   transactionId: string;
+
+  @JSONSchema({
+    description:
+      "When true, this record is only kept if its business effect commits. " +
+      "It is discarded together with that effect when the transaction fails."
+  })
+  @IsOptional()
+  @IsBoolean()
+  rollbackWithEffect?: boolean;
 }
 
 export class CallerUniqueTransaction extends ChainObject {
@@ -64,4 +73,13 @@ export class CallerUniqueTransaction extends ChainObject {
   @IsString()
   @IsNotEmpty()
   transactionId: string;
+
+  @JSONSchema({
+    description:
+      "When true, this record is only kept if its business effect commits. " +
+      "It is discarded together with that effect when the transaction fails."
+  })
+  @IsOptional()
+  @IsBoolean()
+  rollbackWithEffect?: boolean;
 }

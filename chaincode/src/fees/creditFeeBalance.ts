@@ -85,10 +85,18 @@ export async function creditFeeBalance(
   }
 
   // The caller-supplied key and the key inside the signed authorization are both consumed.
+  // They are flagged to roll back with the credit, so a failed outer transaction does not
+  // keep them while discarding the pending-balance increase they back.
   if (signedKey !== feeAuthorizationKey) {
-    await UniqueTransactionService.ensureUniqueTransaction(ctx, signedKey, { global: true });
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, signedKey, {
+      global: true,
+      rollbackWithEffect: true
+    });
   }
-  await UniqueTransactionService.ensureUniqueTransaction(ctx, feeAuthorizationKey, { global: true });
+  await UniqueTransactionService.ensureUniqueTransaction(ctx, feeAuthorizationKey, {
+    global: true,
+    rollbackWithEffect: true
+  });
 
   const userPendingAuthorizationBalanceChainKeys = [authorizedBy];
 

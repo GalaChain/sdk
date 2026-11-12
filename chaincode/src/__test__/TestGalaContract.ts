@@ -50,6 +50,7 @@ import {
   requireCuratorAuth,
   saveRequest
 } from "../contracts";
+import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKey, putChainObject } from "../utils";
 
@@ -248,6 +249,22 @@ export default class TestGalaContract extends GalaContract {
   public async ErrorAfterPutKv(ctx: GalaChainContext, dto: KVDto): Promise<void> {
     await this.PutKv(ctx, dto);
     throw new NotImplementedError("Some error after put was invoked");
+  }
+
+  // Consumes a one-time proof (dto.value) flagged to roll back with its effect,
+  // then writes dto.key, mirroring how a fee credit records its proof and balance.
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async PutKvWithProof(ctx: GalaChainContext, dto: KVDto): Promise<void> {
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, dto.value as string, {
+      global: true,
+      rollbackWithEffect: true
+    });
+    await ctx.stub.putState(dto.key, Buffer.from("credited"));
   }
 
   @GalaTransaction({

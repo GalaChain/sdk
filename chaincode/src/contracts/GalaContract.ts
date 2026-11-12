@@ -142,8 +142,9 @@ export abstract class GalaContract extends Contract {
         } else if (status === GalaChainResponseType.Error) {
           const stub = ctx.stub as unknown as GalaChainStub;
           if (typeof stub.getWrites === "function") {
-            // Consume uniqueKey even when the business handler failed, so the
-            // same uniqueKey cannot be reused.
+            // Consume the request-attempt uniqueKey even when the business handler
+            // failed, so the same uniqueKey cannot be reused. Proofs flagged to roll
+            // back with their effect are left out, so they stay available for a retry.
             const uniqueKeyWrites = UniqueTransactionService.pickUniqueTransactionWrites(stub.getWrites());
             if (Object.keys(uniqueKeyWrites).length > 0) {
               stub.setWrites(uniqueKeyWrites);
