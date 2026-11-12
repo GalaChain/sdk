@@ -278,10 +278,12 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 async () => method?.apply(this, argArray)
               );
 
+              // Only an actual response envelope passes through unchanged. A plain
+              // business payload (including null, or one that happens to carry a
+              // Status field) is wrapped as success data, so its fields cannot
+              // control commit routing.
               const normalizedResult =
-                typeof result === "object" && "Status" in result && typeof result.Status === "number"
-                  ? result
-                  : GalaChainResponse.Success(result);
+                result instanceof GalaChainResponse ? result : GalaChainResponse.Success(result);
 
               // A handler may return an error response instead of throwing. If it already
               // invoked external chaincode, discarding the local write cache cannot undo the

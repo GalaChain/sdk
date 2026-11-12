@@ -502,6 +502,30 @@ describe("unique keys", () => {
   });
 });
 
+describe("response normalization", () => {
+  it("should wrap a business payload that carries a Status field as success data", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnStatusLikePayload");
+
+    // Then
+    expect(response).toEqual(transactionSuccess({ Status: 0, count: 3 }));
+  });
+
+  it("should wrap a null handler result as success data", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnNull");
+
+    // Then
+    expect(response).toEqual(transactionSuccess(null));
+  });
+});
+
 describe("GalaContract.Batch", () => {
   it("checks an inner dto against the inner method", async () => {
     const chaincode = new TestChaincode([TestGalaContract]);

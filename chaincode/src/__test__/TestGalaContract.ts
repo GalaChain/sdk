@@ -437,4 +437,20 @@ export default class TestGalaContract extends GalaContract {
       txUnixTime: ctx.txUnixTime
     };
   }
+
+  @GalaTransaction({
+    type: EVALUATE,
+    out: "object"
+  })
+  public async ReturnStatusLikePayload(ctx: GalaChainContext): Promise<unknown> {
+    // Business data that happens to carry a numeric Status field.
+    return { Status: 0, count: 3 };
+  }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
+  public async ReturnNull(ctx: GalaChainContext): Promise<unknown> {
+    return null;
+  }
 }
