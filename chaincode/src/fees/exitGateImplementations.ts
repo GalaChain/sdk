@@ -74,8 +74,10 @@ export async function mintPostProcessing(ctx: GalaChainContext, data: IMintPostP
 
   const ownerAlias = await resolveUserAlias(ctx, owner);
 
+  let reservedQuantity = new BigNumber(0);
+
   if (mintConfiguration.postMintBurn !== undefined) {
-    await burnToMintProcessing(ctx, {
+    reservedQuantity = await burnToMintProcessing(ctx, {
       ...data,
       owner: ownerAlias,
       burnConfiguration: mintConfiguration.postMintBurn
@@ -86,7 +88,8 @@ export async function mintPostProcessing(ctx: GalaChainContext, data: IMintPostP
     await lockOnMintProcessing(ctx, {
       ...data,
       owner: ownerAlias,
-      lockConfiguration: mintConfiguration.postMintLock
+      lockConfiguration: mintConfiguration.postMintLock,
+      reservedQuantity
     });
   }
 }
@@ -97,10 +100,11 @@ export interface ILockOnMintProcessing {
   owner: UserAlias;
   quantity: BigNumber;
   lockConfiguration: PostMintLockConfiguration;
+  reservedQuantity?: BigNumber;
 }
 
 export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnMintProcessing) {
-  const { tokenClass, tokens, owner, quantity, lockConfiguration } = data;
+  const { tokenClass, tokens, owner, quantity, lockConfiguration, reservedQuantity } = data;
   const { collection, category, type, additionalKey } = tokenClass;
 
   const tokenClassEntry: TokenClass = await getObjectByKey(
@@ -111,7 +115,15 @@ export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnM
 
   const { lockName, lockAuthority, expirationModifier, lockPercentage } = lockConfiguration;
 
-  const mintQuantityToLock = percentageOfQuantity(quantity, lockPercentage, tokenClassEntry.decimals);
+  // Keep the combined post-mint shares within the minted quantity. Any
+  // quantity already burned post-mint is reserved first, so the lock can
+  // only encumber the remainder of the minted quantity.
+  const reserved = reservedQuantity ?? new BigNumber(0);
+  const availableToLock = BigNumber.maximum(quantity.minus(reserved), new BigNumber(0));
+  const mintQuantityToLock = BigNumber.minimum(
+    percentageOfQuantity(quantity, lockPercentage, tokenClassEntry.decimals),
+    availableToLock
+  );
 
   const verifyAuthorizedOnBehalf = async (_tokenClass: TokenClassKey) => ({
     callingOnBehalf: owner,
@@ -131,6 +143,10 @@ export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnM
 
     return;
   } else {
+    if (!mintQuantityToLock.isGreaterThan(0)) {
+      return;
+    }
+
     const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
 
     const token: TokenInstanceKey = await createValidDTO(TokenInstanceKey, {

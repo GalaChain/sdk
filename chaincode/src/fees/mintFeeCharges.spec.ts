@@ -24,6 +24,8 @@ import {
   GalaChainResponse,
   MintTokenDto,
   PaymentRequiredError,
+  PostMintLockConfiguration,
+  TokenClass,
   TokenClassKey,
   TokenInstanceKey,
   TokenMintConfiguration,
@@ -182,6 +184,46 @@ describe("mintTokenExitGate", () => {
 
     // Then
     expect(getWrites()).not.toEqual({});
+  });
+
+  it("keeps the combined post-mint burn and lock within the minted quantity", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 }),
+      postMintLock: plainToInstance(PostMintLockConfiguration, {
+        lockName: "postmint",
+        lockAuthority: users.testUser1.identityKey,
+        expirationModifier: 0,
+        lockPercentage: 0.25
+      })
+    });
+    // Zero-decimal token: a positive sub-unit share rounds up to one whole unit.
+    const tokenClassEntry = await createValidChainObject(TokenClass, {
+      ...currency.tokenClassPlain(),
+      decimals: 0
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(tokenClassEntry, currency.tokenInstance(), currency.tokenBalance(), configuration);
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("1"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    // The one-unit burn consumes the whole minted quantity, so no units
+    // remain to lock and the pre-existing balance is not encumbered.
+    const writes = Object.values(getWrites()).map((value) => Buffer.from(value).toString());
+    expect(writes.some((write) => write.includes("postmint"))).toBe(false);
   });
 
   it("burns the caller's own balance on a self mint without a burn allowance", async () => {

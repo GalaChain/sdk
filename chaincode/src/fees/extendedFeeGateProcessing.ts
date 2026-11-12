@@ -73,7 +73,10 @@ export function percentageOfQuantity(
  * @param data
  * @returns
  */
-export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToMintProcessing) {
+export async function burnToMintProcessing(
+  ctx: GalaChainContext,
+  data: IBurnToMintProcessing
+): Promise<BigNumber> {
   const { tokenClass, tokens, owner, quantity, feeCode, burnConfiguration } = data;
   const { collection, category, type, additionalKey } = tokenClass;
 
@@ -83,7 +86,7 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
     const exemption = await userExemptFromFees(ctx, { user: owner, feeCode: feeCode });
 
     if (exemption) {
-      return;
+      return new BigNumber(0);
     }
   }
 
@@ -108,7 +111,7 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
         `burnToMintProcessing does not yet support NFT post-mint or pre-mint burns.`
     );
 
-    return;
+    return new BigNumber(0);
   } else {
     const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
 
@@ -135,5 +138,7 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
         { paymentToken: token, paymentQuantity: mintQuantityToBurn }
       );
     });
+
+    return mintQuantityToBurn;
   }
 }
