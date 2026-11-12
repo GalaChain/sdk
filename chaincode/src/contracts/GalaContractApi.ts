@@ -17,6 +17,23 @@ import { MethodAPI, NotFoundError, RuntimeError } from "@gala-chain/api";
 // singleton object containing the API
 const api: Record<string, MethodAPI[]> = {};
 
+// Walk the prototype chain starting from the given object and return the API
+// methods registered for the nearest class that has an entry. This keeps the
+// resolved API aligned with the effective class even when an intermediate or
+// concrete class inherits all its decorated methods without declaring its own.
+// eslint-disable-next-line @typescript-eslint/ban-types
+function resolveInheritedApi(start: Object | null): MethodAPI[] {
+  let proto = start;
+  while (proto !== null) {
+    const className = proto.constructor?.name;
+    if (className !== undefined && api[className]) {
+      return api[className];
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return [];
+}
+
 // eslint-disable-next-line @typescript-eslint/ban-types
 export function updateApi(target: Object, methodApi: MethodAPI): void {
   const className = target.constructor?.name;
@@ -26,8 +43,7 @@ export function updateApi(target: Object, methodApi: MethodAPI): void {
   }
 
   if (!api[className]) {
-    const parentClassName = Object.getPrototypeOf(target).constructor.name;
-    api[className] = [...(api[parentClassName] ?? [])]; // copy all from parent class
+    api[className] = [...resolveInheritedApi(Object.getPrototypeOf(target))]; // copy all inherited methods
   }
   api[className].push(methodApi);
   api[className].sort((a, b) => a.methodName.localeCompare(b.methodName));
@@ -35,8 +51,7 @@ export function updateApi(target: Object, methodApi: MethodAPI): void {
 
 // eslint-disable-next-line @typescript-eslint/ban-types
 export function getApiMethods(target: Object): MethodAPI[] {
-  const className = target.constructor?.name;
-  return api?.[className] ?? [];
+  return resolveInheritedApi(target);
 }
 
 export function getApiMethod(
