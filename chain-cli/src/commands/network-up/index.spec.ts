@@ -20,6 +20,7 @@ import {
   SingleArg,
   assertNetworkUpPlatform,
   chaincodeDirsForChannels,
+  configtxProfileName,
   createConfigtxProfiles,
   customValidation
 } from "./index";
@@ -168,6 +169,19 @@ function arg(channel: string, channelType: SingleArg["channelType"] = "curator")
   };
 }
 
+describe("configtxProfileName", () => {
+  it.each([
+    ["product-channel", "ProductChannel"],
+    ["foo1bar", "Foo1Bar"],
+    ["test1channel", "Test1Channel"],
+    ["my--multi--hyphen", "MyMultiHyphen"],
+    ["partner--channel", "PartnerChannel"]
+  ])("normalizes %s the same way Fablo does", (channel, expected) => {
+    // When & Then
+    expect(configtxProfileName(channel)).toEqual(expected);
+  });
+});
+
 describe("createConfigtxProfiles", () => {
   it("keeps profile names unique for distinct channels", () => {
     const yaml = createConfigtxProfiles([arg("product-channel"), arg("other-channel", "partner")]);
@@ -176,13 +190,29 @@ describe("createConfigtxProfiles", () => {
     expect(yaml).toContain("  OtherChannel:\n    <<: *PartnerChannelDefaults");
   });
 
+  it("names digit-containing and repeated-hyphen channels like Fablo", () => {
+    // When
+    const yaml = createConfigtxProfiles([arg("foo1bar"), arg("my--multi--hyphen", "partner")]);
+
+    // Then
+    expect(yaml).toContain("  Foo1Bar:\n    <<: *CuratorChannelDefaults");
+    expect(yaml).toContain("  MyMultiHyphen:\n    <<: *PartnerChannelDefaults");
+  });
+
+  it("rejects digit-containing channel names that would share a configtx profile", () => {
+    // When & Then
+    expect(() => createConfigtxProfiles([arg("foo1bar"), arg("foo-1-bar", "partner")])).toThrow(
+      'produce the same configtx profile "Foo1Bar"'
+    );
+  });
+
   it("rejects channel names that would share a configtx profile", () => {
     expect(() => createConfigtxProfiles([arg("foo-bar"), arg("fooBar", "partner")])).toThrow(
       'Channel names "foo-bar" and "fooBar" produce the same configtx profile "FooBar".'
     );
   });
 
-  it.each(["curator-channel", "partner-channel", "CuratorChannel"])(
+  it.each(["curator-channel", "partner-channel", "partner--channel", "CuratorChannel"])(
     "rejects channel %s that would override a built-in configtx profile",
     (channel) => {
       // When & Then

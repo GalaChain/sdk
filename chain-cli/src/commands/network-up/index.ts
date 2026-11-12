@@ -17,6 +17,8 @@ import { Flags } from "@oclif/core";
 import { Fablo, FabloConfig } from "fablo";
 import * as fs from "fs";
 import { readFileSync, writeFileSync } from "fs";
+import camelCase from "lodash/camelCase";
+import upperFirst from "lodash/upperFirst";
 import path from "path";
 
 import BaseCommand from "../../base-command";
@@ -241,8 +243,10 @@ function updateConfigTxWithChannelProfile(fabloRoot: string, args: SingleArg[]) 
   fs.appendFileSync(configtxFilePath, update);
 }
 
+// Fablo derives each channel's configtx profile name with Lodash camelCase() then upperFirst().
+// Use the same calculation so overrides target the profile Fablo actually generates.
 export function configtxProfileName(channel: string): string {
-  return channel.replace(/(^\w|-\w)/g, (token) => token.replace(/-/, "").toUpperCase());
+  return upperFirst(camelCase(channel));
 }
 
 // Profiles defined in network/configtx-policies.yml. Channel profiles are appended to that file,
