@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { genKeyPair, getEthAddress, getPublicKey } from "./keys";
+import { genKeyPair, getEthAddress, getPublicKey, normalizePrivateKey } from "./keys";
 import { UserAlias } from "./types";
 
 export class ChainUser {
@@ -24,8 +24,10 @@ export class ChainUser {
   public readonly publicKey: string;
 
   constructor(config: { name?: string; privateKey: string }) {
-    this.#privateKey = config.privateKey;
-    this.publicKey = getPublicKey(config.privateKey);
+    // Keep a single canonical 32-byte representation so identity derivation and
+    // the signing helpers below use the exact same key bytes.
+    this.#privateKey = normalizePrivateKey(config.privateKey).toString("hex");
+    this.publicKey = getPublicKey(this.#privateKey);
     this.ethAddress = getEthAddress(this.publicKey);
 
     if (config.name === undefined) {

@@ -12,8 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { GetMyProfileDto } from "@gala-chain/api";
+
 import { ChainUser } from "./ChainUser";
-import { genKeyPair, getEthAddress } from "./keys";
+import { genKeyPair, getEthAddress, getPublicKey } from "./keys";
 
 describe("ChainUser", () => {
   describe("constructor", () => {
@@ -104,6 +106,31 @@ describe("ChainUser", () => {
 
       expect(() => new ChainUser({ name: "", privateKey })).toThrow(/Invalid user alias/);
       expect(() => new ChainUser({ name: "xclient|y", privateKey })).toThrow(/Invalid user alias/);
+    });
+  });
+
+  describe("sign", () => {
+    // private key with a leading zero byte, so its hex form can be written with 62 chars
+    const canonicalHex = "00f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff";
+    const shortHex = canonicalHex.slice(2);
+    const base64 = Buffer.from(canonicalHex, "hex").toString("base64");
+    const expectedPublicKey = getPublicKey(canonicalHex);
+
+    it.each([
+      ["canonical hex", canonicalHex],
+      ["hex without leading zero byte", shortHex],
+      ["0x-prefixed short hex", `0x${shortHex}`],
+      ["base64", base64]
+    ])("derives the identity and signs with %s private key", (_, privateKey) => {
+      // Given
+      const user = new ChainUser({ privateKey });
+
+      // When
+      const signed = user.sign(new GetMyProfileDto());
+
+      // Then
+      expect(user.publicKey).toEqual(expectedPublicKey);
+      expect(signed.isSignatureValid(user.publicKey)).toBe(true);
     });
   });
 });
