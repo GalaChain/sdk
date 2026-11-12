@@ -664,6 +664,96 @@ describe("feeGate", () => {
     );
   });
 
+  it("routes payment by the reached tier, not the lowest tier", async () => {
+    // Given
+    const lowerTier = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: false
+    });
+
+    const higherTier = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("10"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: true
+    });
+
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("9"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const expectedFeeAmount = higherTier.baseQuantity;
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(lowerTier, higherTier, userThresholdUses, userPendingBalance);
+
+    const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    const expectedUsageWrite = instanceToInstance(userThresholdUses);
+    expectedUsageWrite.cumulativeUses = new BigNumber("10");
+    expectedUsageWrite.cumulativeFeeQuantity = expectedFeeAmount;
+
+    const expectedBalanceWrite = instanceToInstance(userPendingBalance);
+    expectedBalanceWrite.quantity = userPendingBalance.quantity.minus(expectedFeeAmount);
+
+    const expectedChannelPaymentReceipt = plainToInstance(FeeChannelPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: expectedFeeAmount,
+      status: FeeReceiptStatus.Open
+    });
+
+    const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: expectedFeeAmount,
+      status: FeeReceiptStatus.Open
+    });
+
+    expect(result).toEqual(undefined);
+    expect(getWrites()).toEqual(
+      writesMap(
+        expectedBalanceWrite,
+        expectedChannelPaymentReceipt,
+        expectedUserPaymentReceipt,
+        expectedUsageWrite
+      )
+    );
+  });
+
   it.each(["2", "0.5"])(
     "should charge a logarithmic tier at its threshold with acceleration rate %s",
     async (feeAccelerationRate) => {

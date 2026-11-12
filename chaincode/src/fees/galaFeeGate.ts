@@ -67,10 +67,10 @@ export async function galaFeeGate(ctx: GalaChainContext, data: GalaFeeGateParams
     }
   }
 
-  const { feeAmount, feeCodeDefinitions } = await writeUsageAndCalculateFeeAmount(ctx, data);
+  const { feeAmount, selectedDefinition } = await writeUsageAndCalculateFeeAmount(ctx, data);
 
   if (feeAmount.isGreaterThan("0")) {
-    const isCrossChannelFee = feeCodeDefinitions[0]?.isCrossChannel ?? false;
+    const isCrossChannelFee = selectedDefinition?.isCrossChannel ?? false;
 
     if (isCrossChannelFee) {
       await payFeeFromCrossChannelAuthorization(ctx, { quantity: feeAmount, feeCode: data.feeCode });
@@ -83,6 +83,7 @@ export async function galaFeeGate(ctx: GalaChainContext, data: GalaFeeGateParams
 export interface FeeAmountAndUses {
   feeAmount: BigNumber;
   feeCodeDefinitions: FeeCodeDefinition[];
+  selectedDefinition: FeeCodeDefinition | undefined;
   cumulativeUses: BigNumber;
 }
 
@@ -122,7 +123,7 @@ export async function writeUsageAndCalculateFeeAmount(
       cumulativeFeeQuantity: new BigNumber("0")
     });
 
-  const { feeAmount, cumulativeUses } = incrementCumulativeUsesAndCalculateFee(
+  const { feeAmount, cumulativeUses, selectedDefinition } = incrementCumulativeUsesAndCalculateFee(
     feeCodeDefinitions,
     userFeeThresholdUses
   );
@@ -139,12 +140,13 @@ export async function writeUsageAndCalculateFeeAmount(
 
   await putChainObject(ctx, userFeeThresholdUses);
 
-  return { feeAmount: usageFeePlusAnyAdditionalFees, feeCodeDefinitions, cumulativeUses };
+  return { feeAmount: usageFeePlusAnyAdditionalFees, feeCodeDefinitions, selectedDefinition, cumulativeUses };
 }
 
 export interface cumulativeUsesAndFeeAmount {
   feeAmount: BigNumber;
   cumulativeUses: BigNumber;
+  selectedDefinition: FeeCodeDefinition | undefined;
 }
 
 export function incrementCumulativeUsesAndCalculateFee(
@@ -161,17 +163,26 @@ export function incrementCumulativeUsesAndCalculateFee(
   const usageQuantity = new BigNumber("1");
   const cumulativeUses = userFeeThresholdUses.cumulativeUses.plus(usageQuantity);
 
-  const feeAmount = calculateFeeAmountBasedOnAccelerationRateType(feeCodeDefinitions, cumulativeUses);
+  const { feeAmount, selectedDefinition } = calculateFeeAmountBasedOnAccelerationRateType(
+    feeCodeDefinitions,
+    cumulativeUses
+  );
 
-  return { feeAmount, cumulativeUses };
+  return { feeAmount, cumulativeUses, selectedDefinition };
+}
+
+interface FeeAmountAndSelectedDefinition {
+  feeAmount: BigNumber;
+  selectedDefinition: FeeCodeDefinition | undefined;
 }
 
 function calculateFeeAmountBasedOnAccelerationRateType(
   feeCodeDefinitions: FeeCodeDefinition[],
   cumulativeUses: BigNumber
-): BigNumber {
+): FeeAmountAndSelectedDefinition {
   let feeAmount = new BigNumber("0");
   let maxQuantity: BigNumber | undefined;
+  let selectedDefinition: FeeCodeDefinition | undefined;
 
   for (let i = feeCodeDefinitions.length - 1; i >= 0; i--) {
     if (cumulativeUses.isLessThan(feeCodeDefinitions[i].feeThresholdUses)) {
@@ -226,6 +237,7 @@ function calculateFeeAmountBasedOnAccelerationRateType(
     }
 
     maxQuantity = billableCode.maxQuantity;
+    selectedDefinition = billableCode;
     break;
   }
 
@@ -244,7 +256,7 @@ function calculateFeeAmountBasedOnAccelerationRateType(
 
   feeAmount = feeAmount.decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
 
-  return feeAmount;
+  return { feeAmount, selectedDefinition };
 }
 
 function feeAtThresholdOrBase(

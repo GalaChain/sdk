@@ -264,9 +264,10 @@ export async function requestTokenBridgeOutFeeGate(
   const gasFeeQuantity: BigNumber = oracleAssertion.estimatedTotalTxFeeInGala;
 
   // standard GalaChain usage based fees optionally defined with FeeCodeDefinition(s)
-  const { feeAmount, feeCodeDefinitions, cumulativeUses } = await writeUsageAndCalculateFeeAmount(ctx, {
-    feeCode: FeeGateCodes.BridgeTokenOut
-  });
+  const { feeAmount, feeCodeDefinitions, selectedDefinition, cumulativeUses } =
+    await writeUsageAndCalculateFeeAmount(ctx, {
+      feeCode: FeeGateCodes.BridgeTokenOut
+    });
 
   const individualUsageFee = feeAmount;
 
@@ -291,7 +292,10 @@ export async function requestTokenBridgeOutFeeGate(
   const combinedFeeTotal = paddedGasFeeQuantity.plus(individualUsageFee);
 
   if (combinedFeeTotal.isGreaterThan(0)) {
-    const isCrossChannelFee = feeCodeDefinitions[0]?.isCrossChannel ?? false;
+    // Route by the tier the user actually reached: the selected usage tier when one
+    // applies, otherwise the bridge-specific multiplier tier driving the padded gas fee.
+    const routingDefinition = selectedDefinition ?? txFeeAccelerationDefinition;
+    const isCrossChannelFee = routingDefinition?.isCrossChannel ?? false;
 
     if (isCrossChannelFee) {
       await payFeeFromCrossChannelAuthorization(ctx, {
