@@ -270,8 +270,19 @@ export abstract class GalaContract extends Contract {
       throw new ValidationFailedError("Either callerPublicKey or signerAddress must be provided");
     }
 
+    // Bind the operation to the simulated method so the inner authorization
+    // checks the inner dto against that method, not the outer DryRun call.
+    // The outer DryRun operation is restored afterwards.
+    const outerOperation = ctx.operationCtx.methodName;
+    ctx.bindOperationMethod(`${this.getName()}:${method.methodName}`);
+
     // method needs to be executed first to populate reads, writes and deletes
-    const response = await this[method.methodName](ctx, internalDto);
+    let response: GalaChainResponse<unknown>;
+    try {
+      response = await this[method.methodName](ctx, internalDto);
+    } finally {
+      ctx.bindOperationMethod(outerOperation);
+    }
 
     const gcStub = ctx.stub as unknown as GalaChainStub;
 

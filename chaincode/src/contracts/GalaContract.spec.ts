@@ -302,6 +302,31 @@ describe("GalaContract.DryRun", () => {
     });
   });
 
+  it("should accept an inner dto that names the simulated operation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const method = "CreateSuperhero";
+    const dto = SuperheroDto.create("Batman", 32);
+    const innerOperation = "asset-channel_basic-asset_TestGalaContract:CreateSuperhero";
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method,
+      callerPublicKey,
+      dto: { ...(instanceToPlain(dto) as Record<string, unknown>), dtoOperation: innerOperation }
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: { Status: GalaChainResponseType.Success }
+        })
+      )
+    );
+  });
+
   it("should support DryRun for evaluate operations (read existing object)", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
