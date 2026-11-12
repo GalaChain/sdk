@@ -231,11 +231,21 @@ export class TokenBalance extends ChainObject {
     this.quantity = new BigNumber(this.instanceIds.length);
   }
 
-  public removeInstance(instanceId: BigNumber, currentTime: number, target: TokenBalanceSpendTarget) {
+  public removeInstance(
+    instanceId: BigNumber,
+    currentTime: number,
+    classQuantityLimit: BigNumber | undefined,
+    target: TokenBalanceSpendTarget
+  ) {
     this.ensureInstanceIsNft(instanceId);
     this.ensureInstanceIsInBalance(instanceId);
     this.ensureInstanceIsNotLocked(instanceId, currentTime);
     this.ensureTargetAllowed(target, currentTime);
+
+    // each NFT removal spends one unit against the configured quantity limit
+    const oneUnit = new BigNumber(1);
+    this.ensureQuantityWithinLimit(oneUnit, currentTime, classQuantityLimit);
+    this.recordLimitSpend(oneUnit, currentTime, classQuantityLimit);
 
     // remove instance ID from array
     this.instanceIds = (this.instanceIds ?? []).filter((id) => !id.eq(instanceId));

@@ -81,7 +81,12 @@ async function swapToken(
       fromPersonBalance.unlockInstance(tokenInstance.instance, swapRequestId, ctx.txUnixTime);
     }
 
-    fromPersonBalance.removeInstance(tokenInstance.instance, ctx.txUnixTime, toPersonKey);
+    fromPersonBalance.removeInstance(
+      tokenInstance.instance,
+      ctx.txUnixTime,
+      tokenClass.quantityLimit,
+      toPersonKey
+    );
     toPersonBalance.addInstance(tokenInstance.instance);
   } else {
     if (!skipUnlockForFillSide) {
