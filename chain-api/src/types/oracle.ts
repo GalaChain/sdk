@@ -434,16 +434,24 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
    * Multiply USD/TON x GALA/USD to yield a cross-rate of 220 GALA per 1 TON.
    *
    */
+  // Final precision and rounding policy applied to both the calculated and the
+  // asserted cross-rate so they are compared on equal footing.
+  public static CROSS_RATE_DECIMAL_PLACES = 20;
+  public static CROSS_RATE_ROUNDING_MODE = BigNumber.ROUND_HALF_UP;
+
   @Exclude()
   public calculateCrossRate() {
     this.validateCrossRateTokenKeys();
 
     const quoteTokenCrossRate = this.quoteTokenCrossRate.exchangeRate;
-    const invertedQuoteTokenCrossRate = new BigNumber("1").dividedBy(quoteTokenCrossRate);
-
     const baseTokenCrossRate = this.baseTokenCrossRate.exchangeRate;
 
-    const calculatedCrossRate = baseTokenCrossRate.times(invertedQuoteTokenCrossRate);
+    const calculatedCrossRate = baseTokenCrossRate
+      .dividedBy(quoteTokenCrossRate)
+      .decimalPlaces(
+        OraclePriceCrossRateAssertionDto.CROSS_RATE_DECIMAL_PLACES,
+        OraclePriceCrossRateAssertionDto.CROSS_RATE_ROUNDING_MODE
+      );
 
     return calculatedCrossRate;
   }
@@ -452,7 +460,12 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
   public validateCrossRate() {
     const calculatedCrossRate = this.calculateCrossRate();
 
-    if (!this.crossRate.isEqualTo(calculatedCrossRate)) {
+    const assertedCrossRate = this.crossRate.decimalPlaces(
+      OraclePriceCrossRateAssertionDto.CROSS_RATE_DECIMAL_PLACES,
+      OraclePriceCrossRateAssertionDto.CROSS_RATE_ROUNDING_MODE
+    );
+
+    if (!assertedCrossRate.isEqualTo(calculatedCrossRate)) {
       throw new ValidationFailedError(
         `Asserted cross rate (${this.crossRate.toNumber()} is not equal to ` +
           `the calculated cross rate: ${calculatedCrossRate.toNumber()})`

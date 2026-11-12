@@ -151,6 +151,43 @@ describe("oracle.ts", () => {
     expect(crossRateErrors.some((error) => error.property === "galaExchangeCrossRate")).toBe(true);
   });
 
+  test.each([
+    ["3", "3", "recurring reciprocal"],
+    ["2", "2", "terminating reciprocal"],
+    ["1000000000000000000000", "1000000000000000000000", "large equal rates"]
+  ])("equal rates %p and %p yield a cross rate of one (%s)", async (baseRate, quoteRate) => {
+    // Given
+    const baseTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      externalBaseToken: tonDetails,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber(baseRate),
+      timestamp: 0
+    });
+
+    const quoteTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseToken: galaTokenInstanceKey,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber(quoteRate),
+      timestamp: 0
+    });
+
+    // When & Then
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        oracle: mockOracle,
+        identity: mockOracleIdentity,
+        baseTokenCrossRate,
+        quoteTokenCrossRate,
+        externalCrossRateToken: usdDetails,
+        crossRate: new BigNumber("1")
+      })
+    ).resolves.toBeInstanceOf(OraclePriceCrossRateAssertionDto);
+  });
+
   test("FetchOracleDefinitionsDto accepts optional name filter", async () => {
     await expect(createValidDTO(FetchOracleDefinitionsDto, {})).resolves.toBeInstanceOf(
       FetchOracleDefinitionsDto
