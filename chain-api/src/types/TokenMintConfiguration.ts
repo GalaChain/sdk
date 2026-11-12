@@ -250,10 +250,10 @@ export class TokenMintConfiguration extends ChainObject {
     const burnPercentage: number | undefined = this.postMintBurn?.burnPercentage;
     const lockPercentage: number | undefined = this.postMintLock?.lockPercentage;
 
-    if (burnPercentage !== undefined) {
-      const remainderPostBurn = 1 - burnPercentage;
+    if (burnPercentage !== undefined && lockPercentage !== undefined) {
+      const combinedTotal = new BigNumber(burnPercentage).plus(lockPercentage);
 
-      if (lockPercentage !== undefined && lockPercentage > remainderPostBurn) {
+      if (combinedTotal.isGreaterThan(1)) {
         throw new ValidationFailedError(
           `TokenMintConfiguration specified a combined post-processing total ` +
             `greater than 1 (100%): lockPercentage: ${lockPercentage}, burnPercentage: ${burnPercentage}`
