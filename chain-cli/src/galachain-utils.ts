@@ -209,11 +209,38 @@ function imageRepository(imageTag: string): string {
   return colon > slash ? imageTag.slice(0, colon) : imageTag;
 }
 
+// Normalize a repository name to its fully qualified form so that familiar Docker Hub
+// spellings (example, library/example, docker.io/library/example) compare as equal.
+function canonicalRepository(repository: string): string {
+  const slash = repository.indexOf("/");
+  const firstComponent = slash === -1 ? "" : repository.slice(0, slash);
+  const hasDomain =
+    slash !== -1 &&
+    (firstComponent.includes(".") || firstComponent.includes(":") || firstComponent === "localhost");
+
+  let domain = hasDomain ? firstComponent : "docker.io";
+  let remainder = hasDomain ? repository.slice(slash + 1) : repository;
+
+  if (domain === "index.docker.io") {
+    domain = "docker.io";
+  }
+  if (domain === "docker.io" && !remainder.includes("/")) {
+    remainder = `library/${remainder}`;
+  }
+
+  return `${domain}/${remainder}`;
+}
+
 function registryDigest(imageTag: string, repoDigests: unknown): string {
-  const repository = imageRepository(imageTag);
-  const prefix = `${repository}@`;
+  const repository = canonicalRepository(imageRepository(imageTag));
   const matches = Array.isArray(repoDigests)
-    ? repoDigests.filter((entry): entry is string => typeof entry === "string" && entry.startsWith(prefix))
+    ? repoDigests.filter((entry): entry is string => {
+        if (typeof entry !== "string") {
+          return false;
+        }
+        const at = entry.indexOf("@");
+        return at !== -1 && canonicalRepository(entry.slice(0, at)) === repository;
+      })
     : [];
 
   if (matches.length !== 1) {
@@ -222,7 +249,7 @@ function registryDigest(imageTag: string, repoDigests: unknown): string {
     );
   }
 
-  const digest = matches[0].slice(prefix.length);
+  const digest = matches[0].slice(matches[0].indexOf("@") + 1);
   if (!/^sha256:[a-f0-9]{64}$/.test(digest)) {
     throw new Error(`Docker image ${imageTag} has an unsupported registry digest ${digest}.`);
   }
