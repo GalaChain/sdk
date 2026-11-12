@@ -1,0 +1,63 @@
+/*
+ * Copyright (c) Gala Games Inc. All rights reserved.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { signatures } from "@gala-chain/api";
+
+import { genKeyPair } from "../generic/keys";
+import { signPlain } from "./sign";
+
+describe("signPlain", () => {
+  // Rebuild the DTO as it reaches the verifier: data fields plus the produced
+  // signature, without the in-memory serialize helper.
+  const asTransported = (dto: Record<string, unknown>, signature: string) => ({ ...dto, signature });
+
+  it("should produce a signature the verifier accepts for a plain DTO", () => {
+    // Given
+    const { privateKey, publicKey } = genKeyPair();
+    const dto = { user: "client|alice", quantity: "1", uniqueKey: "key-1" };
+
+    // When
+    const signed = signPlain(dto, privateKey);
+
+    // Then
+    const transported = asTransported(dto, signed.signature as string);
+    expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
+  });
+
+  it("should keep the signed preimage aligned with the verifier when trace is present", () => {
+    // Given
+    const { privateKey, publicKey } = genKeyPair();
+    const dto = { user: "client|alice", quantity: "1", uniqueKey: "key-1", trace: { id: "t-1" } };
+
+    // When
+    const signed = signPlain(dto, privateKey);
+
+    // Then
+    const transported = asTransported(dto, signed.signature as string);
+    expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
+  });
+
+  it("should keep the signed preimage aligned with the verifier when a prefix is present", () => {
+    // Given
+    const { privateKey, publicKey } = genKeyPair();
+    const dto = { user: "client|alice", quantity: "1", uniqueKey: "key-1", prefix: "0x1234" };
+
+    // When
+    const signed = signPlain(dto, privateKey);
+
+    // Then
+    const transported = asTransported(dto, signed.signature as string);
+    expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
+  });
+});
