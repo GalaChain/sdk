@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, withDtoOperation } from "./dtoOperation";
+import { configuredDtoOperation, hasApproval, withDtoOperation } from "./dtoOperation";
 
 describe("configuredDtoOperation", () => {
   it("joins the channel, chaincode, contract, and method", () => {
@@ -49,5 +49,32 @@ describe("withDtoOperation", () => {
   it("does not add an operation to a signed payload", () => {
     const payload = { signature: "abc" };
     expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+
+  it("does not add an operation to a multisig payload", () => {
+    const payload = { multisig: ["abc"] };
+    expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+
+  it("does not add an operation to a payload carrying a public key proof", () => {
+    const payload = { publicKeySignature: "abc" };
+    expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+});
+
+describe("hasApproval", () => {
+  it("detects a signature, a multisig set, and a public key proof", () => {
+    // Given / When / Then
+    expect(hasApproval({ signature: "abc" })).toBe(true);
+    expect(hasApproval({ multisig: ["abc"] })).toBe(true);
+    expect(hasApproval({ publicKeySignature: "abc" })).toBe(true);
+  });
+
+  it("returns false for unsigned or non-object values", () => {
+    // Given / When / Then
+    expect(hasApproval({ quantity: "1" })).toBe(false);
+    expect(hasApproval({ signature: "", multisig: [] })).toBe(false);
+    expect(hasApproval(null)).toBe(false);
+    expect(hasApproval(undefined)).toBe(false);
   });
 });

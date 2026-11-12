@@ -33,9 +33,21 @@ export function configuredDtoOperation(
   return `${channel}_${chaincode}_${contract}:${name}`;
 }
 
-function hasSignature(value: object): boolean {
-  const record = value as { signature?: unknown; multisig?: unknown };
+/**
+ * True when a payload already carries cryptographic material: a signature,
+ * a multisig set, or a public key proof. Stamping an operation onto such a
+ * payload would change the signed message and leave that material covering a
+ * different message.
+ */
+export function hasApproval(value: unknown): boolean {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  const record = value as { signature?: unknown; multisig?: unknown; publicKeySignature?: unknown };
   if (typeof record.signature === "string" && record.signature.length > 0) {
+    return true;
+  }
+  if (typeof record.publicKeySignature === "string" && record.publicKeySignature.length > 0) {
     return true;
   }
   return Array.isArray(record.multisig) && record.multisig.length > 0;
@@ -43,7 +55,8 @@ function hasSignature(value: object): boolean {
 
 /**
  * Adds dtoOperation before a payload is signed.
- * A payload that already names an operation, or that already has a signature, is left unchanged.
+ * A payload that already names an operation, or that already carries cryptographic material,
+ * is left unchanged.
  */
 export function withDtoOperation<T>(payload: T, operation: string | undefined): T {
   if (operation === undefined || payload === null || typeof payload !== "object") {
@@ -53,7 +66,7 @@ export function withDtoOperation<T>(payload: T, operation: string | undefined): 
   if (typeof record.dtoOperation === "string" && record.dtoOperation.length > 0) {
     return payload;
   }
-  if (hasSignature(payload)) {
+  if (hasApproval(payload)) {
     return payload;
   }
   return { ...(payload as object), dtoOperation: operation } as T;

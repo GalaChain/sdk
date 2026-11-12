@@ -79,4 +79,23 @@ describe("signFor", () => {
 
     expect(signed.dtoOperation).toBe("already-set");
   });
+
+  it("does not stamp an operation onto an already approved dto", () => {
+    // Given
+    const user = ChainUser.withRandomKeys("signer");
+    const client = new FakeClient({
+      channel: "product-channel",
+      chaincode: "basic-product",
+      contract: "PublicKeyContract"
+    }).extendAPI(buildChainUserAPI(user));
+    const approved = new GetMyProfileDto();
+    approved.multisig = ["existing-approval"];
+    approved.signerAddress = user.identityKey;
+    approved.dtoExpiresAt = Date.now() + 60_000;
+
+    // When & Then
+    // The operation is not stamped onto the approved payload, so appending a signature
+    // is rejected locally rather than covering a changed message.
+    expect(() => client.signFor("GetMyProfile", approved)).toThrow("dtoOperation is required");
+  });
 });
