@@ -284,6 +284,7 @@ export function cppForUsers(
       },
       UsersOrg1: {
         mspid: "UsersOrg1",
+        peers: [],
         certificateAuthorities: [usersConfig.caHost]
       }
     },

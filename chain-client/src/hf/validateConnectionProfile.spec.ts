@@ -193,4 +193,19 @@ describe("HFClientBuilder", () => {
     // Then
     expect(builder.asLocalhost).toBe(true);
   });
+
+  it("should normalize an omitted organization peer list to an empty array", () => {
+    // Given
+    const profile = sampleProfile();
+    profile.organizations.UsersOrg1 = {
+      mspid: "UsersOrg1",
+      certificateAuthorities: ["ca.curator.local"]
+    };
+
+    // When
+    new HFClientBuilder("UsersOrg1", "admin", "adminpw", profile);
+
+    // Then
+    expect(profile.organizations.UsersOrg1.peers).toEqual([]);
+  });
 });

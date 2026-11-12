@@ -34,6 +34,10 @@ export class HFClientBuilder extends ChainClientBuilder {
 
     validateConnectionProfile(connectionProfile, orgMsp);
 
+    // Give every organization an explicit peer list so the Fabric SDK never
+    // iterates an omitted one. A client-only organization lists no peers.
+    normalizeOrgPeers(connectionProfile);
+
     this.caClient = new CAClient(orgMsp, adminId, adminSecret, connectionProfile);
 
     // if there are both orderers and channels in the connection profile, then we don't need to use service discovery
@@ -100,4 +104,16 @@ export async function loadGatewayContract(
 
 function isNonEmptyObject(obj: unknown): boolean {
   return typeof obj === "object" && obj !== null && Object.keys(obj).length > 0;
+}
+
+function normalizeOrgPeers(connectionProfile: Record<string, unknown>): void {
+  const organizations = connectionProfile.organizations;
+  if (typeof organizations !== "object" || organizations === null) {
+    return;
+  }
+  for (const org of Object.values(organizations as Record<string, unknown>)) {
+    if (typeof org === "object" && org !== null && (org as Record<string, unknown>).peers === undefined) {
+      (org as Record<string, unknown>).peers = [];
+    }
+  }
 }

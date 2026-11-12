@@ -54,4 +54,11 @@ describe("getCPPs", () => {
       )
     );
   });
+
+  it("gives the client-only users organization an empty peer list", () => {
+    const profiles = getCPPs("/crypto-config", ["product-channel"], "localhost", true, true, false);
+
+    expect(profiles.users.organizations.UsersOrg1.peers).toEqual([]);
+    expect(profiles.users.organizations.CuratorOrg.peers).toEqual(["peer0.curator.local"]);
+  });
 });
