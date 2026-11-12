@@ -84,7 +84,7 @@ export function stripUnknownProperties(instance: object, visited = new WeakSet<o
 
   if (Array.isArray(instance)) {
     for (const item of instance) {
-      if (shouldRecurse(item)) {
+      if (shouldRecurse(item) && item.constructor !== Object) {
         stripUnknownProperties(item, visited);
       }
     }
