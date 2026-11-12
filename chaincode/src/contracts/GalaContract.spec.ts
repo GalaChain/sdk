@@ -533,6 +533,33 @@ describe("GalaContract.DryRun", () => {
       )
     );
   });
+
+  it("keeps dry run mode and the simulated caller in a nested batch operation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "BatchSubmit",
+      callerPublicKey,
+      dto: {
+        uniqueKey: "dry-run-batch-outer",
+        operations: [{ method: "GetCtxData", dto: { uniqueKey: "dry-run-batch-inner" } }]
+      }
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess([
+            transactionSuccess(expect.objectContaining({ callingUser: callerAlias }))
+          ])
+        })
+      )
+    );
+  });
 });
 
 describe("unique keys", () => {

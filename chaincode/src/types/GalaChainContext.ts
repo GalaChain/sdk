@@ -358,6 +358,24 @@ export class GalaChainContext extends Context {
     ctx.clientIdentity = this.clientIdentity;
     ctx.setChaincodeStub(createGalaChainStub(this.stub, true, index));
     ctx.otel.attachFrom(this.otel);
+
+    // A dry run simulates the whole call tree. Keep the simulation flag and the
+    // simulated caller so nested operations (for example a batch dispatched by a
+    // dry run) skip authentication and run as that caller, matching a direct dry
+    // run of the same method. Ordinary live batch items keep authenticating
+    // independently because their parent context is not a dry run.
+    if (this.isDryRun) {
+      ctx.isDryRun = true;
+      ctx.stub.setSimulation(true);
+      ctx.callingUserValue = this.callingUserValue;
+      ctx.callingUserRolesValue = this.callingUserRolesValue;
+      ctx.callingUserEthAddressValue = this.callingUserEthAddressValue;
+      ctx.callingUserSignedByValue = this.callingUserSignedByValue;
+      ctx.callingUserSignatureQuorumValue = this.callingUserSignatureQuorumValue;
+      ctx.callingUserAllowedSignersValue = this.callingUserAllowedSignersValue;
+      ctx.isMultisigValue = this.isMultisigValue;
+    }
+
     return ctx;
   }
 
