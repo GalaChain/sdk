@@ -172,6 +172,7 @@ export class ChainCallDTO {
   })
   @IsNotEmpty()
   @IsOptional()
+  @IsString()
   public uniqueKey?: string;
 
   @JSONSchema({
@@ -411,6 +412,7 @@ export class ChainCallDTO {
 // It just makes uniqueKey required
 export class SubmitCallDTO extends ChainCallDTO {
   @IsNotEmpty()
+  @IsString()
   public uniqueKey: string;
 }
 

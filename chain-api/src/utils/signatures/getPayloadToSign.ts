@@ -119,6 +119,39 @@ function assertNoUnsignedFields(
   }
 }
 
+/** Fields whose signed representation is reused verbatim as a literal replay identifier. */
+const replayKeyFields = ["uniqueKey"];
+
+/**
+ * The replay cache indexes the literal `uniqueKey` string, so its signed representation
+ * must match that literal exactly. A numeric EIP-712 declaration would hash different
+ * textual forms of the same number identically (e.g. "5", "05", "0x5"), letting a single
+ * signed commitment stand for several distinct replay keys. Require every replay key to be
+ * signed as a `string` and to carry a string value, so the signed commitment and the replay
+ * cache agree on identifier equality.
+ */
+function assertReplayKeysSignedAsStrings(encoder: TypedDataEncoder, value: EIP712Object): void {
+  const fields = encoder.types[encoder.primaryType];
+  if (!Array.isArray(fields)) {
+    return;
+  }
+  const record = value as unknown as Record<string, unknown>;
+  for (const field of fields) {
+    if (!replayKeyFields.includes(field.name)) {
+      continue;
+    }
+    if (field.type !== "string") {
+      throw new Error(
+        `EIP-712 payload field "${field.name}" must be signed as "string", not "${field.type}", ` +
+          `so the signed replay identifier matches its stored literal key.`
+      );
+    }
+    if (record[field.name] !== undefined && typeof record[field.name] !== "string") {
+      throw new Error(`EIP-712 payload field "${field.name}" must be a string value.`);
+    }
+  }
+}
+
 function arrayDepth(type: string): number {
   const suffix = type.match(/(\[\d*\])+$/);
   if (!suffix) {
@@ -186,6 +219,7 @@ function getEIP712PayloadToSign(obj: EIP712Object, eipOverride: { chainId?: numb
   // envelope members of the EIP-712 object, not message fields, so they are exempt.
   const encoder = TypedDataEncoder.from(obj.types);
   assertNoUnsignedFields(encoder, encoder.primaryType, obj, new Set(["domain", "types"]), "");
+  assertReplayKeysSignedAsStrings(encoder, obj);
   return TypedDataEncoder.encodeWith(encoder, obj.domain, obj);
 }
 

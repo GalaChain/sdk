@@ -266,6 +266,43 @@ describe("getPayloadToSign", () => {
       expect(() => getPayloadToSign(obj)).toThrow(/value at "rows" is declared as struct "Row"/);
     });
 
+    it("rejects a uniqueKey declared as a numeric type", () => {
+      // Given a DTO that declares the replay key as a number, so different textual forms
+      // of the same value ("5", "05", "0x5") would collapse to one signed representation.
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "string" },
+            { name: "uniqueKey", type: "uint256" }
+          ]
+        },
+        quantity: "1",
+        uniqueKey: "5"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be signed as "string", not "uint256"/);
+    });
+
+    it("rejects a non-string uniqueKey value", () => {
+      // Given a DTO that declares the replay key as a string but carries a numeric value
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        quantity: "1",
+        uniqueKey: 5
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be a string value/);
+    });
+
     it("rejects a non-array value for a field declared as an array", () => {
       // Given
       const obj = {
