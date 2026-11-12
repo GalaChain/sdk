@@ -14,6 +14,7 @@
  */
 import axios from "axios";
 
+import { GalaChainResponse } from "../wire";
 import { RestApiStatus, globalRestApiConfig } from "./GlobalRestApiConfig";
 import { RestApiClientBuilder } from "./RestApiClientBuilder";
 
@@ -65,6 +66,30 @@ describe("chain REST client", () => {
 
     const second = builder.forContract(contract);
     await expect(second.evaluateTransaction("Ping")).rejects.toThrow(/Cannot find method API/);
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
+  });
+
+  it("recovers on a later call after the same client's initialization fails", async () => {
+    // Given the first discovery attempt fails, then the gateway recovers
+    const url = "https://recover-same-client.example";
+    jest
+      .spyOn(axios, "post")
+      .mockRejectedValueOnce(new Error("gateway down"))
+      .mockResolvedValue({
+        data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+      });
+
+    const builder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+    const client = builder.forContract(contract);
+
+    await expect(client.evaluateTransaction("Ping")).rejects.toThrow("gateway down");
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.NONE);
+
+    // When the same client instance is used again
+    const result = await client.evaluateTransaction("Ping");
+
+    // Then it rebuilds readiness and succeeds
+    expect(GalaChainResponse.isSuccess(result)).toBe(true);
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
   });
 

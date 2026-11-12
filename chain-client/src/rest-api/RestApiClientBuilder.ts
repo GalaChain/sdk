@@ -84,23 +84,47 @@ export class RestApiClientBuilder extends ChainClientBuilder {
 
   public forContract(config: ContractConfig): ChainClient {
     const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
-    const readyBuilder = this.ensureInitializedRestApi().then(() => this);
-    return new AsyncProxyClient(readyBuilder, this.credentials.adminKey, config, this.orgMsp, scope);
+    return new AsyncProxyClient(
+      this,
+      () => this.ensureInitializedRestApi(),
+      this.credentials.adminKey,
+      config,
+      this.orgMsp,
+      scope
+    );
   }
 }
 
 class AsyncProxyClient extends ChainClient {
-  private clientPromise: Promise<ChainClient>;
+  private clientPromise?: Promise<ChainClient>;
 
   constructor(
-    private readonly readyBuilder: Promise<RestApiClientBuilder>,
+    private readonly restApiBuilder: RestApiClientBuilder,
+    private readonly ensureReady: () => Promise<void>,
     adminKey: string,
     contractConfig: ContractConfig,
     orgMsp: string,
     private readonly scope: string
   ) {
-    super(readyBuilder, adminKey, contractConfig, orgMsp);
-    this.clientPromise = readyBuilder.then((b) => this.createClient(b, contractConfig));
+    super(Promise.resolve(restApiBuilder), adminKey, contractConfig, orgMsp);
+    // Start initialization eagerly; a failed attempt is retried on the next call.
+    void this.getClient();
+  }
+
+  private getClient(): Promise<ChainClient> {
+    if (this.clientPromise === undefined) {
+      const pending = this.ensureReady().then(() =>
+        this.createClient(this.restApiBuilder, this.contractConfig)
+      );
+      // Drop a failed attempt so a later call can retry; concurrent calls share this one.
+      pending.catch(() => {
+        if (this.clientPromise === pending) {
+          this.clientPromise = undefined;
+        }
+      });
+      this.clientPromise = pending;
+    }
+    return this.clientPromise;
   }
 
   private createClient(builder: RestApiClientBuilder, contractConfig: ContractConfig): ChainClient {
@@ -114,7 +138,7 @@ class AsyncProxyClient extends ChainClient {
   }
 
   public async disconnect(): Promise<void> {
-    const client = await this.clientPromise;
+    const client = await this.getClient();
     await client.disconnect();
   }
 
@@ -124,7 +148,7 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.clientPromise;
+    const client = await this.getClient();
     return await client.evaluateTransaction(method, dtoOrResp, resp, options);
   }
 
@@ -134,7 +158,7 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.clientPromise;
+    const client = await this.getClient();
     return await client.submitTransaction(method, dtoOrResp, resp, options);
   }
 }
