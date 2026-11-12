@@ -142,9 +142,7 @@ function buildCAClient(ccp: Record<string, unknown>, caHostName: string): Fabric
 
   const tlsCACerts = caInfo.tlsCACerts as unknown as { pem?: string; path?: string };
   const caTLSCACerts = readTlsTrustedRoot(tlsCACerts);
-  const tlsConfig = caTLSCACerts
-    ? { trustedRoots: [caTLSCACerts], verify: caInfo?.httpOptions?.verify }
-    : undefined;
+  const tlsConfig = buildTlsConfig(caUrl, caHostName, caTLSCACerts, caInfo?.httpOptions?.verify);
 
   const caName = caInfo.caName;
   if (caName === undefined) {
@@ -250,6 +248,39 @@ function getGlobalWallet(orgMsp: string, connectionProfile: Record<string, unkno
   const wallet = Wallets.newInMemoryWallet();
   globalWallets.set(key, wallet);
   return wallet;
+}
+
+function buildTlsConfig(
+  caUrl: string,
+  caHostName: string,
+  caTLSCACerts: string | undefined,
+  verify: boolean | undefined
+): FabricCAServices.TLSOptions | undefined {
+  if (caTLSCACerts !== undefined) {
+    return { trustedRoots: [caTLSCACerts], verify } as FabricCAServices.TLSOptions;
+  }
+
+  // The pinned CA client treats a missing TLS config as "do not verify the
+  // server certificate". Keep that only when the profile explicitly opts out.
+  if (verify === false) {
+    return { verify: false } as FabricCAServices.TLSOptions;
+  }
+
+  // An https CA with no trusted root cannot be verified through the CA client,
+  // so reject the profile instead of silently connecting without verification.
+  if (isHttpsUrl(caUrl)) {
+    const msg =
+      `CA profile at .certificateAuthorities.${caHostName} uses https and requires certificate ` +
+      `verification but supplies no trusted root. Provide .tlsCACerts.pem or .tlsCACerts.path, ` +
+      `or set .httpOptions.verify to false to opt out of verification.`;
+    throw new Error(msg);
+  }
+
+  return undefined;
+}
+
+function isHttpsUrl(caUrl: string): boolean {
+  return /^https:/i.test(caUrl.trim());
 }
 
 function readTlsTrustedRoot(tlsCACerts: { pem?: string; path?: string } | undefined): string | undefined {

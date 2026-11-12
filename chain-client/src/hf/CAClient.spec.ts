@@ -48,7 +48,8 @@ function orgProfile(orgMsp: string, caUrl = "https://ca.example:7054"): Record<s
     certificateAuthorities: {
       "ca.example": {
         url: caUrl,
-        caName: "ca.example"
+        caName: "ca.example",
+        tlsCACerts: { pem }
       }
     }
   };
@@ -101,6 +102,73 @@ describe("Fabric CA wallet", () => {
       { trustedRoots: [pem], verify: true },
       "ca.example"
     );
+  });
+
+  it("rejects an https CA profile that requires verification but supplies no trusted root", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": {
+          url: "https://ca.example:7054",
+          caName: "ca.example",
+          httpOptions: { verify: true }
+        }
+      }
+    };
+
+    // When & Then
+    expect(() => new CAClient("Org1MSP", "admin", "pw", profile)).toThrow(/no trusted root/);
+    expect(FabricCAServices).not.toHaveBeenCalled();
+  });
+
+  it("rejects an https CA profile with no trusted root and no explicit verify option", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": { url: "https://ca.example:7054", caName: "ca.example" }
+      }
+    };
+
+    // When & Then
+    expect(() => new CAClient("Org1MSP", "admin", "pw", profile)).toThrow(/no trusted root/);
+  });
+
+  it("keeps verification disabled when the profile explicitly opts out", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": {
+          url: "https://ca.example:7054",
+          caName: "ca.example",
+          httpOptions: { verify: false }
+        }
+      }
+    };
+
+    // When
+    new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(FabricCAServices).toHaveBeenCalledWith("https://ca.example:7054", { verify: false }, "ca.example");
+  });
+
+  it("allows an http CA profile with no trusted root", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": { url: "http://ca.example:7054", caName: "ca.example" }
+      }
+    };
+
+    // When
+    new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(FabricCAServices).toHaveBeenCalledWith("http://ca.example:7054", undefined, "ca.example");
   });
 });
 
