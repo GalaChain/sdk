@@ -128,6 +128,12 @@ export default class TestGalaContract extends GalaContract {
       const value = String(params.value ?? "");
       await ctx.stub.putState(key, Buffer.from(value));
       return { key, value };
+    },
+    ["TestGalaContract:ApplyErrorAfterExternalCall"]: async (ctx, params) => {
+      await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+      const key = String(params.key);
+      await ctx.stub.putState(key, Buffer.from(String(params.value ?? "")));
+      throw new NotImplementedError("Some error after external call was invoked");
     }
   };
 
@@ -152,6 +158,40 @@ export default class TestGalaContract extends GalaContract {
       },
       dto.uniqueKey as string
     );
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async RequestErrorAfterExternalCall(ctx: GalaChainContext, dto: KVDto): Promise<unknown> {
+    return saveRequest(
+      ctx,
+      this.getName(),
+      "TestGalaContract:ApplyErrorAfterExternalCall",
+      {
+        key: dto.key,
+        value: dto.value
+      },
+      dto.uniqueKey as string
+    );
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async ReturnErrorAfterExternalCall(
+    ctx: GalaChainContext,
+    dto: KVDto
+  ): Promise<GalaChainResponse<void>> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+    return GalaChainResponse.Error(new NotImplementedError("Some error returned after external call"));
   }
 
   @Transaction()

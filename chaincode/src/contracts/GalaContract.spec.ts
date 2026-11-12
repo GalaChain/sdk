@@ -613,6 +613,23 @@ describe("GalaContract.Batch", () => {
     expect(chaincode.getWrites()).toEqual({});
   });
 
+  it("should fail the transaction when a handler returns an error after invoking external chaincode", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = plainToInstance(KVDto, {
+      key: "test-key-return",
+      value: "zerg",
+      uniqueKey: "unique-key-return"
+    });
+
+    // When
+    const response = chaincode.invoke("TestGalaContract:ReturnErrorAfterExternalCall", dto.serialize());
+
+    // Then
+    await expect(response).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
+    expect(chaincode.getWrites()).toEqual({});
+  });
+
   it("should support batch operations with no partial success", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

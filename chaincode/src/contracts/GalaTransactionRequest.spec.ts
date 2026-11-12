@@ -72,4 +72,44 @@ describe("ApplyRequests uniqueKey", () => {
       transactionSuccess("queued-value")
     );
   });
+
+  it("fails the apply transaction when a queued request errors after invoking external chaincode", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract, PublicKeyContract]);
+    const applier = await createRegisteredUser(chaincode);
+    const grantRoles = await createValidSubmitDTO(UpdateUserRolesDto, {
+      user: applier.alias,
+      roles: ["REQUEST_APPLIER"]
+    })
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdateUserRoles")
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+    expect(await chaincode.invoke("PublicKeyContract:UpdateUserRoles", grantRoles)).toEqual(
+      transactionSuccess()
+    );
+
+    const requestDto = plainToInstance(KVDto, {
+      key: "queued-key",
+      value: "queued-value",
+      uniqueKey: "request-uk-external"
+    })
+      .withOperation("asset-channel_basic-asset_TestGalaContract:RequestErrorAfterExternalCall")
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+    expect(
+      await chaincode.invoke("TestGalaContract:RequestErrorAfterExternalCall", requestDto.serialize())
+    ).toEqual(transactionSuccess({ scheduled: true }));
+
+    const applyDto = plainToInstance(ApplyRequestsDto, {
+      uniqueKey: "apply-uk-external",
+      minDelayMs: 0
+    })
+      .withOperation("asset-channel_basic-asset_TestGalaContract:ApplyRequests")
+      .signed(applier.privateKey);
+
+    // When
+    const applyResponse = chaincode.invoke("TestGalaContract:ApplyRequests", applyDto.serialize());
+
+    // Then
+    await expect(applyResponse).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
+    expect(await chaincode.invoke("TestGalaContract:Get", "queued-key")).toEqual(transactionSuccess(""));
+  });
 });

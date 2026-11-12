@@ -19,6 +19,7 @@ import {
   HasPendingApplyRequestsDto,
   NotImplementedError,
   RangedChainObject,
+  RuntimeError,
   UserAlias,
   UserRole,
   serialize
@@ -168,6 +169,16 @@ export async function applySavedRequests(
     }
 
     UniqueTransactionService.copyUniqueTransactionWrites(sandboxCtx, ctx);
+
+    // A failed request that already invoked external chaincode cannot be rolled back by
+    // discarding the local write cache, so it must fail the whole transaction instead of
+    // being recorded as an item-only error.
+    if (GalaChainResponse.isError(response) && sandboxCtx.stub.externalChaincodeWasInvoked) {
+      throw new RuntimeError(
+        "External chaincode call succeeded, but applying the queued request failed with: " +
+          `${response.Message ?? "unknown error"}`
+      );
+    }
 
     if (GalaChainResponse.isSuccess(response)) {
       ctx.stub.setWrites(sandboxCtx.stub.getWrites());
