@@ -125,10 +125,45 @@ export async function getDeploymentResponse(params: {
   return readDeploymentResponse(response.data);
 }
 
+const DEPLOYED_STATUS = "CC_DEPLOYED";
+
 function deploymentField(data: Record<string, unknown>, field: string): string {
   const value = data[field];
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`Deployment response is missing ${field}.`);
+  }
+  return value;
+}
+
+function optionalNetwork(data: Record<string, unknown>): string | undefined {
+  const value = data.network;
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Deployment response is missing network.");
+  }
+  return value;
+}
+
+function readSequence(data: Record<string, unknown>, required: boolean): number | undefined {
+  const value = data.sequence;
+  if (!required && (value === undefined || value === null)) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error("Deployment response is missing sequence.");
+  }
+  return value;
+}
+
+function readImageName(data: Record<string, unknown>, required: boolean): string | null {
+  const value = data.imageName;
+  if (!required && (value === undefined || value === null)) {
+    return null;
+  }
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Deployment response is missing imageName.");
   }
   return value;
 }
@@ -139,9 +174,6 @@ export function readDeploymentResponse(data: unknown): ChaincodeInfoDto {
   }
 
   const record = data as Record<string, unknown>;
-  if (typeof record.sequence !== "number" || !Number.isInteger(record.sequence)) {
-    throw new Error("Deployment response is missing sequence.");
-  }
   if (
     !Array.isArray(record.developersPublicKeys) ||
     record.developersPublicKeys.some((key) => typeof key !== "string")
@@ -149,16 +181,23 @@ export function readDeploymentResponse(data: unknown): ChaincodeInfoDto {
     throw new Error("Deployment response is missing developersPublicKeys.");
   }
 
+  // Pre-deployment responses legitimately omit network and sequence and report a
+  // null imageName. A confirmed deployed artifact must report all of them.
+  const isDeployed = record.status === DEPLOYED_STATUS;
+  const network = isDeployed ? deploymentField(record, "network") : optionalNetwork(record);
+  const sequence = readSequence(record, isDeployed);
+  const imageName = readImageName(record, isDeployed);
+
   return {
-    network: deploymentField(record, "network"),
     channel: deploymentField(record, "channel"),
     chaincode: deploymentField(record, "chaincode"),
     adminPublicKey: deploymentField(record, "adminPublicKey"),
     developersPublicKeys: record.developersPublicKeys as string[],
-    imageName: deploymentField(record, "imageName"),
-    sequence: record.sequence,
+    imageName,
     status: deploymentField(record, "status"),
     lastUpdated: deploymentField(record, "lastUpdated"),
+    ...(network !== undefined ? { network } : {}),
+    ...(sequence !== undefined ? { sequence } : {}),
     ...(typeof record.operationId === "string" ? { operationId: record.operationId } : {}),
     ...(typeof record.imageDigest === "string" ? { imageDigest: record.imageDigest } : {})
   };
