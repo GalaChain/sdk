@@ -865,6 +865,14 @@ export async function streamLogs(
     clearTimeout(timer);
 
     const stream = response.data as Readable;
+    const contentType = response.headers?.["content-type"];
+    if (typeof contentType !== "string" || !contentType.toLowerCase().includes("text/event-stream")) {
+      stream.destroy();
+      throw new FetchLogsError(
+        `Log stream response had content type '${contentType ?? "unknown"}' instead of text/event-stream.`
+      );
+    }
+
     const decoder = new StringDecoder("utf8");
     const abortStream = () => stream.destroy(new Error("Log stream cancelled."));
     controller.signal.addEventListener("abort", abortStream, { once: true });

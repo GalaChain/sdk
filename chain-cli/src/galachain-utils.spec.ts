@@ -139,7 +139,8 @@ describe("service portal requests", () => {
         removeAllListeners() {
           return undefined;
         }
-      }
+      },
+      headers: { "content-type": "text/event-stream" }
     });
 
     await streamLogs({ privateKey: consts.developerPrivateKey }, () => undefined);
