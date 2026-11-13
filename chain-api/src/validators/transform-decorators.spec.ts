@@ -165,6 +165,25 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
   });
 
+  it("deserializing object-form BigNumber state does not produce a BigNumber and fails validation", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    // object form carrying internal numeric state that would bypass the string bounds
+    const objectForm = `{"amount":{"s":1,"e":100000,"c":[1]}}`;
+
+    // When
+    const deserialized = deserialize(MockMintTokenDto, objectForm);
+    const output = await deserialized.validate();
+
+    // Then
+    expect(BigNumber.isBigNumber(deserialized.amount)).toBe(false);
+    expect(output.length).toBeGreaterThan(0);
+  });
+
   it("does not expand a huge exponent in the validation message", async () => {
     class MockMintTokenDto extends ChainCallDTO {
       @BigNumberProperty()

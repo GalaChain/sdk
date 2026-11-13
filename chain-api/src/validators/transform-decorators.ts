@@ -64,13 +64,14 @@ const parseBigNumber = (value: unknown): unknown => {
     const bn = new BigNumber(value);
     return bn.toFixed() === value ? bn : value;
   } else {
+    // Only canonical decimal strings are accepted as wire input. Keep non-string
+    // values (including object representations of BigNumber state) unchanged so the
+    // string bounds cannot be bypassed and validation rejects them.
     return value;
   }
 };
 
 export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
-  const type = Type(() => BigNumber);
-
   const from = Transform(({ value }) => parseBigNumber(value), {
     toClassOnly: true
   });
@@ -81,7 +82,6 @@ export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
 
   // eslint-disable-next-line @typescript-eslint/ban-types
   return function (target: Object, propertyKey) {
-    type(target, propertyKey);
     from(target, propertyKey);
     to(target, propertyKey);
 
