@@ -64,10 +64,7 @@ function getTrustWalletFromWindow() {
     return trustWallet;
   };
 
-  const injectedProviderExist = typeof window !== "undefined" && typeof window.ethereum !== "undefined";
-
-  // No injected providers exist.
-  if (!injectedProviderExist) {
+  if (typeof window === "undefined") {
     return null;
   }
 
@@ -78,24 +75,25 @@ function getTrustWalletFromWindow() {
 
   // Trust Wallet provider might be replaced by another
   // injected provider, check the providers array.
-  if (window.ethereum?.providers) {
-    // ethereum.providers array is a non-standard way to
-    // preserve multiple injected providers. Eventually, EIP-5749
-    // will become a living standard and we will have to update this.
-    return window.ethereum.providers.find(isTrustWallet) ?? null;
+  // ethereum.providers array is a non-standard way to
+  // preserve multiple injected providers. Eventually, EIP-5749
+  // will become a living standard and we will have to update this.
+  const fromProviders = window.ethereum?.providers?.find(isTrustWallet);
+  if (fromProviders) {
+    return fromProviders;
   }
 
   // Trust Wallet injected provider is available in the global scope.
-  // There are cases that some cases injected providers can replace window.ethereum
-  // without updating the ethereum.providers array. To prevent issues where
-  // the TW connector does not recognize the provider when TW extension is installed,
-  // we begin our checks by relying on TW's global object.
+  // There are cases where injected providers can replace window.ethereum
+  // without updating the ethereum.providers array, and cases where
+  // window.ethereum is absent entirely. Fall back to TW's global object
+  // so the connector still recognizes the provider when TW is installed.
   return window["trustwallet"] ?? null;
 }
 
 export class TrustWalletConnectClient extends BrowserConnectClient {
   constructor(options?: GalaChainProviderOptions) {
-    super(undefined, options);
+    super(undefined, options, true);
     this.address = "";
   }
 

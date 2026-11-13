@@ -45,17 +45,21 @@ export class BrowserConnectClient extends WebSigner {
    * Creates a new browser connect client.
    * @param provider - Optional EIP-1193 provider (defaults to window.ethereum)
    * @param options - Configuration options for the provider
-   * @throws {Error} If no Ethereum provider is found
+   * @param deferProvider - When true, do not require a provider at construction
+   *   time. A subclass that resolves its provider asynchronously in connect()
+   *   uses this to avoid failing before injection completes.
+   * @throws {Error} If no Ethereum provider is found and resolution is not deferred
    */
-  constructor(provider?: Eip1193Provider, options?: GalaChainProviderOptions) {
+  constructor(provider?: Eip1193Provider, options?: GalaChainProviderOptions, deferProvider = false) {
     super(options);
     this.address = "";
     this.onAccountsChanged = this.onAccountsChanged.bind(this);
     const active = provider ?? window.ethereum;
-    if (!active) {
+    if (active) {
+      this.useEip1193Provider(active);
+    } else if (!deferProvider) {
       throw new Error("Ethereum provider not found");
     }
-    this.useEip1193Provider(active);
   }
 
   protected useEip1193Provider(provider: Eip1193Provider): void {

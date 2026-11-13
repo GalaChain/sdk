@@ -549,6 +549,62 @@ describe("TrustConnectClient", () => {
     await expect(pending).resolves.toBeDefined();
     window.ethereum = previous;
   });
+
+  it("constructs before wallet injection without throwing", () => {
+    // Given
+    const previous = window.ethereum;
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+
+    // When & Then
+    expect(
+      () =>
+        new TrustWalletConnectClient({
+          channel: "asset-channel",
+          chaincode: "basic-asset",
+          contract: "GalaChainToken"
+        })
+    ).not.toThrow();
+
+    window.ethereum = previous;
+  });
+
+  it("resolves the global Trust Wallet object when window.ethereum is absent", async () => {
+    // Given
+    const previous = window.ethereum;
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+    const globalTrust = new EthereumMock();
+    globalTrust.isTrust = true;
+    (window as unknown as { trustwallet?: EthereumMock }).trustwallet = globalTrust;
+
+    // When
+    const provider = await getTrustWalletInjectedProvider({ timeout: 100 });
+
+    // Then
+    expect(provider).toBeDefined();
+
+    delete (window as unknown as { trustwallet?: EthereumMock }).trustwallet;
+    window.ethereum = previous;
+  });
+
+  it("resolves the global Trust Wallet object when a providers array holds no Trust Wallet", async () => {
+    // Given
+    const previous = window.ethereum;
+    const other = new EthereumMock();
+    (other as unknown as { providers?: unknown[] }).providers = [];
+    window.ethereum = other;
+    const globalTrust = new EthereumMock();
+    globalTrust.isTrust = true;
+    (window as unknown as { trustwallet?: EthereumMock }).trustwallet = globalTrust;
+
+    // When
+    const provider = await getTrustWalletInjectedProvider({ timeout: 100 });
+
+    // Then
+    expect(provider).toBeDefined();
+
+    delete (window as unknown as { trustwallet?: EthereumMock }).trustwallet;
+    window.ethereum = previous;
+  });
 });
 
 describe("submit response envelope", () => {
