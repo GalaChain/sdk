@@ -34,6 +34,10 @@ export interface GalaFeeGateParams {
   feeCode: string;
   activeUser?: string | undefined;
   additionalFee?: BigNumber | undefined;
+  // Custom fee acceleration tiers require a gate implementation that calculates them
+  // directly (for example the bridge fee gate). Generic callers leave this unset so that
+  // a Custom-only schedule is rejected instead of silently charging zero.
+  allowCustomAccelerationRateType?: boolean | undefined;
 }
 
 /**
@@ -138,7 +142,8 @@ export async function writeUsageAndCalculateFeeAmount(
 
   const { feeAmount, cumulativeUses, selectedDefinition } = incrementCumulativeUsesAndCalculateFee(
     feeCodeDefinitions,
-    userFeeThresholdUses
+    userFeeThresholdUses,
+    data.allowCustomAccelerationRateType ?? false
   );
 
   const additionalFee: BigNumber = data.additionalFee ?? new BigNumber("0");
@@ -164,7 +169,8 @@ export interface cumulativeUsesAndFeeAmount {
 
 export function incrementCumulativeUsesAndCalculateFee(
   feeCodeDefinitions: FeeCodeDefinition[],
-  userFeeThresholdUses: FeeThresholdUses
+  userFeeThresholdUses: FeeThresholdUses,
+  allowCustomAccelerationRateType = false
 ): cumulativeUsesAndFeeAmount {
   // for now, billing is more straightforward when this is issued once per use
   // future developments may see a need for multiple billings per transaction,
@@ -178,7 +184,8 @@ export function incrementCumulativeUsesAndCalculateFee(
 
   const { feeAmount, selectedDefinition } = calculateFeeAmountBasedOnAccelerationRateType(
     feeCodeDefinitions,
-    cumulativeUses
+    cumulativeUses,
+    allowCustomAccelerationRateType
   );
 
   return { feeAmount, cumulativeUses, selectedDefinition };
@@ -191,7 +198,8 @@ interface FeeAmountAndSelectedDefinition {
 
 function calculateFeeAmountBasedOnAccelerationRateType(
   feeCodeDefinitions: FeeCodeDefinition[],
-  cumulativeUses: BigNumber
+  cumulativeUses: BigNumber,
+  allowCustomAccelerationRateType = false
 ): FeeAmountAndSelectedDefinition {
   let feeAmount = new BigNumber("0");
   let maxQuantity: BigNumber | undefined;
@@ -239,6 +247,14 @@ function calculateFeeAmountBasedOnAccelerationRateType(
         break;
       }
       case FeeAccelerationRateType.Custom:
+        if (!allowCustomAccelerationRateType) {
+          throw new ValidationFailedError(
+            `FeeCodeDefinition for feeCode ${billableCode.feeCode} at threshold ` +
+              `${billableCode.feeThresholdUses.toFixed()} uses Custom fee acceleration, which this ` +
+              `fee gate does not calculate. Custom fee acceleration requires a gate implementation ` +
+              `that calculates it directly.`
+          );
+        }
         // Expect Custom FeeCodeDefintions rate accelerations to be calculated elsewhere
         continue;
       default:

@@ -274,7 +274,8 @@ export async function requestTokenBridgeOutFeeGate(
   // standard GalaChain usage based fees optionally defined with FeeCodeDefinition(s)
   const { feeAmount, feeCodeDefinitions, selectedDefinition, cumulativeUses } =
     await writeUsageAndCalculateFeeAmount(ctx, {
-      feeCode: FeeGateCodes.BridgeTokenOut
+      feeCode: FeeGateCodes.BridgeTokenOut,
+      allowCustomAccelerationRateType: true
     });
 
   const individualUsageFee = feeAmount;
