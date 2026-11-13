@@ -14,6 +14,12 @@
  */
 import { MethodAPI, NotFoundError, RuntimeError } from "@gala-chain/api";
 
+// Marker set by the transaction decorator on the wrapped method it installs.
+// Dispatch uses it to confirm that the implementation resolved for an API entry
+// still runs through the decorator wrapper, rather than an undecorated override
+// that a subclass placed on the prototype under the same name.
+export const DECORATED_TRANSACTION_METHOD = Symbol("galaChainDecoratedTransactionMethod");
+
 // singleton object containing the API
 const api: Record<string, MethodAPI[]> = {};
 
@@ -66,6 +72,20 @@ export function getApiMethod(
   );
 
   if (method) {
+    // The entry may have been copied from a parent class. If the effective
+    // implementation bound on target under the dispatched name is a plain
+    // function that never went through the decorator, dispatching to it would
+    // skip the wrapper's validation and related checks. Reject it so only the
+    // registered decorated method can be dispatched.
+    const impl = (target as Record<string, unknown>)[method.methodName];
+    if (
+      typeof impl === "function" &&
+      (impl as unknown as Record<symbol, unknown>)[DECORATED_TRANSACTION_METHOD] !== true
+    ) {
+      throw new NotFoundError(
+        `Method ${method.methodName} is overridden without the transaction decorator and cannot be dispatched.`
+      );
+    }
     return method;
   }
 

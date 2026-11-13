@@ -14,9 +14,15 @@
  */
 import { MethodAPI } from "@gala-chain/api";
 
-import { getApiMethod, getApiMethods, updateApi } from "./GalaContractApi";
+import { DECORATED_TRANSACTION_METHOD, getApiMethod, getApiMethods, updateApi } from "./GalaContractApi";
 
 const method = (methodName: string): MethodAPI => ({ methodName, isWrite: false });
+
+// Mimics the marker the transaction decorator sets on the method it installs.
+const decorated = (fn: (...args: unknown[]) => unknown): ((...args: unknown[]) => unknown) => {
+  Object.defineProperty(fn, DECORATED_TRANSACTION_METHOD, { value: true, enumerable: false });
+  return fn;
+};
 
 describe("GalaContractApi method resolution", () => {
   it("resolves a method by its canonical name or its advertised alias", () => {
@@ -56,6 +62,35 @@ describe("GalaContractApi inheritance", () => {
     // Then
     expect(methods.map((m) => m.methodName)).toEqual(["DoThing"]);
     expect(getApiMethod(new ApiChild(), "DoThing").methodName).toEqual("DoThing");
+  });
+
+  it("dispatches an inherited method when the subclass keeps the decorated implementation", () => {
+    // Given
+    class DecoratedParent {
+      DoThing = decorated(() => "ok");
+    }
+    class DecoratedChild extends DecoratedParent {}
+    updateApi(DecoratedParent.prototype, method("DoThing"));
+
+    // When & Then
+    expect(getApiMethod(new DecoratedChild(), "DoThing").methodName).toEqual("DoThing");
+  });
+
+  it("rejects dispatch when a subclass overrides an inherited method without the decorator", () => {
+    // Given
+    class OverrideParent {
+      DoThing = decorated(() => "decorated");
+    }
+    class OverrideChild extends OverrideParent {
+      // Undecorated override shadows the inherited decorated implementation.
+      DoThing = () => "undecorated";
+    }
+    updateApi(OverrideParent.prototype, method("DoThing"));
+
+    // When & Then
+    expect(() => getApiMethod(new OverrideChild(), "DoThing")).toThrow(
+      "Method DoThing is overridden without the transaction decorator and cannot be dispatched."
+    );
   });
 
   it("copies inherited methods through an intermediate class that declares none of its own", () => {

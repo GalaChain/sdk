@@ -38,7 +38,7 @@ import { inspect } from "util";
 import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
 import { GalaContract } from "./GalaContract";
-import { updateApi } from "./GalaContractApi";
+import { DECORATED_TRANSACTION_METHOD, updateApi } from "./GalaContractApi";
 import { authenticate } from "./authenticate";
 import { authorize } from "./authorize";
 
@@ -340,6 +340,13 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
         }
       });
     };
+
+    // Mark the installed wrapper so dispatch can tell it apart from an
+    // undecorated override that a subclass might bind under the same name.
+    Object.defineProperty(descriptor.value, DECORATED_TRANSACTION_METHOD, {
+      value: true,
+      enumerable: false
+    });
 
     // Update API of contract object
     const isWrite = options.type === GalaTransactionType.SUBMIT;
