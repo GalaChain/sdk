@@ -69,8 +69,10 @@ export function getApiMethod(
     return method;
   }
 
-  // check if method exists
-  const availableMethods = apiMethods.map((m) => m.apiMethodName ?? m.methodName).sort();
+  // Report the canonical methodName for each entry. That is the name bound to the
+  // signed operation and dispatched directly, so an advertised apiMethodName alias
+  // listed here would not be usable to sign or invoke the method.
+  const availableMethods = apiMethods.map((m) => m.methodName).sort();
   throw new NotFoundError(
     `Method ${methodName} is not available. Available methods: ${availableMethods.join(", ")}`
   );

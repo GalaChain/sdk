@@ -18,6 +18,31 @@ import { getApiMethod, getApiMethods, updateApi } from "./GalaContractApi";
 
 const method = (methodName: string): MethodAPI => ({ methodName, isWrite: false });
 
+describe("GalaContractApi method resolution", () => {
+  it("resolves a method by its canonical name or its advertised alias", () => {
+    // Given
+    class AliasHost {}
+    updateApi(AliasHost.prototype, { methodName: "DoThing", apiMethodName: "Alias", isWrite: false });
+
+    // When
+    const byCanonical = getApiMethod(new AliasHost(), "DoThing");
+    const byAlias = getApiMethod(new AliasHost(), "Alias");
+
+    // Then
+    expect(byCanonical.methodName).toEqual("DoThing");
+    expect(byAlias.methodName).toEqual("DoThing");
+  });
+
+  it("lists canonical method names, not advertised aliases, when a method is unknown", () => {
+    // Given
+    class HintHost {}
+    updateApi(HintHost.prototype, { methodName: "DoThing", apiMethodName: "Alias", isWrite: false });
+
+    // When & Then
+    expect(() => getApiMethod(new HintHost(), "Missing")).toThrow("Available methods: DoThing");
+  });
+});
+
 describe("GalaContractApi inheritance", () => {
   it("resolves inherited methods for a subclass that declares none of its own", () => {
     // Given
