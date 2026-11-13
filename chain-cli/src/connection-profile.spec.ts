@@ -61,4 +61,37 @@ describe("getCPPs", () => {
     expect(profiles.users.organizations.UsersOrg1.peers).toEqual([]);
     expect(profiles.users.organizations.CuratorOrg.peers).toEqual(["peer0.curator.local"]);
   });
+
+  it("verifies the CA server certificate when TLS is used with the real CA host", () => {
+    // Given
+    const asLocalhost = false;
+
+    // When
+    const profiles = getCPPs("/crypto-config", ["product-channel"], "localhost", true, asLocalhost, false);
+
+    // Then
+    expect(profiles.curator.certificateAuthorities?.["ca.curator.local"].httpOptions?.verify).toBe(true);
+  });
+
+  it("does not verify the CA server certificate when TLS targets a localhost override", () => {
+    // Given
+    const asLocalhost = true;
+
+    // When
+    const profiles = getCPPs("/crypto-config", ["product-channel"], "localhost", true, asLocalhost, false);
+
+    // Then
+    expect(profiles.curator.certificateAuthorities?.["ca.curator.local"].httpOptions?.verify).toBe(false);
+  });
+
+  it("does not verify the CA server certificate when TLS is disabled", () => {
+    // Given
+    const useTls = false;
+
+    // When
+    const profiles = getCPPs("/crypto-config", ["product-channel"], "localhost", useTls, false, false);
+
+    // Then
+    expect(profiles.curator.certificateAuthorities?.["ca.curator.local"].httpOptions?.verify).toBe(false);
+  });
 });

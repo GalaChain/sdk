@@ -72,7 +72,9 @@ function caConfig(
       };
   const httpOptions = {
     httpOptions: {
-      verify: false
+      // asLocalhost swaps the CA hostname for localhostName, which would fail certificate
+      // hostname checks, so verification only applies when connecting to the real CA host.
+      verify: useTls && !asLocalhost
     }
   };
   return {
