@@ -27,14 +27,25 @@ export interface ChainKeyMetadata extends ChainKeyConfig {
 
 export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
   return (target, key) => {
+    // Static members decorate the constructor, but key resolution only walks
+    // instance prototypes, so metadata stored here would never be applied.
+    if (typeof target === "function") {
+      throw new ValidationFailedError(`@ChainKey cannot be applied to static property ${String(key)}`);
+    }
+
     const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
 
     const existingField = fields.find((field) => field.position === chainKeyConfig.position);
 
-    if (existingField === undefined) {
-      fields.push({ key, ...chainKeyConfig });
-      Reflect.defineMetadata("galachain:chainkey", fields, target);
+    if (existingField !== undefined) {
+      throw new ValidationFailedError(
+        `@ChainKey position ${chainKeyConfig.position} is declared by both ` +
+          `${String(existingField.key)} and ${String(key)}`
+      );
     }
+
+    fields.push({ key, ...chainKeyConfig });
+    Reflect.defineMetadata("galachain:chainkey", fields, target);
   };
 }
 
