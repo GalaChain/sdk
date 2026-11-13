@@ -23,6 +23,15 @@ export const DECORATED_TRANSACTION_METHOD = Symbol("galaChainDecoratedTransactio
 // singleton object containing the API
 const api: Record<string, MethodAPI[]> = {};
 
+// The names under which an entry can be dispatched: its canonical method name
+// and, when advertised, its alias. A name claimed by two different methods makes
+// dispatch depend on array order, so registration rejects such a collision.
+function dispatchNames(methodApi: MethodAPI): string[] {
+  return methodApi.apiMethodName === undefined || methodApi.apiMethodName === methodApi.methodName
+    ? [methodApi.methodName]
+    : [methodApi.methodName, methodApi.apiMethodName];
+}
+
 // Walk the prototype chain starting from the given object and return the API
 // methods registered for the nearest class that has an entry. This keeps the
 // resolved API aligned with the effective class even when an intermediate or
@@ -51,8 +60,33 @@ export function updateApi(target: Object, methodApi: MethodAPI): void {
   if (!api[className]) {
     api[className] = [...resolveInheritedApi(Object.getPrototypeOf(target))]; // copy all inherited methods
   }
-  api[className].push(methodApi);
-  api[className].sort((a, b) => a.methodName.localeCompare(b.methodName));
+
+  const methods = api[className];
+
+  // A subclass that overrides and re-decorates an inherited method registers it
+  // again under the same canonical name. Replace the inherited copy rather than
+  // keep both, so the effective implementation is the one that is dispatched.
+  const overriddenIndex = methods.findIndex((m) => m.methodName === methodApi.methodName);
+  if (overriddenIndex >= 0) {
+    methods.splice(overriddenIndex, 1);
+  }
+
+  // Reject a canonical name or alias already claimed by a different method.
+  // Allowing it would let dispatch resolve the ambiguity by array order and
+  // silently run one method where another was requested.
+  const claimed = dispatchNames(methodApi);
+  for (const existing of methods) {
+    const conflict = dispatchNames(existing).find((name) => claimed.includes(name));
+    if (conflict !== undefined) {
+      throw new RuntimeError(
+        `Method name ${conflict} is already registered for ${className} ` +
+          `(by ${existing.methodName}) and cannot be reused by ${methodApi.methodName}.`
+      );
+    }
+  }
+
+  methods.push(methodApi);
+  methods.sort((a, b) => a.methodName.localeCompare(b.methodName));
 }
 
 // eslint-disable-next-line @typescript-eslint/ban-types

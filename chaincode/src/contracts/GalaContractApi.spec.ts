@@ -49,6 +49,56 @@ describe("GalaContractApi method resolution", () => {
   });
 });
 
+describe("GalaContractApi name collisions", () => {
+  it("rejects two methods that advertise the same alias", () => {
+    // Given
+    class SharedAliasHost {}
+    updateApi(SharedAliasHost.prototype, { methodName: "APut", apiMethodName: "SharedPut", isWrite: false });
+
+    // When & Then
+    expect(() =>
+      updateApi(SharedAliasHost.prototype, { methodName: "ZPut", apiMethodName: "SharedPut", isWrite: false })
+    ).toThrow("Method name SharedPut is already registered");
+  });
+
+  it("rejects an alias that shadows another method's canonical name", () => {
+    // Given
+    class ShadowHost {}
+    updateApi(ShadowHost.prototype, method("DoThing"));
+
+    // When & Then
+    expect(() =>
+      updateApi(ShadowHost.prototype, { methodName: "Other", apiMethodName: "DoThing", isWrite: false })
+    ).toThrow("Method name DoThing is already registered");
+  });
+
+  it("rejects a canonical name shadowed by an existing alias", () => {
+    // Given
+    class ReverseShadowHost {}
+    updateApi(ReverseShadowHost.prototype, { methodName: "Other", apiMethodName: "DoThing", isWrite: false });
+
+    // When & Then
+    expect(() => updateApi(ReverseShadowHost.prototype, method("DoThing"))).toThrow(
+      "Method name DoThing is already registered"
+    );
+  });
+
+  it("allows a subclass to re-register an overridden method under the same name", () => {
+    // Given
+    class RedecorateParent {}
+    class RedecorateChild extends RedecorateParent {}
+    updateApi(RedecorateParent.prototype, { methodName: "DoThing", apiMethodName: "Alias", isWrite: true });
+
+    // When
+    updateApi(RedecorateChild.prototype, { methodName: "DoThing", apiMethodName: "Alias", isWrite: false });
+    const methods = getApiMethods(new RedecorateChild());
+
+    // Then
+    expect(methods.map((m) => m.methodName)).toEqual(["DoThing"]);
+    expect(methods[0].isWrite).toEqual(false);
+  });
+});
+
 describe("GalaContractApi inheritance", () => {
   it("resolves inherited methods for a subclass that declares none of its own", () => {
     // Given
