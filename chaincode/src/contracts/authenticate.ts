@@ -28,6 +28,7 @@ import {
 import { PkInvalidSignatureError, PublicKeyService, resolveUserAlias } from "../services";
 import { PkMissingError } from "../services/PublicKeyError";
 import { GalaChainContext } from "../types";
+import { getProposalChaincodeId } from "../types/OperationContext";
 import { assertEip712DomainName } from "./eip712DomainName";
 
 class MissingSignatureError extends ValidationFailedError {
@@ -362,13 +363,17 @@ export async function ensureIsAuthenticatedBy(
  * Authenticate as chaincode on the basis of the chaincodeId from the signed
  * proposal. This is a reliable way to authenticate as chaincode, because the
  * signed proposal is passed by a peer to the chaincode and can't be faked.
+ *
+ * The origin id is read directly from the signed proposal rather than from the
+ * operation context, so the GC_CHAINCODE_ID deployment override cannot stand in
+ * for the chaincode that the proposal actually originated from.
  */
 export async function authenticateAsOriginChaincode(
   ctx: GalaChainContext,
   dto: ChainCallDTO,
   chaincode: string
 ): Promise<AuthenticateResult> {
-  const chaincodeId = ctx.operationCtx.chaincodeId;
+  const chaincodeId = getProposalChaincodeId(ctx);
 
   if (chaincodeId !== chaincode) {
     const message = `Chaincode authorization failed. Got DTO with signerAddress: ${dto.signerAddress}, but signed proposal has chaincodeId: ${chaincodeId}.`;

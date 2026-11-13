@@ -67,6 +67,41 @@ describe("authenticate", () => {
     await expect(result).rejects.toThrow(expectedErrorMessage);
   });
 
+  it("authenticates as origin chaincode from the signed proposal despite a configured id override", async () => {
+    // Given
+    const savedOverride = process.env.GC_CHAINCODE_ID;
+    process.env.GC_CHAINCODE_ID = "configured-destination";
+
+    try {
+      const { ctx, chaincodeId } = mockedContext();
+
+      const dto = new SubmitCallDTO();
+      dto.signerAddress = asValidUserRef(`service|${chaincodeId}`);
+      dto.signature = undefined;
+
+      const expectedUserData = {
+        alias: `service|${chaincodeId}`,
+        roles: [],
+        signedBy: [],
+        signatureQuorum: 0,
+        allowedSigners: [],
+        isMultisig: false
+      };
+
+      // When
+      const result = await authenticate(ctx, dto, undefined);
+
+      // Then
+      expect(result).toEqual(expectedUserData);
+    } finally {
+      if (savedOverride === undefined) {
+        delete process.env.GC_CHAINCODE_ID;
+      } else {
+        process.env.GC_CHAINCODE_ID = savedOverride;
+      }
+    }
+  });
+
   it("does not emit MISSING_SIGNER when public-key recovery throws", async () => {
     const { ctx } = mockedContext();
     const { privateKey } = signatures.genKeyPair();

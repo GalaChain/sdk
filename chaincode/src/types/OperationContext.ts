@@ -41,6 +41,16 @@ export function getChaincodeId(ctx: Context): string {
     return process.env.GC_CHAINCODE_ID;
   }
 
+  return getProposalChaincodeId(ctx);
+}
+
+/**
+ * The chaincode id recorded in the signed proposal, which the peer passes to
+ * the chaincode and a client cannot fake. Unlike `getChaincodeId`, this ignores
+ * the GC_CHAINCODE_ID deployment override, so it reflects the chaincode that the
+ * proposal actually originated from rather than a configured destination id.
+ */
+export function getProposalChaincodeId(ctx: Context): string {
   const invocationSpec = decodeProposalInvocationSpec(ctx.stub, "Cannot get chaincode id");
   const chaincodeId = invocationSpec.chaincode_spec?.chaincode_id?.name;
 
