@@ -191,8 +191,15 @@ class StubCache {
   getCachedStateByPartialCompositeKey(objectType: string, attributes: string[]): FabricIterable<CachedKV> {
     const partialCompositeKey = this.stub.createCompositeKey(objectType, attributes);
 
+    // Apply deletion precedence to cached entries too, so a key present in both the
+    // deletes map and the reads or writes map is omitted here just as getCachedState
+    // reports it empty. Normal putState/deleteState keep the maps reconciled, so this
+    // only matters when an overlapping deletes map is imported via the public setters.
     const cached = Object.entries({ ...this.reads, ...this.writes })
-      .filter(([k, v]) => k.startsWith(partialCompositeKey) && (k in this.writes || v.length > 0))
+      .filter(
+        ([k, v]) =>
+          k.startsWith(partialCompositeKey) && !(k in this.deletes) && (k in this.writes || v.length > 0)
+      )
       .map(([k, v]) => ({ key: k, value: copyBytes(v) }));
 
     const keysToExclude = new Set(cached.map((kv) => kv.key).concat(Object.keys(this.deletes)));

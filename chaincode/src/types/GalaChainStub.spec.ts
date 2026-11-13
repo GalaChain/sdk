@@ -531,6 +531,22 @@ describe("cached range queries", () => {
     expect(resultRaw).toEqual([expect.objectContaining(scientist1), expect.objectContaining(scientist2)]);
     expect(resultCashed).toEqual([expect.objectContaining(scientist1)]);
   });
+
+  it("should omit a cached read whose key is marked deleted by an imported overlay", async () => {
+    // Given - a nonempty value is read into the cache, then an overlapping deletion
+    // overlay is imported, so a point read reports the key empty
+    const test = setupTestWithInitialState();
+    await test.gcStub.getCachedState(scientist1.key);
+    test.gcStub.setDeletes({ [scientist1.key]: true });
+
+    // When
+    const pointRead = await test.gcStub.getCachedState(scientist1.key);
+    const resultCached = await test.getCachedStateByPartialCompositeKey(people, scientists);
+
+    // Then - the prefix query agrees with the point read and omits the deleted key
+    expect(pointRead.length).toBe(0);
+    expect(resultCached).toEqual([expect.objectContaining(scientist2)]);
+  });
 });
 
 describe("invokeChaincode", () => {
