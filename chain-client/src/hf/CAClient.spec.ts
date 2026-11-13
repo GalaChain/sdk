@@ -325,9 +325,27 @@ describe("enrollment retry", () => {
     await expect(client.getIdentityOrRegisterUser("bob")).rejects.toThrow("enroll down");
     const identity = await client.getIdentityOrRegisterUser("bob");
 
+    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
     expect(register).toHaveBeenCalledTimes(1);
-    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "bob", enrollmentSecret: "user-secret" });
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "bob", enrollmentSecret: registeredSecret });
     expect(certificateOf(identity)).toBe("bob-cert");
+  });
+
+  it("retains the registered secret and skips re-registering when the registration response is lost", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register.mockRejectedValueOnce(new Error("response lost"));
+    const client = new CAClient("OrgLostResponse", "admin", "pw", orgProfile("OrgLostResponse"));
+
+    // When
+    await expect(client.getIdentityOrRegisterUser("carol")).rejects.toThrow("response lost");
+    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const identity = await client.getIdentityOrRegisterUser("carol");
+
+    // Then
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "carol", enrollmentSecret: registeredSecret });
+    expect(certificateOf(identity)).toBe("carol-cert");
   });
 
   it("retries administrator enrollment after a rejection", async () => {

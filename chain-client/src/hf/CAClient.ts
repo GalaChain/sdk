@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { randomBytes } from "crypto";
 import FabricCAServices from "fabric-ca-client";
 import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
@@ -147,9 +148,16 @@ export class CAClient {
     const key = onboardingKey(this.provisioningScope, userId);
     let userSecret = registrationSecrets.get(key);
     if (userSecret === undefined) {
-      // The CA uses the registrar's affiliation when this request does not set one.
-      userSecret = await registerUser(this.caClient, this.adminId, wallet, userId);
+      // Choose the secret here, and retain it before registering, instead of letting the CA
+      // generate one and returning it in the response. If registration is committed at the CA
+      // but this call never observes the response, the chosen secret is already retained: a
+      // later call skips registering this id again (which a CA rejecting duplicate ids would
+      // reject) and enrolls with this secret directly. Clearing the retained secret for a
+      // registration that never reached the CA is a job for `invalidateIdentity`.
+      userSecret = randomBytes(32).toString("base64");
       registrationSecrets.set(key, userSecret);
+      // The CA uses the registrar's affiliation when this request does not set one.
+      await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
     }
 
     const enrolled = await enrollUser(
@@ -272,8 +280,9 @@ async function registerUser(
   caClient: FabricCAServices,
   adminId: string,
   wallet: Wallet,
-  userId: string
-): Promise<string> {
+  userId: string,
+  enrollmentSecret: string
+): Promise<void> {
   const adminIdentity = await wallet.get(adminId);
 
   if (!adminIdentity) {
@@ -287,11 +296,12 @@ async function registerUser(
   // Affiliation is omitted. The CA assigns the registrar's affiliation.
   const request = {
     enrollmentID: userId,
+    enrollmentSecret,
     role: "client",
     maxEnrollments: 0
   } as FabricCAServices.IRegisterRequest;
 
-  return await caClient.register(request, adminUser);
+  await caClient.register(request, adminUser);
 }
 
 const globalWallets = new Map<string, Promise<Wallet>>();
