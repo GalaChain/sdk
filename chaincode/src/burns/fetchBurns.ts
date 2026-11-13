@@ -15,6 +15,7 @@
 import { ChainObject, RangedChainObject, TokenBurn, TokenBurnCounter } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
   getObjectsByPartialCompositeKey,
@@ -58,8 +59,12 @@ export interface FetchBurnParams {
  * @returns
  */
 export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): Promise<TokenBurn[]> {
+  // Resolve the owner reference the same way the burn writer does, so queries by
+  // an equivalent reference form select the same history that was written.
+  const burnedBy = await resolveUserAlias(ctx, data.burnedBy);
+
   const queryParams: string[] = takeUntilUndefined(
-    data.burnedBy,
+    burnedBy,
     data.collection,
     data.category,
     data.type,

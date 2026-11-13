@@ -17,6 +17,7 @@ import {
   GalaChainResponse,
   TokenBurn,
   TokenBurnCounter,
+  asValidUserRef,
   createValidChainObject,
   createValidDTO
 } from "@gala-chain/api";
@@ -52,6 +53,31 @@ describe("FetchBurns", () => {
 
     // Then
     expect(response).toEqual(GalaChainResponse.Success([nftTokenBurn, nftTokenBurn2]));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should resolve an equivalent owner reference to the stored alias", async () => {
+    // Given
+    const nftInstance = nft.tokenInstance1();
+    const nftClass = nft.tokenClass();
+    const nftTokenBurn = nft.tokenBurn(); // burnedBy client|testUser1
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(nftClass, nftInstance, nftTokenBurn);
+
+    // Query by the Ethereum address that resolves to the stored client alias.
+    const dto = await createValidDTO(FetchBurnsDto, {
+      burnedBy: asValidUserRef(`eth|${users.testUser1.ethAddress}`)
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FetchBurns")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.FetchBurns(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success([nftTokenBurn]));
     expect(getWrites()).toEqual({});
   });
 });
