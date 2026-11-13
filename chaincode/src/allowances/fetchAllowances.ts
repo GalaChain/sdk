@@ -27,6 +27,7 @@ export interface FetchAllowancesParams {
   allowanceType?: AllowanceType;
   grantedTo: string;
   grantedBy?: string;
+  created?: number;
 }
 
 /**
@@ -40,6 +41,10 @@ export interface FetchAllowancesParams {
  * provided, this function will lookup a larger result set than is returned.
  * The results set pulled from World State will be  filtered
  * by the `grantedBy` identity after lookup.
+ *
+ * `created` is ChainKey 8, the last one. It is only included in the indexed
+ * lookup when `grantedBy` (ChainKey 7) was also included, otherwise it is
+ * dropped to avoid skipping a ChainKey position.
  *
  * The `@ChainKeys` that make up the World State index key are ordered,
  * and cannot be skipped when making partial composite key queries.
@@ -57,6 +62,8 @@ export async function fetchAllowances(
   ctx: GalaChainContext,
   data: FetchAllowancesParams
 ): Promise<TokenAllowance[]> {
+  const grantedByParam = data.allowanceType === undefined ? undefined : data.grantedBy;
+
   const queryParams: string[] = takeUntilUndefined(
     data.grantedTo,
     data.collection,
@@ -65,7 +72,8 @@ export async function fetchAllowances(
     data.additionalKey,
     data.instance,
     data.allowanceType?.toString(),
-    data.allowanceType === undefined ? undefined : data.grantedBy
+    grantedByParam,
+    grantedByParam === undefined ? undefined : data.created?.toString()
   );
 
   const getObjectsResponse: TokenAllowance[] = await getObjectsByPartialCompositeKey(

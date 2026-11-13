@@ -263,7 +263,9 @@ export class DeleteAllowancesDto extends SubmitCallDTO {
 
   @JSONSchema({
     description:
-      "Unix epoch timestamp in milliseconds (ms) of allowance creation, for partial queries. Optional."
+      "Unix epoch timestamp in milliseconds (ms) of allowance creation, for partial queries. Optional. " +
+      "Providing this together with grantedBy, allowanceType, instance, additionalKey, type, category " +
+      "and collection limits the lookup to the exact matching allowance instead of scanning its broader history."
   })
   @IsPositive()
   @IsInt()
