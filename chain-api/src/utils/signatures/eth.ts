@@ -218,7 +218,7 @@ export interface Secp256k1Signature {
   r: BN;
   s: BN;
   recoveryParam: number | undefined;
-  chainId?: number | "delete";
+  chainId?: number | string | "delete";
 }
 
 function secp256k1signatureFrom130HexString(hex: string): Secp256k1Signature {
@@ -260,10 +260,26 @@ function secp256k1signatureFromDERHexString(hex: string): Secp256k1Signature {
   return { r, s, recoveryParam: undefined };
 }
 
+// A chain-id prefix carries the EIP-712 domain chain id of the signed payload.
+// Parse it strictly: an empty prefix clears the chain id, a run of decimal
+// digits is kept as its canonical value, and anything else is rejected. Values
+// that exceed the safe-integer range are preserved as a decimal string so they
+// survive domain encoding instead of losing precision as a JavaScript number.
+function parsePrefixChainId(prefix: string): number | string | "delete" {
+  if (prefix.trim() === "") {
+    return "delete";
+  }
+  if (!/^[0-9]+$/.test(prefix)) {
+    throw new InvalidSignatureFormatError(`Invalid chain id in signature prefix: ${prefix}`);
+  }
+  const value = BigInt(prefix);
+  return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value.toString();
+}
+
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
-  const [part1, part2] = s.split(":");
-  const chainId = part2 ? parseInt(part1, 10) : undefined;
-  const signatureString = part2 ?? part1;
+  const colonIndex = s.indexOf(":");
+  const hasPrefix = colonIndex >= 0;
+  const signatureString = hasPrefix ? s.slice(colonIndex + 1) : s;
 
   const sigObject = normalizeSecp256k1Signature(signatureString);
 
@@ -272,12 +288,8 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
     throw new InvalidSignatureFormatError("S value is too high", { signature: s });
   }
 
-  if (part1.trim() === "") {
-    sigObject.chainId = "delete";
-  }
-
-  if (chainId !== undefined && !isNaN(chainId)) {
-    sigObject.chainId = chainId;
+  if (hasPrefix) {
+    sigObject.chainId = parsePrefixChainId(s.slice(0, colonIndex));
   }
 
   return sigObject;

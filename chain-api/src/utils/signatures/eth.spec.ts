@@ -716,4 +716,38 @@ describe("EIP-712", () => {
     expect(recoverPubKey(signature42, dtoWithChainId(42))).toEqual(keyPair.publicKey);
     expect(recoverPubKey(`42:${signature42}`, dtoWithChainId(42))).toEqual(keyPair.publicKey);
   });
+
+  it("should verify a prefixed signature with a chainId above the safe-integer range", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const largeChainId = "9007199254740993"; // Number.MAX_SAFE_INTEGER + 2
+
+    const dto = sampleDto();
+    const dtoWithLargeChainId = { ...dto, domain: { ...dto.domain, chainId: largeChainId } };
+    const signature = signatures.getSignature(dtoWithLargeChainId, privateKey);
+
+    // When
+    const isValid = signatures.isValid(
+      `${largeChainId}:${signature}`,
+      dtoWithLargeChainId,
+      keyPair.publicKey
+    );
+    const recovered = signatures.recoverPublicKey(`${largeChainId}:${signature}`, dtoWithLargeChainId);
+
+    // Then
+    expect(isValid).toEqual(true);
+    expect(recovered).toEqual(keyPair.publicKey);
+  });
+
+  it("should reject a signature with a malformed chainId prefix", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(`abc:${signature}`)).toThrow();
+    expect(() => signatures.parseSecp256k1Signature(`12xyz:${signature}`)).toThrow();
+  });
 });

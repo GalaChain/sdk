@@ -209,7 +209,10 @@ export function ethereumPersonalSignPrefix(message: string): string {
   return "\u0019Ethereum Signed Message:\n" + Buffer.byteLength(message, "utf8");
 }
 
-function getEIP712PayloadToSign(obj: EIP712Object, eipOverride: { chainId?: number | "delete" }): string {
+function getEIP712PayloadToSign(
+  obj: EIP712Object,
+  eipOverride: { chainId?: number | string | "delete" }
+): string {
   if (eipOverride.chainId === "delete") {
     delete obj.domain.chainId;
   } else if (eipOverride.chainId !== undefined) {
@@ -223,7 +226,10 @@ function getEIP712PayloadToSign(obj: EIP712Object, eipOverride: { chainId?: numb
   return TypedDataEncoder.encodeWith(encoder, obj.domain, obj);
 }
 
-export function getPayloadToSign(obj: object, eipOverride: { chainId?: number | "delete" } = {}): Buffer {
+export function getPayloadToSign(
+  obj: object,
+  eipOverride: { chainId?: number | string | "delete" } = {}
+): Buffer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature, multisig, trace, prefix, ...plain } = instanceToPlain(obj);
 
