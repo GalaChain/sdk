@@ -126,8 +126,8 @@ export default class GalaJSONSerializer {
         value = Number(stringData);
         jsonForValidation = value;
 
-        if (isNaN(jsonForValidation)) {
-          throw new Error("fromBuffer could not convert data to number: " + stringData);
+        if (!Number.isFinite(jsonForValidation)) {
+          throw new Error("fromBuffer could not convert data to a finite number: " + stringData);
         }
         return { value, jsonForValidation };
       } else if (schema.type === "boolean") {

@@ -51,3 +51,40 @@ describe("GalaJSONSerializer arrays", () => {
     ).toEqual([["alice"]]);
   });
 });
+
+describe("GalaJSONSerializer numbers", () => {
+  const serializer = new GalaJSONSerializer();
+  const numberSchema = { properties: { prop: { type: "number" } } };
+
+  function read(payload: string) {
+    return serializer.fromBuffer(Buffer.from(payload), numberSchema, "test");
+  }
+
+  it("converts ordinary finite numbers", () => {
+    // Given
+    const payload = "42.5";
+
+    // When
+    const result = read(payload);
+
+    // Then
+    expect(result.value).toBe(42.5);
+    expect(result.jsonForValidation).toBe(42.5);
+  });
+
+  it("rejects values that overflow to infinity", () => {
+    // Given
+    const payload = "1e400";
+
+    // When & Then
+    expect(() => read(payload)).toThrow("fromBuffer could not convert data to a finite number: 1e400");
+  });
+
+  it("rejects values that are not a number", () => {
+    // Given
+    const payload = "not-a-number";
+
+    // When & Then
+    expect(() => read(payload)).toThrow("fromBuffer could not convert data to a finite number: not-a-number");
+  });
+});
