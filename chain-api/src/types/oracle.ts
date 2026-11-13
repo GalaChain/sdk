@@ -34,7 +34,7 @@ import {
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ValidationFailedError } from "../utils";
-import { BigNumberProperty, IsUserAlias } from "../validators";
+import { BigNumberIsNotNegative, BigNumberProperty, IsUserAlias } from "../validators";
 import { AtMostOneBridgeExchangeRateConstraint } from "./OracleBridgeFeeAssertion";
 import { OracleDefinition } from "./OracleDefinition";
 import {
@@ -559,12 +559,14 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Estimated number of gas units required for the transaction."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTxFeeUnitsTotal: BigNumber;
 
   @JSONSchema({
     description: "Estimated price per unit of gas, as retrieved approximately " + "at the time of assertion."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedPricePerTxFeeUnit: BigNumber;
 
@@ -580,6 +582,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
       "times the `estimatedPricePerTxFeeUnit`, and then, if necessary, converting " +
       "the result to the `galaExchangeRate.externalQuoteToken unit denomination.`"
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTotalTxFeeInExternalToken: BigNumber;
 
@@ -588,6 +591,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
       "Conversion of the estimated transaction fee calculated for the " +
       "destination chain, converted to $GALA, for payment on GalaChain"
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTotalTxFeeInGala: BigNumber;
 

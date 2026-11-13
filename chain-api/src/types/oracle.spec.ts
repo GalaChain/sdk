@@ -18,6 +18,7 @@ import { validate } from "class-validator";
 
 import { OracleDefinition } from "./OracleDefinition";
 import { ExternalToken, OraclePriceAssertion } from "./OraclePriceAssertion";
+import { TokenClassKey } from "./TokenClass";
 import { TokenInstanceKey } from "./TokenInstance";
 import { createValidChainObject } from "./createValidChainObject";
 import { createValidDTO, createValidSubmitDTO } from "./dtos";
@@ -369,5 +370,41 @@ describe("oracle.ts", () => {
 
     // Then
     expect(errors.map((e) => e.property)).toEqual(["authorities"]);
+  });
+
+  test.each([
+    "estimatedTxFeeUnitsTotal",
+    "estimatedPricePerTxFeeUnit",
+    "estimatedTotalTxFeeInExternalToken",
+    "estimatedTotalTxFeeInGala"
+  ])("bridge fee assertion rejects a negative %s", async (field) => {
+    // Given
+    const bridgeToken = plainToInstance(TokenClassKey, {
+      collection: "GALA",
+      category: "Unit",
+      type: "none",
+      additionalKey: "none"
+    });
+    const validFields = {
+      galaDecimals: 8,
+      destinationChainId: 1,
+      bridgeToken,
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0"),
+      timestamp: 0,
+      signingIdentity: mockOracleIdentity
+    };
+
+    // When & Then
+    await expect(
+      createValidSubmitDTO(OracleBridgeFeeAssertionDto, { ...validFields, [field]: new BigNumber("-1") })
+    ).rejects.toThrow(/non-negative/);
+
+    await expect(createValidSubmitDTO(OracleBridgeFeeAssertionDto, validFields)).resolves.toBeInstanceOf(
+      OracleBridgeFeeAssertionDto
+    );
   });
 });
