@@ -12,9 +12,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from "class-validator";
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateIf,
+  ValidationArguments,
+  registerDecorator
+} from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
+import { signatures } from "../utils";
 import { IsUserAlias } from "../validators";
 import { ChainObject } from "./ChainObject";
 import { UserAlias } from "./UserAlias";
@@ -24,6 +33,24 @@ export enum UserRole {
   REGISTRAR = "REGISTRAR",
   SUBMIT = "SUBMIT",
   EVALUATE = "EVALUATE"
+}
+
+function IsEthAddress() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "isEthAddress",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown) {
+          return typeof value === "string" && signatures.isChecksumedEthAddress(value);
+        },
+        defaultMessage(args: ValidationArguments) {
+          return `${args.property} must be a checksummed Ethereum address but is ${args.value}`;
+        }
+      }
+    });
+  };
 }
 
 export class UserProfile extends ChainObject {
@@ -41,7 +68,8 @@ export class UserProfile extends ChainObject {
   @JSONSchema({
     description: `Eth address of the user.`
   })
-  @IsNotEmpty()
+  @IsOptional()
+  @IsEthAddress()
   ethAddress?: string;
 
   @JSONSchema({
