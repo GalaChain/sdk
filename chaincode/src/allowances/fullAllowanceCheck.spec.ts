@@ -19,7 +19,8 @@ import {
   TokenInstanceKey,
   createValidDTO
 } from "@gala-chain/api";
-import { fixture, users } from "@gala-chain/test";
+import { fixture, transactionErrorKey, users } from "@gala-chain/test";
+import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
@@ -69,5 +70,36 @@ describe("FullAllowanceCheck", () => {
       )
     );
     expect(getWrites()).toEqual({});
+  });
+
+  it("should fail once checked instances exceed the portfolio-wide limit", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const tokenBalance = nft.tokenBalance();
+    for (let i = 2; i <= FullAllowanceCheckResDto.MAX_INSTANCES_CHECKED + 1; i++) {
+      tokenBalance.addInstance(new BigNumber(i));
+    }
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenBalance);
+
+    const dto = await createValidDTO(FullAllowanceCheckDto, {
+      collection: nftClass.collection,
+      category: nftClass.category,
+      type: nftClass.type,
+      additionalKey: nftClass.additionalKey,
+      owner: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey,
+      allowanceType: 1
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FullAllowanceCheck")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.FullAllowanceCheck(ctx, dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("FULL_ALLOWANCE_CHECK_INSTANCE_LIMIT_EXCEEDED"));
   });
 });

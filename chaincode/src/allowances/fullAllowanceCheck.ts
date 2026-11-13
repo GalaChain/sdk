@@ -23,6 +23,7 @@ import { TokenBalance } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKey, takeUntilUndefined } from "../utils";
+import { FullAllowanceCheckInstanceLimitExceededError } from "./AllowanceError";
 
 export interface FullAllowanceCheckParams {
   owner: UserAlias;
@@ -75,9 +76,19 @@ export async function fullAllowanceCheck(
 
   // For each relevant balance, fetch relevant allowance(s)
   const missing: TokenInstanceKey[] = [];
+  let instancesChecked = 0;
 
   for (const balance of balances) {
     for (const instanceId of balance.getNftInstanceIds()) {
+      // Shared across the whole portfolio, so a large owner balance cannot force
+      // an unbounded number of per-instance allowance queries in one call.
+      if (instancesChecked >= FullAllowanceCheckResDto.MAX_INSTANCES_CHECKED) {
+        throw new FullAllowanceCheckInstanceLimitExceededError(
+          FullAllowanceCheckResDto.MAX_INSTANCES_CHECKED
+        );
+      }
+      instancesChecked++;
+
       const allowanceParams: Array<string> = [
         data.grantedTo,
         balance.collection,

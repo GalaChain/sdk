@@ -387,6 +387,8 @@ export class FullAllowanceCheckDto extends ChainCallDTO {
   description: "Response Data Transfer Object for FullLockAllowance request."
 })
 export class FullAllowanceCheckResDto extends ChainCallDTO {
+  public static readonly MAX_INSTANCES_CHECKED = 1_000;
+
   @JSONSchema({
     description: "True if all resulting token(s) have active/un-expired allowances available."
   })

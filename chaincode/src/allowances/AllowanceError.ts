@@ -160,3 +160,13 @@ export class AllowanceUsersMismatchError extends ValidationFailedError {
     });
   }
 }
+
+export class FullAllowanceCheckInstanceLimitExceededError extends ValidationFailedError {
+  constructor(instanceLimit: number) {
+    super(
+      `FullAllowanceCheck reached its limit of ${instanceLimit} checked token instances. ` +
+        `Narrow the query with collection/category/type/additionalKey to check a smaller portfolio.`,
+      { instanceLimit }
+    );
+  }
+}
