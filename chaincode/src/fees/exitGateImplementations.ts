@@ -115,6 +115,11 @@ export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnM
 
   const { lockName, lockAuthority, expirationModifier, lockPercentage } = lockConfiguration;
 
+  // Resolve the configured release authority to its canonical alias before
+  // persisting the hold, so the stored authority matches the alias the holder
+  // later authenticates as when releasing the lock.
+  const resolvedLockAuthority = await resolveUserAlias(ctx, lockAuthority);
+
   // Keep the combined post-mint shares within the minted quantity. Any
   // quantity already burned post-mint is reserved first, so the lock can
   // only encumber the remainder of the minted quantity.
@@ -160,7 +165,7 @@ export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnM
     await lockTokens(ctx, {
       tokenInstances: [{ tokenInstanceKey: token, quantity: mintQuantityToLock, owner: owner }],
       name: `${lockName}_${ctx.stub.getTxID()}`,
-      lockAuthority: lockAuthority,
+      lockAuthority: resolvedLockAuthority,
       expires: ctx.txUnixTime + expirationModifier,
       verifyAuthorizedOnBehalf
     });

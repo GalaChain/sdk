@@ -226,6 +226,46 @@ describe("mintTokenExitGate", () => {
     expect(writes.some((write) => write.includes("postmint"))).toBe(false);
   });
 
+  it("stores the post-mint lock authority as its registered alias", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintLock: plainToInstance(PostMintLockConfiguration, {
+        lockName: "postmint",
+        lockAuthority: `eth|${users.testUser2.ethAddress}`,
+        expirationModifier: 0,
+        lockPercentage: 1
+      })
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), currency.tokenBalance(), configuration);
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("100"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    // The configured eth| authority resolves to the holder's client alias, so
+    // the stored hold matches the alias they authenticate as when releasing it.
+    const balanceWrite = Object.values(getWrites())
+      .map((value) => Buffer.from(value).toString())
+      .find((write) => write.includes("postmint"));
+    const persisted = JSON.parse(balanceWrite ?? "{}") as {
+      lockedHolds?: Array<{ lockAuthority?: string }>;
+    };
+    expect(persisted.lockedHolds?.[0]?.lockAuthority).toBe(users.testUser2.identityKey);
+  });
+
   it("burns the caller's own balance on a self mint without a burn allowance", async () => {
     // Given
     const configuration = await createValidChainObject(TokenMintConfiguration, {
