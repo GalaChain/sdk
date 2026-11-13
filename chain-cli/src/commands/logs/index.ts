@@ -37,6 +37,9 @@ interface SSEEvent {
 
 const VALID_FILTERS = ["info", "warn", "debug", "error"];
 
+// Bounds a single pending SSE event while it waits for its terminating blank line.
+const MAX_PENDING_SSE_EVENT_SIZE = 1_000_000;
+
 export default class Log extends BaseCommand<typeof Log> {
   static override flags = {
     developerPrivateKey: Flags.string({
@@ -163,6 +166,12 @@ export default class Log extends BaseCommand<typeof Log> {
 
         const events = buffer.split(/\r?\n\r?\n/);
         buffer = events.pop() || "";
+
+        if (buffer.length > MAX_PENDING_SSE_EVENT_SIZE) {
+          throw new FetchLogsError(
+            `Log stream event exceeded the maximum pending size of ${MAX_PENDING_SSE_EVENT_SIZE} characters without a terminating blank line.`
+          );
+        }
 
         events.forEach((eventBlock) => {
           this.handleSSEEvent(eventBlock);

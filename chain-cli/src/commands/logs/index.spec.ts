@@ -88,6 +88,20 @@ describe("Logs Command", () => {
     expect(logSpy).toHaveBeenCalledWith("line one\nline two");
   });
 
+  it("rejects a pending SSE event that exceeds the maximum size without a terminating blank line", async () => {
+    const oversizedEvent = "data: " + "a".repeat(1_000_001);
+    jest.spyOn(utils, "streamLogs").mockImplementation(async (_params, onData) => {
+      onData(oversizedEvent);
+    });
+    jest.spyOn(utils, "getPrivateKey").mockResolvedValue(consts.developerPrivateKey);
+    jest.spyOn(utils, "getChaincodeDefinition").mockResolvedValue({
+      name: consts.chaincodeName,
+      adminPublicKey: consts.chaincodeAdminPublicKey
+    });
+
+    await expect(Log.run(["--follow"])).rejects.toThrow(/exceeded the maximum pending size/);
+  });
+
   it("should handle FetchLogsError correctly", async () => {
     const errorMessage = "Failed to fetch logs";
     jest.spyOn(utils, "getLogs").mockRejectedValue(new FetchLogsError(errorMessage));
