@@ -17,13 +17,21 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
+import { execFileSync } from "./exec-sync";
 import {
   getDeveloperPublicKeyInfo,
   getDeveloperPublicKeys,
   getPrivateKey,
+  restrictToOwnerOnWindows,
   saveApiConfig
 } from "./galachain-utils";
 import signatures from "./signatures";
+
+jest.mock("./exec-sync", () => ({
+  execFileSync: jest.fn()
+}));
+
+const execFileSyncMock = execFileSync as jest.Mock;
 
 describe("saveApiConfig contract names", () => {
   it("rejects a missing, empty, or duplicate contract name", async () => {
@@ -217,5 +225,47 @@ describe("getDeveloperPublicKeys", () => {
     process.chdir(dir);
 
     await expect(getDeveloperPublicKeys()).rejects.toThrow(/Duplicate developer public key/);
+  });
+});
+
+describe("restrictToOwnerOnWindows", () => {
+  beforeEach(() => {
+    execFileSyncMock.mockReset();
+  });
+
+  it("leaves POSIX mode bits in place on non-Windows platforms", () => {
+    // Given & When
+    restrictToOwnerOnWindows("/tmp/some-key", "darwin");
+
+    // Then
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+  });
+
+  it("establishes an owner-only ACL on Windows", () => {
+    // Given
+    const owner = os.userInfo().username;
+
+    // When
+    restrictToOwnerOnWindows("C:\\keys\\gc-admin-key", "win32");
+
+    // Then
+    expect(execFileSyncMock).toHaveBeenCalledWith("icacls", [
+      "C:\\keys\\gc-admin-key",
+      "/inheritance:r",
+      "/grant:r",
+      `${owner}:(F)`
+    ]);
+  });
+
+  it("fails when the ACL cannot be verified", () => {
+    // Given
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error("icacls is not recognized");
+    });
+
+    // When & Then
+    expect(() => restrictToOwnerOnWindows("C:\\keys\\gc-admin-key", "win32")).toThrow(
+      /Failed to restrict .* to owner-only access/
+    );
   });
 });

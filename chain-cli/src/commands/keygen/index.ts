@@ -18,6 +18,7 @@ import * as secp from "@noble/secp256k1";
 import { stat, unlink, writeFile } from "node:fs/promises";
 
 import BaseCommand from "../../base-command";
+import { restrictToOwnerOnWindows } from "../../galachain-utils";
 
 export default class Keygen extends BaseCommand<typeof Keygen> {
   static override description =
@@ -56,6 +57,7 @@ export default class Keygen extends BaseCommand<typeof Keygen> {
     this.log(`private key... ${file}`);
     try {
       await writeFile(file, privateKey.toString(), { mode: 0o600, flag: "wx" });
+      restrictToOwnerOnWindows(file);
     } catch (e) {
       await unlink(publicKeyFile).catch(() => undefined);
       if ((e as NodeJS.ErrnoException).code === "EEXIST") {
