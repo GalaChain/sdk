@@ -724,4 +724,21 @@ describe("validated submission", () => {
     expect(sentBody().signature).toBe("0xalready");
     expect(sentBody().quantity).toBe("1");
   });
+
+  it("keeps a completed multisig list without re-signing", async () => {
+    const provider = new RecordingProvider();
+    mockOk();
+
+    await provider.submit({
+      url: "https://example.com",
+      method: "TransferToken",
+      payload: { quantity: "1", multisig: ["0xaaa", "0xbbb"] },
+      sign: true
+    });
+
+    expect(provider.signCount).toBe(0);
+    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.multisig).toEqual(["0xaaa", "0xbbb"]);
+    expect(body.signature).toBeUndefined();
+  });
 });

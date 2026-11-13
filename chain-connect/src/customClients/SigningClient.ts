@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
-import { ethers } from "ethers";
+import { TypedDataEncoder, TypedDataField, ethers } from "ethers";
 
 import { CustomClient, GalaChainProviderOptions } from "../GalaChainClient";
 import { calculatePersonalSignPrefix, recoverPublicKeyFromPersonalSign } from "../helpers";
@@ -44,9 +44,21 @@ export class SigningClient extends CustomClient {
     method: string,
     payload: U,
     signingType: SigningType = this.options?.signingType ?? SigningType.SIGN_TYPED_DATA
-  ): Promise<U & { signature: string; prefix?: string }> {
+  ): Promise<U & { signature?: string; multisig?: string[]; prefix?: string }> {
     try {
       const message = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const record = message as U & Record<string, unknown>;
+      const existing = existingSignatures(record);
+
+      if (existing.length > 0) {
+        assertMultisigReady(record);
+        return (await this.appendSignature(record, existing)) as U & {
+          signature?: string;
+          multisig?: string[];
+          prefix?: string;
+        };
+      }
+
       const prefix = calculatePersonalSignPrefix(message);
       const prefixedPayload = { ...message, prefix };
 
@@ -80,4 +92,114 @@ export class SigningClient extends CustomClient {
       throw new Error((error as Error).message);
     }
   }
+
+  /**
+   * Adds a signature to a payload that other signers already signed. Every signature
+   * is checked against the same types, domain and prefix, so they are reused as they are.
+   */
+  private async appendSignature(
+    record: Record<string, unknown>,
+    existing: string[]
+  ): Promise<Record<string, unknown>> {
+    const { types, domain, prefix } = record;
+    const body = omitTypedData(omitVerificationMetadata(record));
+
+    if (isRecord(types) && isRecord(domain)) {
+      const { EIP712Domain: _eip712Domain, ...messageTypes } = types as Record<string, TypedDataField[]>;
+      const primaryType = TypedDataEncoder.getPrimaryType(messageTypes);
+      const signature = await this.wallet.signTypedData(
+        domain,
+        messageTypes,
+        valueForTypedDataSigning(messageTypes, primaryType, body)
+      );
+      return {
+        ...body,
+        ...(prefix !== undefined ? { prefix } : {}),
+        types,
+        domain,
+        multisig: [...existing, signature]
+      };
+    }
+
+    if (types === undefined && domain === undefined && typeof prefix === "string") {
+      if (prefix !== calculatePersonalSignPrefix(body)) {
+        throw new Error(
+          "Cannot add a signature: the existing signatures use a prefix a personal sign does not produce"
+        );
+      }
+      const signature = await this.wallet.signMessage(signatures.personalSignMessage(body));
+      return { ...body, prefix, multisig: [...existing, signature] };
+    }
+
+    throw new Error(
+      "Cannot add a signature: the payload must carry the EIP-712 types and domain, " +
+        "or the personal sign prefix, used by the existing signatures"
+    );
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function existingSignatures(payload: object): string[] {
+  const record = payload as { signature?: unknown; multisig?: unknown };
+  if (Array.isArray(record.multisig) && record.multisig.length > 0) {
+    return record.multisig.filter((item): item is string => typeof item === "string" && item.length > 0);
+  }
+  if (typeof record.signature === "string" && record.signature.length > 0) {
+    return [record.signature];
+  }
+  return [];
+}
+
+function assertMultisigReady(payload: object): void {
+  const record = payload as {
+    signerAddress?: unknown;
+    dtoOperation?: unknown;
+    dtoExpiresAt?: unknown;
+    signerPublicKey?: unknown;
+  };
+  if (!record.signerAddress) {
+    throw new Error("signerAddress is required for multisignature DTOs");
+  }
+  if (!record.dtoOperation) {
+    throw new Error("dtoOperation is required for multisignature DTOs");
+  }
+  if (!record.dtoExpiresAt) {
+    throw new Error("dtoExpiresAt is required for multisignature DTOs");
+  }
+  if (record.signerPublicKey) {
+    throw new Error("signerPublicKey is not allowed for multisignature DTOs");
+  }
+}
+
+function omitTypedData<T extends object>(payload: T): Omit<T, "domain" | "types"> {
+  const {
+    domain: _domain,
+    types: _types,
+    ...message
+  } = payload as T & {
+    domain?: unknown;
+    types?: unknown;
+  };
+  return message;
+}
+
+function omitVerificationMetadata<T extends object>(
+  payload: T
+): Omit<T, "signature" | "multisig" | "trace" | "prefix"> {
+  const {
+    signature: _signature,
+    multisig: _multisig,
+    trace: _trace,
+    prefix: _prefix,
+    ...message
+  } = payload as T & {
+    signature?: unknown;
+    multisig?: unknown;
+    trace?: unknown;
+    prefix?: unknown;
+  };
+  return message;
 }

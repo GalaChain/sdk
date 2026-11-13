@@ -17,6 +17,7 @@ import {
   ClassConstructor,
   GalaChainResponseType,
   createValidDTO,
+  hasApproval,
   serialize,
   signatures
 } from "@gala-chain/api";
@@ -153,7 +154,7 @@ export abstract class GalaChainProvider {
 
     let newPayload = instanceToPlain(validated);
 
-    if (sign === true && !hasUsableSignature(validated)) {
+    if (sign === true && !hasApproval(validated)) {
       try {
         newPayload = await this.sign(method, newPayload, signingType);
       } catch (error: unknown) {
@@ -231,14 +232,6 @@ export abstract class CustomClient extends GalaChainProvider {
   public calculatePersonalSignPrefix(payload: object): string {
     return signatures.ethereumPersonalSignPrefix(signatures.personalSignMessage(payload));
   }
-}
-
-function hasUsableSignature(value: object): boolean {
-  if (!("signature" in value)) {
-    return false;
-  }
-  const signature = (value as { signature?: unknown }).signature;
-  return typeof signature === "string" && signature.length > 0;
 }
 
 /**
