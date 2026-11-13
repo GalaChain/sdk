@@ -65,6 +65,7 @@ import {
   isFeeExempt,
   writeUsageAndCalculateFeeAmount
 } from "./galaFeeGate";
+import { fetchGalaFeeProperties } from "./galaFeeProperties";
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
@@ -186,6 +187,81 @@ export function assertOracleQuoteMatchesTransfer(
 
   if (quote.destinationChainId !== transfer.destinationChainId) {
     throw new ValidationFailedError("Oracle quote is for a different destination chain");
+  }
+}
+
+interface TokenClassIdentity {
+  collection: string;
+  category: string;
+  type: string;
+  additionalKey: string;
+}
+
+function sameTokenClass(leg: TokenClassIdentity | undefined, feeCurrency: TokenClassIdentity): boolean {
+  return (
+    leg !== undefined &&
+    leg.collection === feeCurrency.collection &&
+    leg.category === feeCurrency.category &&
+    leg.type === feeCurrency.type &&
+    leg.additionalKey === feeCurrency.additionalKey
+  );
+}
+
+// Collect every GalaChain token leg referenced by a bridge quote's embedded
+// exchange rate or cross-rate, so the quoted conversion can be bound to the
+// fee currency it claims to price.
+function bridgeRateTokenLegs(quote: OracleBridgeFeeAssertionDto): (TokenInstanceKey | undefined)[] {
+  const legs: (TokenInstanceKey | undefined)[] = [];
+
+  const rate = quote.galaExchangeRate;
+  if (rate !== undefined) {
+    legs.push(rate.baseToken, rate.quoteToken);
+  }
+
+  const crossRate = quote.galaExchangeCrossRate;
+  if (crossRate !== undefined) {
+    legs.push(
+      crossRate.crossRateToken,
+      crossRate.baseTokenCrossRate?.baseToken,
+      crossRate.baseTokenCrossRate?.quoteToken,
+      crossRate.quoteTokenCrossRate?.baseToken,
+      crossRate.quoteTokenCrossRate?.quoteToken
+    );
+  }
+
+  return legs;
+}
+
+// Bind a bridge quote's embedded exchange-rate evidence to the intended
+// external-fee-to-GALA conversion: when a rate or cross-rate is provided, it must
+// price the fee currency, so unrelated pair evidence cannot ride along under an
+// otherwise valid quote. When no fee currency is configured no GALA fee is
+// charged, so there is no conversion target to bind the rate to.
+export async function assertBridgeRateMatchesFeeCurrency(
+  ctx: GalaChainContext,
+  quote: OracleBridgeFeeAssertionDto
+): Promise<void> {
+  if (quote.galaExchangeRate === undefined && quote.galaExchangeCrossRate === undefined) {
+    return;
+  }
+
+  const feeProperties = await fetchGalaFeeProperties(ctx);
+  if (feeProperties instanceof ChainError && feeProperties.code === ErrorCode.NOT_FOUND) {
+    return;
+  } else if (feeProperties instanceof Error) {
+    throw feeProperties;
+  }
+
+  const legs = bridgeRateTokenLegs(quote);
+  const pricesFeeCurrency = legs.some((leg) => sameTokenClass(leg, feeProperties));
+
+  if (!pricesFeeCurrency) {
+    throw new ValidationFailedError(
+      `Bridge Token Out Fee Gate requires the Oracle Assertion exchange rate to price the ` +
+        `fee currency, so the quoted conversion describes the intended external-fee-to-GALA ` +
+        `exchange. The provided exchange rate does not reference the fee currency ` +
+        `${feeProperties.collection}|${feeProperties.category}|${feeProperties.type}|${feeProperties.additionalKey}. `
+    );
   }
 }
 
@@ -323,6 +399,8 @@ export async function requestTokenBridgeOutFeeGate(
   }
 
   assertOracleQuoteMatchesTransfer(oracleAssertion, dto);
+
+  await assertBridgeRateMatchesFeeCurrency(ctx, oracleAssertion);
 
   const gasFeeQuantity: BigNumber = oracleAssertion.estimatedTotalTxFeeInGala;
 
