@@ -231,8 +231,14 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 // Authenticate the user
                 if (ctx.isDryRun) {
                   // Do not authenticate in dry run mode
-                } else if (options?.verifySignature || dto?.getAllSignatures().length) {
-                  // Authenticate if this is explicitly enabled or if there are any signatures in the DTO
+                } else if (
+                  options?.verifySignature ||
+                  dto?.getAllSignatures().length ||
+                  (options.allowedOriginChaincodes?.length && dto?.signerAddress?.startsWith("service|"))
+                ) {
+                  // Authenticate if this is explicitly enabled, if there are any signatures in
+                  // the DTO, or if origin-chaincode authorization is configured and the DTO
+                  // presents a service identity to resolve from the signed proposal.
                   ctx.callingUserData = await authenticate(ctx, dto, options.quorum);
                 } else {
                   // it means a request where authorization is not required. If there is org-based authorization,

@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, UserProfile, UserRole } from "@gala-chain/api";
+import { ChainCallDTO, UserProfile, UserRole, asValidUserRef } from "@gala-chain/api";
 import { ChainUser } from "@gala-chain/client";
 import {
   fixture,
@@ -213,6 +213,43 @@ describe("authorization", () => {
     );
   });
 
+  it("should authorize an unsigned origin-chaincode call when the origin allowlist is configured", async () => {
+    // Given
+    const f = originFixture(["basic-asset"]);
+
+    const dto = new ChainCallDTO();
+    dto.signerAddress = asValidUserRef("service|basic-asset");
+
+    // When
+    const result = await f.contract.GetCallingUser(f.ctx, dto);
+
+    // Then
+    expect(result).toEqual(transactionSuccess({ alias: "service|basic-asset", roles: [] }));
+  });
+
+  it("should reject an unsigned origin-chaincode call from a chaincode outside the allowlist", async () => {
+    // Given
+    const f = originFixture(["another-chaincode"]);
+
+    const dto = new ChainCallDTO();
+    dto.signerAddress = asValidUserRef("service|basic-asset");
+
+    // When
+    const result = await f.contract.GetCallingUser(f.ctx, dto);
+
+    // Then
+    expect(result).toEqual(transactionErrorKey("CHAINCODE_NOT_ALLOWED"));
+  });
+
+  function originFixture(allowedOriginChaincodes: string[]) {
+    // The test signed proposal encodes "basic-asset" as the calling chaincode.
+    const ContractClass = TestContractClass(EVALUATE, false, undefined, undefined, allowedOriginChaincodes);
+
+    const f = fixture(ContractClass).caClientIdentity(anonymousUserId, defaultMsp);
+
+    return { contract: f.contract, ctx: f.ctx };
+  }
+
   function authFixture(
     [typeParam, orgsParam, rolesParam, sigParam]: TestParams,
     customUser: { alias: string; roles: string[] | undefined } = registeredUser
@@ -251,7 +288,8 @@ describe("authorization", () => {
     type: GalaTransactionType,
     verifySignature: boolean,
     allowedOrgs: string[] | undefined,
-    allowedRoles: string[] | undefined
+    allowedRoles: string[] | undefined,
+    allowedOriginChaincodes?: string[]
   ) {
     const ContractClass = class extends GalaContract {
       constructor() {
@@ -282,6 +320,7 @@ describe("authorization", () => {
       out: "object",
       allowedOrgs,
       allowedRoles,
+      ...(allowedOriginChaincodes ? { allowedOriginChaincodes } : {}),
       ...(type === SUBMIT ? { enforceUniqueKey: true } : {}),
       ...(verifySignature ? { verifySignature: true } : {})
     })(target, propertyKey, descriptor);
