@@ -235,7 +235,25 @@ const globalWallets = new Map<string, Promise<Wallet>>();
 function walletCacheKey(orgMsp: string, connectionProfile: Record<string, unknown>): string {
   const caHostName = getCAHostName(connectionProfile, orgMsp);
   const authorities = connectionProfile.certificateAuthorities as Record<string, unknown> | undefined;
-  return JSON.stringify([orgMsp, caHostName, authorities?.[caHostName] ?? null]);
+  return JSON.stringify(canonicalize([orgMsp, caHostName, authorities?.[caHostName] ?? null]));
+}
+
+// Sorts object keys recursively so equivalent CA configurations produce the same cache
+// scope regardless of property insertion order.
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+
+  if (value !== null && typeof value === "object") {
+    const sortedKeys = Object.keys(value as Record<string, unknown>).sort();
+    return sortedKeys.reduce<Record<string, unknown>>((acc, key) => {
+      acc[key] = canonicalize((value as Record<string, unknown>)[key]);
+      return acc;
+    }, {});
+  }
+
+  return value;
 }
 
 function getGlobalWallet(orgMsp: string, connectionProfile: Record<string, unknown>): Promise<Wallet> {

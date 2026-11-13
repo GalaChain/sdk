@@ -91,6 +91,31 @@ describe("Fabric CA wallet", () => {
     expect(await (await again.wallet).get("user")).toEqual(identity);
   });
 
+  it("shares the wallet when the same CA config is reordered", async () => {
+    // Given
+    const ordered = walletProfile("ca.example", { pem });
+    const reordered = {
+      certificateAuthorities: {
+        "ca.example": {
+          httpOptions: { verify: true },
+          tlsCACerts: { pem },
+          caName: "ca.example",
+          url: "https://ca.example:7054"
+        }
+      },
+      organizations: {
+        Org1MSP: { certificateAuthorities: ["ca.example"] }
+      }
+    };
+
+    // When
+    const first = new CAClient("Org1MSP", "admin", "pw", ordered);
+    const second = new CAClient("Org1MSP", "admin", "pw", reordered);
+
+    // Then
+    expect(second.wallet).toBe(first.wallet);
+  });
+
   it("reads tlsCACerts.path as certificate contents", () => {
     const certPath = path.join(directory, "ca.pem");
     fs.writeFileSync(certPath, pem);
