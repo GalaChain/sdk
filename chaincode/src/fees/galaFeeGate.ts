@@ -229,21 +229,36 @@ function calculateFeeAmountBasedOnAccelerationRateType(
         feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
         break;
       case FeeAccelerationRateType.Exponential:
-        feeAmount = billableCode.baseQuantity.multipliedBy(
-          Math.pow(billableCode.feeAccelerationRate.toNumber(), chargeableUses.toNumber())
-        ); // baseQuantity * feeAccelerationRate^chargeableUses
+        if (billableCode.baseQuantity.isZero()) {
+          // A zero base keeps the exponential fee at zero for any rate or use count. Handle it
+          // here so a 0 * Infinity native result is not produced and later mistaken for a
+          // non-finite fee that gets charged the cap.
+          feeAmount = new BigNumber("0");
+        } else {
+          feeAmount = billableCode.baseQuantity.multipliedBy(
+            Math.pow(billableCode.feeAccelerationRate.toNumber(), chargeableUses.toNumber())
+          ); // baseQuantity * feeAccelerationRate^chargeableUses
+        }
         break;
       case FeeAccelerationRateType.Logarithmic: {
         // log(0) is not a fee. At the threshold, log the acceleration rate itself.
         const logArgument = chargeableUses.isZero()
           ? billableCode.feeAccelerationRate
           : chargeableUses.multipliedBy(billableCode.feeAccelerationRate);
-        const logValue = logArgument.isGreaterThan(0) ? Math.log(logArgument.toNumber()) : Number.NaN;
-        feeAmount = BigNumber.maximum(
-          billableCode.baseQuantity,
-          billableCode.baseQuantity.plus(Number.isFinite(logValue) ? logValue : 0)
-        );
-        feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
+        const nativeLogArgument = logArgument.toNumber();
+        if (logArgument.isGreaterThan(0) && !Number.isFinite(nativeLogArgument)) {
+          // The argument is a usable positive amount but exceeds the range a native logarithm
+          // can represent. Keep the fee non-finite so the cap or the validation below handles
+          // it, rather than treating the failed conversion as zero growth and charging the base.
+          feeAmount = new BigNumber(Infinity);
+        } else {
+          const logValue = logArgument.isGreaterThan(0) ? Math.log(nativeLogArgument) : Number.NaN;
+          feeAmount = BigNumber.maximum(
+            billableCode.baseQuantity,
+            billableCode.baseQuantity.plus(Number.isFinite(logValue) ? logValue : 0)
+          );
+          feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
+        }
         break;
       }
       case FeeAccelerationRateType.Custom:

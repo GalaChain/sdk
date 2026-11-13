@@ -1033,6 +1033,53 @@ describe("feeGate", () => {
     expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(/usable amount/);
   });
 
+  it("keeps a zero-base exponential fee at zero instead of charging the cap", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("0"),
+      maxQuantity: new BigNumber("6"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("1023"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(0)).toBe(true);
+  });
+
+  it("rejects a logarithmic fee whose argument exceeds the native range instead of charging the base", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Logarithmic,
+      feeAccelerationRate: new BigNumber("1e400")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When & Then
+    expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(/usable amount/);
+  });
+
   it("does not treat a zero cap as a free fee", () => {
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,
