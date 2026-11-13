@@ -439,6 +439,29 @@ export class RefreshAllowanceDto extends ChainCallDTO {
   @Min(0)
   @IsInt()
   public expires: number;
+
+  @JSONSchema({
+    description:
+      "Optional. The uses this allowance is expected to currently have, as last seen by the caller. " +
+      "If provided and it no longer matches the allowance's stored uses, the refresh is rejected " +
+      "instead of overwriting a change the caller has not seen."
+  })
+  @IsOptional()
+  @BigNumberIsNotNegative()
+  @BigNumberIsInteger()
+  @BigNumberProperty()
+  public expectedUses?: BigNumber;
+
+  @JSONSchema({
+    description:
+      "Optional. The expires timestamp this allowance is expected to currently have, as last seen by " +
+      "the caller. If provided and it no longer matches the allowance's stored expires, the refresh is " +
+      "rejected instead of overwriting a change the caller has not seen."
+  })
+  @IsOptional()
+  @Min(0)
+  @IsInt()
+  public expectedExpires?: number;
 }
 
 @JSONSchema({

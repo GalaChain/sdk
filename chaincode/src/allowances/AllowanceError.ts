@@ -116,6 +116,17 @@ export class UnauthorizedAllowanceRefreshError extends ForbiddenError {
   }
 }
 
+export class StaleAllowanceRefreshError extends ConflictError {
+  constructor(allowanceKey: string, expected: Record<string, unknown>, actual: Record<string, unknown>) {
+    super(
+      `Allowance ${allowanceKey} no longer matches the expected state provided for this refresh. ` +
+        `Expected: ${JSON.stringify(expected)}, actual: ${JSON.stringify(actual)}. ` +
+        `Re-read the allowance's current state before submitting a new refresh.`,
+      { allowanceKey, expected, actual }
+    );
+  }
+}
+
 export class InsufficientAllowanceError extends ValidationFailedError {
   constructor(
     user: string,
