@@ -470,8 +470,14 @@ export class RefreshAllowanceDto extends ChainCallDTO {
     "If quantity needs updating, grant a new allowance instead."
 })
 export class RefreshAllowancesDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
+  @JSONSchema({
+    description: `List of allowances to refresh. Max size: ${RefreshAllowancesDto.MAX_ARR_SIZE}.`
+  })
   @ValidateNested({ each: true })
   @Type(() => RefreshAllowanceDto)
   @ArrayNotEmpty()
+  @ArrayMaxSize(RefreshAllowancesDto.MAX_ARR_SIZE)
   allowances: Array<RefreshAllowanceDto>;
 }

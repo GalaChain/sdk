@@ -15,6 +15,7 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsDefined,
   IsInt,
@@ -124,14 +125,18 @@ export class FetchBurnsDto extends ChainCallDTO {
   description: "Defines burns to be created."
 })
 export class BurnTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "Array of token instances of token to be burned. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE} and quantity set to 1.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE} and quantity set to 1. ` +
+      `Max size: ${BurnTokensDto.MAX_ARR_SIZE}.`
   })
   @ValidateNested({ each: true })
   @Type(() => BurnTokenQuantity)
   @ArrayNotEmpty()
+  @ArrayMaxSize(BurnTokensDto.MAX_ARR_SIZE)
   tokenInstances: Array<BurnTokenQuantity>;
 
   @JSONSchema({
@@ -154,7 +159,8 @@ export class BurnTokensDto extends SubmitCallDTO {
     "All operations occur in the same transaction, meaning either all succeed or none are written to chain."
 })
 export class BurnAndMintDto extends SubmitCallDTO {
-  static MAX_ARR_SIZE = 1000;
+  // burnDto.tokenInstances is capped by BurnTokensDto.MAX_ARR_SIZE and mintDto.mintDtos is capped by
+  // BatchMintTokenDto.MAX_ARR_SIZE, enforced through their own nested validation.
 
   @JSONSchema({
     description: "A valid BurnTokensDto, properly signed by the owner of the tokens to be burned."

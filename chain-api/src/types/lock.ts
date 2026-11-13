@@ -15,6 +15,7 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsInt,
   IsNotEmpty,
@@ -83,6 +84,8 @@ export class LockTokenDto extends SubmitCallDTO {
   description: "Describes an action to lock multiple tokens."
 })
 export class LockTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "User who will be able to unlock token. " +
@@ -96,9 +99,11 @@ export class LockTokensDto extends SubmitCallDTO {
   @JSONSchema({
     description:
       "Array of token instances of token to be locked. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}. ` +
+      `Max size: ${LockTokensDto.MAX_ARR_SIZE}.`
   })
   @ArrayNotEmpty()
+  @ArrayMaxSize(LockTokensDto.MAX_ARR_SIZE)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;
@@ -167,12 +172,16 @@ export class UnlockTokenDto extends SubmitCallDTO {
   description: "Describes an action to unlock multiple tokens."
 })
 export class UnlockTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "Array of token instances of token to be locked. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}. ` +
+      `Max size: ${UnlockTokensDto.MAX_ARR_SIZE}.`
   })
   @ArrayNotEmpty()
+  @ArrayMaxSize(UnlockTokensDto.MAX_ARR_SIZE)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;
