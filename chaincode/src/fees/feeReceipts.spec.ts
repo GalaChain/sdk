@@ -18,6 +18,7 @@ import {
   FeeChannelPaymentReceipt,
   FeeReceiptStatus,
   FeeUserPaymentReceipt,
+  asValidUserAlias,
   createValidChainObject
 } from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
@@ -249,6 +250,37 @@ describe("fee receipts", () => {
       seconds: "09"
     });
 
+    expect(response.results.map((result) => result.value)).toEqual([receipt]);
+  });
+
+  it("finds a credit receipt queried by an eth reference to its canonical alias", async () => {
+    // Given - a receipt stored under the registered user's canonical alias
+    const receipt = await createValidChainObject(FeeBalanceCreditReceipt, {
+      year: "2026",
+      month: "01",
+      day: "02",
+      hours: "14",
+      minutes: "05",
+      seconds: "09",
+      creditToUser: users.testUser1.identityKey,
+      txId: "tx-1",
+      quantity: new BigNumber("7"),
+      status: FeeReceiptStatus.Settled
+    });
+    const { ctx } = fixture(GalaChainFeeContract).registeredUsers(users.testUser1).savedState(receipt);
+
+    // When - the query references that user by their equivalent eth| alias
+    const response = await fetchFeeCreditReceipts(ctx, {
+      year: "2026",
+      month: "01",
+      day: "02",
+      hours: "14",
+      minutes: "05",
+      seconds: "09",
+      creditToUser: asValidUserAlias(`eth|${users.testUser1.ethAddress}`)
+    });
+
+    // Then - the record stored under the canonical alias is returned
     expect(response.results.map((result) => result.value)).toEqual([receipt]);
   });
 });
