@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import { BigNumber } from "bignumber.js";
+import bs58 from "bs58";
 import { Transform } from "class-transformer";
 import { IsString } from "class-validator";
 
@@ -253,6 +254,22 @@ it("rejects an invalid Base58 string with InvalidCompositeKeyError", () => {
 
   // When & Then
   expect(() => ChainObject.decodeFromBase58(invalidBase58)).toThrow(InvalidCompositeKeyError);
+});
+
+it("rejects an unpaired UTF-16 surrogate instead of replacing it when encoding to Base58", () => {
+  // Given
+  const unpairedSurrogate = "a\uD800b";
+
+  // When & Then
+  expect(() => ChainObject.encodeToBase58(unpairedSurrogate)).toThrow(InvalidCompositeKeyError);
+});
+
+it("rejects malformed UTF-8 bytes instead of replacing them when decoding from Base58", () => {
+  // Given
+  const malformedUtf8 = bs58.encode(Buffer.from([0xff]));
+
+  // When & Then
+  expect(() => ChainObject.decodeFromBase58(malformedUtf8)).toThrow(InvalidCompositeKeyError);
 });
 
 it("should use custom serializers while constructing composite key", () => {

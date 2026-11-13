@@ -234,6 +234,11 @@ export abstract class ChainObject {
   }
 
   public static encodeToBase58(stringKey: string): string {
+    try {
+      encodeURIComponent(stringKey);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid key to encode to Base58: ${(e as Error).message}`);
+    }
     const buffer = Buffer.from(stringKey);
     return bs58.encode(buffer);
   }
@@ -245,6 +250,10 @@ export abstract class ChainObject {
     } catch (e) {
       throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
     }
-    return Buffer.from(decoded).toString("utf8");
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
+    }
   }
 }
