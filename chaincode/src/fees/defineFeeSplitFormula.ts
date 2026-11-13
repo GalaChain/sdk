@@ -12,9 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FeeCodeSplitFormula, FeeCodeSplitFormulaDto } from "@gala-chain/api";
+import { FeeCodeSplitFormula, FeeCodeSplitFormulaDto, UserAlias } from "@gala-chain/api";
 import { plainToClass as plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 
@@ -24,10 +25,21 @@ export async function defineFeeSplitFormula(
 ): Promise<FeeCodeSplitFormula> {
   const { feeCode, burnPercentage, transferPercentages } = dto;
 
+  // Resolve each recipient to the alias used by normal balance operations, so a
+  // settled share lands on the same identity the recipient authenticates and
+  // queries under instead of a divergent, unreachable key.
+  const resolvedTransferPercentages: { transferToUser: UserAlias; transferPercentage: number }[] = [];
+  for (const transfer of transferPercentages) {
+    resolvedTransferPercentages.push({
+      transferToUser: await resolveUserAlias(ctx, transfer.transferToUser),
+      transferPercentage: transfer.transferPercentage
+    });
+  }
+
   const splitFormula = plainToInstance(FeeCodeSplitFormula, {
     feeCode,
     burnPercentage,
-    transferPercentages
+    transferPercentages: resolvedTransferPercentages
   });
 
   await splitFormula.validate();
