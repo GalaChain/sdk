@@ -104,7 +104,7 @@ async function resolveAliasFromEthAddress(ctx: GalaChainContext, rawEthAddress: 
   return actualAlias;
 }
 
-const invalidatedUserAlias = "client|invalidated";
+export const invalidatedUserAlias = "client|invalidated";
 
 function rejectInvalidatedAlias(alias: string): void {
   if (alias === invalidatedUserAlias) {

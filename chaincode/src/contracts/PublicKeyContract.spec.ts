@@ -106,6 +106,28 @@ describe("RegisterUser", () => {
     );
   });
 
+  it("should fail when registering the reserved invalidated alias", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const keyPair = signatures.genKeyPair();
+
+    const dto = await createValidSubmitDTO(RegisterUserDto, {
+      user: "client|invalidated" as UserAlias,
+      publicKey: keyPair.publicKey
+    });
+    const signedDto = dto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .withPublicKeySignedBy(keyPair.privateKey)
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+    expect(response).toEqual(transactionErrorMessageContains("reserved"));
+  });
+
   it("should fail when public key signature is missing or invalid", async () => {
     // Given
     const chaincode = new TestChaincode([PublicKeyContract]);

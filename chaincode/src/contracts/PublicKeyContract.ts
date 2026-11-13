@@ -30,7 +30,13 @@ import {
 } from "@gala-chain/api";
 import { Info } from "fabric-contract-api";
 
-import { PublicKeyService, ethAliasFromUserRef, resolveUserAlias, resolveUserAliases } from "../services";
+import {
+  PublicKeyService,
+  ethAliasFromUserRef,
+  invalidatedUserAlias,
+  resolveUserAlias,
+  resolveUserAliases
+} from "../services";
 import { PkNotFoundError } from "../services/PublicKeyError";
 import { GalaChainContext } from "../types";
 import { getVersion } from "../utils/version";
@@ -67,6 +73,11 @@ export class PublicKeyContract extends GalaContract {
   public async RegisterUser(ctx: GalaChainContext, dto: RegisterUserDto): Promise<string> {
     if (!dto.user.startsWith("client|")) {
       const message = `User alias should start with 'client|', but got: ${dto.user}`;
+      throw new ValidationFailedError(message);
+    }
+
+    if (dto.user === invalidatedUserAlias) {
+      const message = `User alias is reserved and cannot be registered: ${dto.user}`;
       throw new ValidationFailedError(message);
     }
 
