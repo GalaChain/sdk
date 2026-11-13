@@ -525,9 +525,27 @@ export async function putMintAllowancesOnChain(
  */
 export async function grantAllowance(
   ctx: GalaChainContext,
-  { tokenInstance: tokenInstanceQueryKey, allowanceType, quantities, uses, expires }: GrantAllowanceParams
+  {
+    tokenInstance: tokenInstanceQueryKey,
+    allowanceType,
+    quantities: quantityRefs,
+    uses,
+    expires
+  }: GrantAllowanceParams
 ): Promise<TokenAllowance[]> {
   // This can be batched by passing multiple people
+
+  // Resolve each recipient to its canonical alias so the stored allowance, its
+  // lookups and later spending paths all use the same key, instead of a literal
+  // reference that those paths never reach.
+  const quantities: GrantAllowanceQuantity[] = [];
+  for (const quantity of quantityRefs) {
+    quantities.push(
+      Object.assign(new GrantAllowanceQuantity(), quantity, {
+        user: await resolveUserAlias(ctx, quantity.user)
+      })
+    );
+  }
 
   if (new Set(quantities.map((i) => i.user)).size !== quantities.length) {
     throw new DuplicateUserError(quantities.map((q) => q.user));

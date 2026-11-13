@@ -25,6 +25,7 @@ import {
   TokenMintAllowance,
   TokenMintAllowanceRequest,
   TokenMintStatus,
+  asValidUserAlias,
   createValidChainObject,
   createValidDTO,
   createValidRangedChainObject,
@@ -380,6 +381,55 @@ describe("GrantAllowance", () => {
     }));
     delete allowance.quantitySpent;
 
+    expect(response).toEqual(GalaChainResponse.Success([allowance]));
+    expect(getWrites()).toEqual(writesMap(allowance));
+  });
+
+  it("resolves an eth recipient reference to the registered alias", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const currencyClassKey = currency.tokenClassKey();
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const currencyBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...currencyClassKey });
+    currencyBalance.addQuantity(new BigNumber("1000"));
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1, users.testUser2)
+      .savedState(currencyClass, currencyInstance, currencyBalance);
+
+    // The recipient is supplied by an equivalent eth| reference, while the
+    // user is registered under a client| alias.
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [
+        {
+          user: asValidUserAlias(`eth|${users.testUser1.ethAddress}`),
+          quantity: new BigNumber("1000")
+        }
+      ],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then - the stored allowance uses the resolved client alias
+    const allowance = currency.tokenAllowance((a) => ({
+      ...a,
+      created: ctx.txUnixTime,
+      quantity: new BigNumber("1000"),
+      grantedBy: users.testUser2.identityKey,
+      grantedTo: users.testUser1.identityKey,
+      allowanceType: AllowanceType.Lock
+    }));
     expect(response).toEqual(GalaChainResponse.Success([allowance]));
     expect(getWrites()).toEqual(writesMap(allowance));
   });

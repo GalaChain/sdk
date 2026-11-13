@@ -15,6 +15,7 @@
 import { AllowanceKey, ChainObject, TokenAllowance } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
 import { UnauthorizedAllowanceRefreshError } from "./AllowanceError";
@@ -81,13 +82,24 @@ export async function refreshAllowances(
   const results: TokenAllowance[] = [];
 
   for (const allowance of allowances) {
-    if (allowance.allowanceKey.grantedBy !== ctx.callingUser) {
-      throw new UnauthorizedAllowanceRefreshError(ctx.callingUser, allowance.allowanceKey.grantedBy);
+    // Resolve the embedded identities to their canonical aliases so the
+    // authorization check and the record lookup use the same key as the stored
+    // allowance, instead of a divergent literal reference.
+    const grantedBy = await resolveUserAlias(ctx, allowance.allowanceKey.grantedBy);
+    const grantedTo = await resolveUserAlias(ctx, allowance.allowanceKey.grantedTo);
+
+    if (grantedBy !== ctx.callingUser) {
+      throw new UnauthorizedAllowanceRefreshError(ctx.callingUser, grantedBy);
     }
+
+    const resolvedAllowanceKey = Object.assign(new AllowanceKey(), allowance.allowanceKey, {
+      grantedBy,
+      grantedTo
+    });
 
     const update = await refreshAllowanceProperties(
       ctx,
-      allowance.allowanceKey,
+      resolvedAllowanceKey,
       allowance.uses,
       allowance.expires
     );
