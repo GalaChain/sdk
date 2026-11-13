@@ -79,6 +79,19 @@ export async function creditFeeBalance(
     );
   }
 
+  // When the authorizing user allocated the burn to a specific destination channel, the credit
+  // may only be applied on that channel. This keeps a single authorization from being credited
+  // on more than one channel, since replay markers are scoped to each channel's world state.
+  const boundChannel = authzDto.destinationChannel;
+  if (typeof boundChannel === "string" && boundChannel.length > 0) {
+    const executingChannel = ctx.stub.getChannelID();
+    if (boundChannel !== executingChannel) {
+      throw new ValidationFailedError(
+        `Fee authorization is allocated to channel ${boundChannel} and cannot be credited on channel ${executingChannel}.`
+      );
+    }
+  }
+
   const signedKey = authzDto.uniqueKey;
   if (typeof signedKey !== "string" || signedKey.length === 0) {
     throw new ValidationFailedError("Fee authorization is missing its unique key.");

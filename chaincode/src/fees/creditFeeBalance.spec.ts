@@ -319,6 +319,92 @@ describe("creditFeeBalance", () => {
     expect(bobResponse.Status).toEqual(GalaChainResponseType.Success);
   });
 
+  it("credits an authorization bound to the executing channel", async () => {
+    // Given an authorization allocated to the channel where the credit runs
+    const authorizedFeeQuantity = new BigNumber("100");
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+      authority: feeAuthority.identityKey,
+      quantity: authorizedFeeQuantity,
+      destinationChannel: "asset-channel",
+      signerPublicKey: feeAuthority.publicKey
+    });
+    authDto.sign(feeAuthority.privateKey, true);
+
+    const savedPublicKey = new TestPublicKey();
+    savedPublicKey.publicKey = feeAuthority.publicKey;
+    savedPublicKey.userId = feeAuthority.identityKey;
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(feeAuthority)
+      .savedState(savedPublicKey);
+
+    const verificationDto = await createValidSubmitDTO(FeeVerificationDto, {
+      authorization: authDto.serialize(),
+      authority: feeAuthority.identityKey,
+      created: 1,
+      txId: "tx-1",
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "outer-key-1"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = (await contract.CreditFeeBalance(ctx, verificationDto)) as {
+      Status: GalaChainResponseType;
+    };
+
+    // Then
+    expect(response.Status).toEqual(GalaChainResponseType.Success);
+  });
+
+  it("rejects crediting an authorization bound to a different channel", async () => {
+    // Given an authorization allocated to a channel other than the one executing the credit
+    const authorizedFeeQuantity = new BigNumber("100");
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+      authority: feeAuthority.identityKey,
+      quantity: authorizedFeeQuantity,
+      destinationChannel: "other-channel",
+      signerPublicKey: feeAuthority.publicKey
+    });
+    authDto.sign(feeAuthority.privateKey, true);
+
+    const savedPublicKey = new TestPublicKey();
+    savedPublicKey.publicKey = feeAuthority.publicKey;
+    savedPublicKey.userId = feeAuthority.identityKey;
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(feeAuthority)
+      .savedState(savedPublicKey);
+
+    const verificationDto = await createValidSubmitDTO(FeeVerificationDto, {
+      authorization: authDto.serialize(),
+      authority: feeAuthority.identityKey,
+      created: 1,
+      txId: "tx-1",
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "outer-key-1"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = (await contract.CreditFeeBalance(ctx, verificationDto)) as {
+      Status: GalaChainResponseType;
+      Message?: string;
+    };
+
+    // Then
+    expect(response.Status).toEqual(GalaChainResponseType.Error);
+    expect(response.Message).toContain("other-channel");
+  });
+
   it("should require a unique key when setting fee properties", async () => {
     const properties = {
       collection: "GALA",

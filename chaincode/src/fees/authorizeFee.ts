@@ -126,7 +126,8 @@ export async function authorizeFee(
     month,
     day,
     txId,
-    quantity
+    quantity,
+    destinationChannel: dto.destinationChannel
   });
 
   await putChainObject(ctx, authorizationRecord);

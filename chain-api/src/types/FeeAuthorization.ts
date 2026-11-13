@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { BigNumber } from "bignumber.js";
-import { IsNotEmpty } from "class-validator";
+import { IsNotEmpty, IsOptional, IsString } from "class-validator";
 
 import { ChainKey } from "../utils";
 import { BigNumberIsNotNegative, BigNumberProperty, IsUserAlias } from "../validators";
@@ -47,4 +47,9 @@ export class FeeAuthorization extends ChainObject {
   @BigNumberIsNotNegative()
   @BigNumberProperty()
   public quantity: BigNumber;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  public destinationChannel?: string;
 }

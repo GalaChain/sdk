@@ -154,6 +154,48 @@ describe("authorizeFee", () => {
     expect(response).toEqual(GalaChainResponse.Success(resDto));
   });
 
+  it("should record the declared destination channel on the authorization", async () => {
+    // Given
+    const currencyInstance: TokenInstance = currency.tokenInstance();
+    const currencyClass: TokenClass = currency.tokenClass();
+    const userBalance: TokenBalance = currency.tokenBalance();
+    const authorizedFeeQuantity = new BigNumber("100");
+
+    const { collection, category, type, additionalKey, instance } = currencyInstance;
+    const feeProperties: FeeProperties = plainToInstance(FeeProperties, {
+      id: "galachain",
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainFeeContract)
+      .registeredUsers(users.testUser1)
+      .savedState(feeProperties, currencyInstance, currencyClass, userBalance);
+
+    const dto = await createValidDTO(FeeAuthorizationDto, {
+      authority: users.testUser1.identityKey,
+      quantity: authorizedFeeQuantity,
+      destinationChannel: "secondary-channel",
+      uniqueKey: randomUUID()
+    });
+
+    const signedDto = dto
+      .withOperation("asset-channel_basic-asset_GalaChainFee:AuthorizeFee")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    await contract.AuthorizeFee(ctx, signedDto);
+
+    // Then
+    const writes = getWrites();
+    const recordKey = Object.keys(writes).find((key) => key.includes(FeeAuthorization.INDEX_KEY));
+    const recorded = JSON.parse(writes[recordKey as string]);
+    expect(recorded.destinationChannel).toEqual("secondary-channel");
+  });
+
   it("should reject a second authorization for the same authority within one context", async () => {
     // Given
     const currencyInstance: TokenInstance = currency.tokenInstance();

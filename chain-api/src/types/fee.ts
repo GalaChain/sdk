@@ -138,6 +138,17 @@ export class FeeAuthorizationDto extends SubmitCallDTO {
   @BigNumberIsNotNegative()
   @BigNumberProperty()
   quantity: BigNumber;
+
+  @JSONSchema({
+    description:
+      "Optional destination channel this authorization is allocated to. When set, the burned " +
+      "quantity can only be credited by CreditFeeBalance executing on the named channel, so a " +
+      "single authorization cannot be credited on more than one channel."
+  })
+  @IsOptional()
+  @IsNotEmpty()
+  @IsString()
+  destinationChannel?: string;
 }
 
 @JSONSchema({
