@@ -260,6 +260,15 @@ function secp256k1signatureFromDERHexString(hex: string): Secp256k1Signature {
   return { r, s, recoveryParam: undefined };
 }
 
+// Bound the complete signature wrapper before doing any length-proportional
+// parsing. The longest supported body is a DER signature preceded by "0x"
+// (146 characters). The optional chain-id prefix is an EIP-712 uint256 decimal
+// value (at most 78 digits) followed by a colon. Reject anything longer so an
+// oversized prefix or body cannot force avoidable scanning or decoding work.
+const MAX_CHAIN_ID_PREFIX_LENGTH = 78;
+const MAX_SIGNATURE_BODY_LENGTH = 146;
+const MAX_SIGNATURE_LENGTH = MAX_CHAIN_ID_PREFIX_LENGTH + 1 + MAX_SIGNATURE_BODY_LENGTH;
+
 // A chain-id prefix carries the EIP-712 domain chain id of the signed payload.
 // Parse it strictly: an empty prefix clears the chain id, a run of decimal
 // digits is kept as its canonical value, and anything else is rejected. Values
@@ -269,7 +278,7 @@ function parsePrefixChainId(prefix: string): number | string | "delete" {
   if (prefix.trim() === "") {
     return "delete";
   }
-  if (!/^[0-9]+$/.test(prefix)) {
+  if (prefix.length > MAX_CHAIN_ID_PREFIX_LENGTH || !/^[0-9]+$/.test(prefix)) {
     throw new InvalidSignatureFormatError(`Invalid chain id in signature prefix: ${prefix}`);
   }
   const value = BigInt(prefix);
@@ -277,6 +286,10 @@ function parsePrefixChainId(prefix: string): number | string | "delete" {
 }
 
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
+  if (s.length > MAX_SIGNATURE_LENGTH) {
+    throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, { signature: s });
+  }
+
   const colonIndex = s.indexOf(":");
   const hasPrefix = colonIndex >= 0;
   const signatureString = hasPrefix ? s.slice(colonIndex + 1) : s;
@@ -309,6 +322,10 @@ function isDerEncodedSignature(hex: string): boolean {
 }
 
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
+  if (s.length > MAX_SIGNATURE_BODY_LENGTH) {
+    throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, { signature: s });
+  }
+
   // DER format, optionally preceded by 0x
   const derHex = s.startsWith("0x") ? s.slice(2) : s;
   if (isDerEncodedSignature(derHex)) {

@@ -750,4 +750,36 @@ describe("EIP-712", () => {
     expect(() => signatures.parseSecp256k1Signature(`abc:${signature}`)).toThrow();
     expect(() => signatures.parseSecp256k1Signature(`12xyz:${signature}`)).toThrow();
   });
+
+  it("should reject a signature with an over-long chainId prefix", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const overLongPrefix = "9".repeat(79); // one digit beyond the uint256 bound
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(`${overLongPrefix}:${signature}`)).toThrow(
+      InvalidSignatureFormatError
+    );
+  });
+
+  it("should reject a signature longer than the supported wrapper", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const oversized = `1:${signature}${"0".repeat(500)}`;
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(oversized)).toThrow(InvalidSignatureFormatError);
+  });
+
+  it("should reject a signature body longer than the supported wrapper", () => {
+    // Given
+    const oversizedBody = "0".repeat(500);
+
+    // When & Then
+    expect(() => normalizeSecp256k1Signature(oversizedBody)).toThrow(InvalidSignatureFormatError);
+  });
 });
