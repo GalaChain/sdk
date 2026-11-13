@@ -690,6 +690,25 @@ export class FeeCodeDefinitionDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
+    "Remove a single tier from a Fee Rate Schedule, identified by its fee code and threshold uses. " +
+    "The tier stops participating in fee metering; subsequent charges fall back to the next lower " +
+    "tier that the user has reached, as if the removed tier had never been defined. Per-user " +
+    "cumulative usage counters are not reset by this operation."
+})
+export class DeleteFeeScheduleDto extends SubmitCallDTO {
+  @IsString()
+  @IsNotEmpty()
+  public feeCode: string;
+
+  @IsNotEmpty()
+  @BigNumberIsNotNegative()
+  @BigNumberIsInteger()
+  @BigNumberProperty()
+  public feeThresholdUses: BigNumber;
+}
+
+@JSONSchema({
+  description:
     "Define a Formula for a Fee Code that splits the Fee between a burn percentage " +
     "and one or more transfer addresses/identities, e.g. locked pools used for rewards or redemption"
 })
