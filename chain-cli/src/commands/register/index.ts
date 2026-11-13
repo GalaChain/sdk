@@ -14,6 +14,8 @@
  */
 import { Args, Flags, ux } from "@oclif/core";
 
+import { nanoid } from "nanoid";
+
 import BaseCommand from "../../base-command";
 import {
   getChaincodeDefinition,
@@ -84,8 +86,12 @@ export default class Register extends BaseCommand<typeof Register> {
       const developerPrivateKey = await getPrivateKey(args.developerPrivateKey, chaincode.name);
       const developersPublicKeys = developerPublicKeyInfo.map(({ publicKey }) => publicKey);
 
+      const operationId = nanoid();
+      this.log(`Operation ID: ${operationId}`);
+
       await registerChaincode({
         privateKey: developerPrivateKey,
+        operationId,
         adminPublicKey: chaincode.adminPublicKey,
         developersPublicKeys
       });
@@ -94,7 +100,8 @@ export default class Register extends BaseCommand<typeof Register> {
 
       const chainCodeInfo = await getDeploymentResponse({
         privateKey: developerPrivateKey,
-        chaincodeName: chaincode.name
+        chaincodeName: chaincode.name,
+        operationId
       });
 
       this.log(`${JSON.stringify(chainCodeInfo, null, 2)}`);

@@ -240,6 +240,7 @@ describe("Deploy Command", () => {
   });
 
   it("aborts a stalled deployment when the command deadline expires", async () => {
+    // Given
     process.env.DEPLOYMENT_DEADLINE_MS = "10";
     mockedAxios.post = jest.fn().mockImplementation((_url, _body, config) => {
       return new Promise((_resolve, reject) => {
@@ -247,9 +248,35 @@ describe("Deploy Command", () => {
       });
     });
 
+    // When & Then
     await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
       "Deployment command deadline exceeded."
     );
     expect(mockedAxios.post.mock.calls[0][2]?.signal?.aborted).toBe(true);
+
+    const submittedOperationId = (mockedAxios.post.mock.calls[0][1] as { operationId: string }).operationId;
+    expect(submittedOperationId).toBeTruthy();
+    expect(stdOut.join("\n")).toContain(`Operation ID: ${submittedOperationId}`);
+  });
+
+  it("reports the operation ID when the deploy request fails", async () => {
+    // Given
+    let submittedOperationId = "";
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      submittedOperationId = body.operationId;
+      return Promise.reject({ message: "Network Error" });
+    });
+
+    // When
+    let thrown: Error | undefined;
+    try {
+      await Deploy.run(["--no-prompt", "some/image-name:1d"]);
+    } catch (error) {
+      thrown = error as Error;
+    }
+
+    // Then
+    expect(submittedOperationId).toBeTruthy();
+    expect(thrown?.message).toContain(`(operation ID: ${submittedOperationId})`);
   });
 });

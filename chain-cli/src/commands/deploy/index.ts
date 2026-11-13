@@ -14,6 +14,8 @@
  */
 import { Args, Flags, ux } from "@oclif/core";
 
+import { nanoid } from "nanoid";
+
 import BaseCommand from "../../base-command";
 import { ChaincodeInfoDto } from "../../dto";
 import {
@@ -102,9 +104,12 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
 
       const controller = new AbortController();
       const deadline = setTimeout(() => controller.abort(), deploymentDeadlineMs());
+      const operationId = nanoid();
+      this.log(`Operation ID: ${operationId}`);
       try {
-        const { operationId } = await deployChaincode({
+        await deployChaincode({
           privateKey: developerPrivateKey,
+          operationId,
           imageTag,
           imageDigest,
           chaincode: chaincode.name,
@@ -130,7 +135,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         );
       } catch (error) {
         if (controller.signal.aborted) {
-          throw new Error("Deployment command deadline exceeded.");
+          throw new Error(`Deployment command deadline exceeded. (operation ID: ${operationId})`);
         }
         throw error;
       } finally {
@@ -153,14 +158,16 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
     signal: AbortSignal
   ): Promise<void> {
     if (signal.aborted) {
-      throw new Error("Deployment command deadline exceeded.");
+      throw new Error(`Deployment command deadline exceeded. (operation ID: ${operationId})`);
     }
     if (attemptsLeft <= 0) {
       if (lastInfo) {
         this.log(`\nDeployment verification timeout. Final status:`);
         this.log(`${JSON.stringify(lastInfo, null, 2)}`);
       }
-      this.error(new TerminalDeploymentError("Deployment status was not verified."));
+      this.error(
+        new TerminalDeploymentError(`Deployment status was not verified. (operation ID: ${operationId})`)
+      );
       return;
     }
 
@@ -215,7 +222,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
       );
     } catch (error) {
       if (signal.aborted) {
-        throw new Error("Deployment command deadline exceeded.");
+        throw new Error(`Deployment command deadline exceeded. (operation ID: ${operationId})`);
       }
       if (error instanceof TerminalDeploymentError) {
         throw error;

@@ -327,13 +327,14 @@ export function getChaincodeImageInfo(imageTag: string): {
 
 export async function deployChaincode(params: {
   privateKey: string;
+  operationId: string;
   imageTag: string;
   imageDigest: string;
   chaincode: string;
   contracts: { contractName: string }[];
   signal?: AbortSignal;
 }): Promise<{ operationId: string }> {
-  const operationId = nanoid();
+  const operationId = params.operationId;
   const dto: DeployChaincodeDto = {
     operationId,
     imageTag: params.imageTag,
@@ -358,7 +359,7 @@ export async function deployChaincode(params: {
       )
     )
     .catch((error) => {
-      throw new Error(axiosErrorMessage(error));
+      throw new Error(`${axiosErrorMessage(error)} (operation ID: ${operationId})`);
     });
 
   return { operationId };
@@ -366,12 +367,14 @@ export async function deployChaincode(params: {
 
 export async function registerChaincode(params: {
   privateKey: string;
+  operationId: string;
   adminPublicKey: string;
   developersPublicKeys: string[];
   signal?: AbortSignal;
 }) {
+  const operationId = params.operationId;
   const dto: RegisterChaincodeDto = {
-    operationId: nanoid(),
+    operationId,
     channelAdminPublicKey: params.adminPublicKey,
     publicKeys: params.developersPublicKeys
   };
@@ -392,7 +395,7 @@ export async function registerChaincode(params: {
       )
     )
     .catch((error) => {
-      throw new Error(axiosErrorMessage(error));
+      throw new Error(`${axiosErrorMessage(error)} (operation ID: ${operationId})`);
     });
 
   return response.data;
