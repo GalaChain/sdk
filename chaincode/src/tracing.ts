@@ -60,6 +60,24 @@ function tracesUrl(endpoint: string): string {
   return /\/v1\/traces$/i.test(trimmed) ? trimmed : `${trimmed}/v1/traces`;
 }
 
+/**
+ * Build a log-safe form of an endpoint URL. Userinfo and query string can carry
+ * credentials, so both are dropped; scheme, host, port and path are kept for
+ * diagnostics.
+ */
+function redactEndpoint(endpoint: string): string {
+  try {
+    const url = new URL(endpoint);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    return url.toString();
+  } catch {
+    // Not a parseable URL — drop userinfo and anything from a query/fragment marker.
+    return endpoint.replace(/\/\/[^/@]*@/, "//").replace(/[?#].*$/, "");
+  }
+}
+
 function createTraceExporter(endpoint: string): OTLPTraceExporter {
   // Pass url/headers explicitly so the exporter matches our probe parsing.
   // Relying on the exporter's own env parsing can disagree (quotes, commas).
@@ -113,7 +131,7 @@ export function initTracing(): void {
 
     provider.register();
     console.log(
-      `${LOG_PREFIX} Tracer initialized (endpoint=${endpoint}, service=${serviceName}` +
+      `${LOG_PREFIX} Tracer initialized (endpoint=${redactEndpoint(endpoint)}, service=${serviceName}` +
         `${serviceVersion ? `, version=${serviceVersion}` : ""})`
     );
   } catch (err) {
@@ -416,9 +434,8 @@ function describeAuthHeaders(headers: Record<string, string>): string {
     if (key.toLowerCase() === "authorization") {
       const bearer = /^Bearer\s+(\S+)/i.exec(value);
       if (bearer) {
-        const token = bearer[1];
-        const prefix = token.slice(0, 6);
-        return `${key}=Bearer ${prefix}… (len=${token.length})`;
+        // Report only that a Bearer token is configured — never any token characters.
+        return `${key}=Bearer (configured, len=${bearer[1].length})`;
       }
       if (!value) {
         return `${key}=(empty)`;
@@ -465,9 +482,11 @@ export async function verifyOtelConnection(): Promise<boolean> {
   const rawHeadersEnv = process.env.OTEL_EXPORTER_OTLP_HEADERS;
   const headers = parseOtelHeaders(rawHeadersEnv);
   const url = tracesUrl(endpoint);
+  const safeEndpoint = redactEndpoint(endpoint);
+  const safeUrl = redactEndpoint(url);
 
   console.log(
-    `${LOG_PREFIX} Startup check config: endpoint=${endpoint}, tracesUrl=${url}, ` +
+    `${LOG_PREFIX} Startup check config: endpoint=${safeEndpoint}, tracesUrl=${safeUrl}, ` +
       `protocol=${protocol}, service=${serviceName}` +
       `${serviceVersion ? `, version=${serviceVersion}` : ""}, ` +
       `${describeAuthHeaders(headers)}, ` +
@@ -550,13 +569,13 @@ export async function verifyOtelConnection(): Promise<boolean> {
     if (exportErrors.length) {
       console.error(
         `${LOG_PREFIX} Startup check FAILED (export): ${exportErrors.join("; ")}. ` +
-          `trace_id=${traceId}, span_id=${spanId}, ${describeAuthHeaders(headers)}, tracesUrl=${url}`
+          `trace_id=${traceId}, span_id=${spanId}, ${describeAuthHeaders(headers)}, tracesUrl=${safeUrl}`
       );
       return false;
     }
 
     console.log(
-      `${LOG_PREFIX} Startup check OK: probe span exported to ${url} ` +
+      `${LOG_PREFIX} Startup check OK: probe span exported to ${safeUrl} ` +
         `(search by trace_id=${traceId} or span name otel.startup.probe / service=${serviceName})`
     );
     return true;
@@ -564,7 +583,7 @@ export async function verifyOtelConnection(): Promise<boolean> {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
       `${LOG_PREFIX} Startup check FAILED (export): ${message}. ` +
-        `${describeAuthHeaders(headers)}, tracesUrl=${url}`
+        `${describeAuthHeaders(headers)}, tracesUrl=${safeUrl}`
     );
     return false;
   } finally {

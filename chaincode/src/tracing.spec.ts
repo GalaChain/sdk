@@ -114,6 +114,38 @@ describe("tracing", () => {
     expect(seen).toContain("after probe");
   });
 
+  it("should not log endpoint credentials or token characters during the startup check", async () => {
+    // Given — endpoint carries userinfo and a query secret, header carries a Bearer token
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT =
+      "http://user:s3cr3tpass@otel.example.com:4318?apikey=qsecret987";
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Bearer tok-abcdef-123456789";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    const logged: string[] = [];
+    const record = (...args: unknown[]) => logged.push(args.map(String).join(" "));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(record);
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(record);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(record);
+    // 401 short-circuits before the SDK export so only our own logging runs.
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 401 }));
+    await _resetTracingForTests();
+
+    // When
+    await verifyOtelConnection();
+    const output = logged.join("\n");
+    logSpy.mockRestore();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+    fetchSpy.mockRestore();
+    delete process.env.OTEL_EXPORTER_OTLP_HEADERS;
+
+    // Then — no credential material appears in any logged line
+    expect(output).not.toContain("s3cr3tpass");
+    expect(output).not.toContain("qsecret987");
+    expect(output).not.toContain("tok-abcdef");
+    // ...but a nonsecret endpoint component is still reported for diagnostics
+    expect(output).toContain("otel.example.com:4318");
+  });
+
   it("should start and end a span when endpoint is configured", async () => {
     // Given
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
