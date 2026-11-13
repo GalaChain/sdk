@@ -247,6 +247,14 @@ it("rejects a NUL character in a joined query prefix", () => {
   expect(() => ChainObject.joinKeyParts(["a\u0000b", "c"])).toThrow(/NUL/);
 });
 
+it("rejects an invalid Base58 string with InvalidCompositeKeyError", () => {
+  // Given
+  const invalidBase58 = "0OIl"; // "0", "O", "I", "l" are not part of the Base58 alphabet
+
+  // When & Then
+  expect(() => ChainObject.decodeFromBase58(invalidBase58)).toThrow(InvalidCompositeKeyError);
+});
+
 it("should use custom serializers while constructing composite key", () => {
   // Given
   const bigNumStr = "730750818665451215712927172538123444058715062271"; // MAX_SAFE_INTEGER^3

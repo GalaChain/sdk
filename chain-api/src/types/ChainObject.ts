@@ -239,7 +239,12 @@ export abstract class ChainObject {
   }
 
   public static decodeFromBase58(base58String: string): string {
-    const decoded = bs58.decode(base58String);
+    let decoded: Uint8Array;
+    try {
+      decoded = bs58.decode(base58String);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
+    }
     return Buffer.from(decoded).toString("utf8");
   }
 }
