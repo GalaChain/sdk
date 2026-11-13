@@ -36,6 +36,10 @@ import { UserAlias } from "./UserAlias";
 import { ChainCallDTO, SubmitCallDTO } from "./dtos";
 import { CreateTokenClassDto } from "./token";
 
+function allocationIdentity(allocation: Allocation): string {
+  return `${allocation?.owner ?? ""}:${allocation?.name ?? ""}`;
+}
+
 export class Allocation {
   @IsString()
   name: string;
@@ -97,7 +101,7 @@ export class VestingToken extends ChainObject {
   @ValidateNested({ each: true })
   @Type(() => Allocation)
   @ArrayMinSize(1)
-  @ArrayUnique()
+  @ArrayUnique(allocationIdentity)
   allocations: Array<Allocation>;
 }
 
@@ -161,6 +165,6 @@ export class CreateVestingTokenDto extends SubmitCallDTO {
   @ValidateNested({ each: true })
   @Type(() => Allocation)
   @ArrayMinSize(1)
-  @ArrayUnique()
+  @ArrayUnique(allocationIdentity)
   allocations: Array<Allocation>;
 }
