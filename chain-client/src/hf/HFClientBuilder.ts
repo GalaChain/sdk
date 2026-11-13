@@ -45,10 +45,10 @@ export class HFClientBuilder extends ChainClientBuilder {
       isNonEmptyObject(connectionProfile.orderers) && isNonEmptyObject(connectionProfile.channels)
     );
 
-    // if peer urls contain localhost, then asLocalhost = true
+    // if peer urls resolve to a loopback address, then asLocalhost = true
     const peers = connectionProfile.peers as Record<string, { url: string }>;
     const peerUrls = Object.values(peers).map((peer) => peer.url);
-    const localhostUrls = peerUrls.filter((url) => url.includes("//localhost:"));
+    const localhostUrls = peerUrls.filter((url) => isLoopbackUrl(url));
 
     if (localhostUrls.length > 0 && localhostUrls.length !== peerUrls.length) {
       throw new Error("Cannot mix localhost and non-localhost peer urls");
@@ -107,6 +107,17 @@ export async function loadGatewayContract(
 
 function isNonEmptyObject(obj: unknown): boolean {
   return typeof obj === "object" && obj !== null && Object.keys(obj).length > 0;
+}
+
+function isLoopbackUrl(url: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+
+  return hostname === "localhost" || hostname === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 }
 
 function normalizeOrgPeers(connectionProfile: Record<string, unknown>): void {

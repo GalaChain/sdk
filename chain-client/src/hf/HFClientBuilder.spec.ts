@@ -50,6 +50,18 @@ describe("Fabric gateway connection options", () => {
     connect.mockClear();
   });
 
+  it("recognizes numeric loopback peer urls as localhost", () => {
+    // Given
+    const profile = connectionProfile();
+    (profile.peers as Record<string, { url: string }>).peer0.url = "grpcs://127.0.0.1:7051";
+
+    // When
+    const builder = new HFClientBuilder("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(builder.asLocalhost).toBe(true);
+  });
+
   it("passes the wallet label instead of the resolved identity object", async () => {
     // Given
     const builder = new HFClientBuilder("Org1MSP", "admin", "pw", connectionProfile());
