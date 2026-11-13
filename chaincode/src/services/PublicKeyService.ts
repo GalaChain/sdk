@@ -333,7 +333,7 @@ export class PublicKeyService {
 
   public static async updatePublicKey(
     ctx: GalaChainContext,
-    dto: { publicKey: string; publicKeySignature?: string }
+    dto: { publicKey: string; userAlias: UserAlias; publicKeySignature?: string }
   ): Promise<void> {
     const userAlias = ctx.callingUser;
     const newPublicKey = dto.publicKey;
@@ -344,6 +344,12 @@ export class PublicKeyService {
         `Expected exactly 1 signed by key for user ${userAlias}, ` +
         `but was signed by: ${ctx.callingUserSignedBy.join(", ")}`;
       throw new UnauthorizedError(msg);
+    }
+
+    if (dto.userAlias !== userAlias) {
+      throw new UnauthorizedError(
+        `New key proof is for user ${dto.userAlias}, but the calling user is ${userAlias}`
+      );
     }
 
     if (newPublicKeySignature === undefined) {

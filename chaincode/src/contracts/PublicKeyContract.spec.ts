@@ -404,7 +404,10 @@ describe("UpdatePublicKey", () => {
       "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
     expect(newPublicKey).not.toEqual(user.publicKey);
 
-    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey });
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
     const signedUpdateDto = updateDto
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .withPublicKeySignedBy(newPrivateKey)
@@ -431,6 +434,37 @@ describe("UpdatePublicKey", () => {
     expect(verifyResponse).toEqual(transactionSuccess());
   });
 
+  it("should reject update public key when the new-key proof names a different user", async () => {
+    // Given
+    const { chaincode, user } = await setup();
+    const otherUser = await createRegisteredUser(chaincode);
+    const newPrivateKey = "62fa12aaf85829fab618755747a7f75c256bfc5ceab2cc24c668c55f1985cfad";
+    const newPublicKey =
+      "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
+
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: otherUser.alias
+    });
+    const signedUpdateDto = updateDto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newPrivateKey)
+      .signed(user.privateKey);
+
+    // When
+    const updateResponse = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedUpdateDto);
+
+    // Then
+    expect(updateResponse).toEqual(transactionErrorKey("UNAUTHORIZED"));
+
+    // Old key is still there
+    expect(await getPublicKey(chaincode, user.alias)).toEqual(
+      transactionSuccess({
+        publicKey: PublicKeyService.normalizePublicKey(user.publicKey)
+      })
+    );
+  });
+
   it("should reject update public key with missing or invalid public key signature", async () => {
     // Given
     const { chaincode, user } = await setup();
@@ -438,14 +472,20 @@ describe("UpdatePublicKey", () => {
       "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
     expect(newPublicKey).not.toEqual(user.publicKey);
 
-    const updateDto1 = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey });
+    const updateDto1 = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
     const signedUpdateDto1 = updateDto1
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .signed(user.privateKey);
     expect(signedUpdateDto1.publicKeySignature).toBeUndefined();
 
     // public key signature is signed by old private key — new uniqueKey, first attempt consumed its key
-    const updateDto2 = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey });
+    const updateDto2 = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
     const signedUpdateDto2 = updateDto2
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .withPublicKeySignedBy(user.privateKey)
@@ -482,7 +522,10 @@ describe("UpdatePublicKey", () => {
       "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
     expect(newPublicKey).not.toEqual(user.publicKey);
 
-    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey });
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
     const signedUpdateDto = updateDto
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .withPublicKeySignedBy(newPrivateKey)
@@ -533,7 +576,10 @@ describe("UpdatePublicKey", () => {
     // the old GCUP-key is marked as invalidated.
 
     // Given
-    const updateDto2 = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: oldPublicKey });
+    const updateDto2 = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: oldPublicKey,
+      userAlias: user.alias
+    });
     const signedUpdateDto2 = updateDto2
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .withPublicKeySignedBy(oldPrivateKey)
@@ -551,7 +597,10 @@ describe("UpdatePublicKey", () => {
 
     // Given
     const randomKeyPair = signatures.genKeyPair();
-    const updateDto3 = await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: randomKeyPair.publicKey });
+    const updateDto3 = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: randomKeyPair.publicKey,
+      userAlias: "client|invalidated" as UserAlias
+    });
     const signedUpdateDto3 = updateDto3
       .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
       .signed(oldPrivateKey);

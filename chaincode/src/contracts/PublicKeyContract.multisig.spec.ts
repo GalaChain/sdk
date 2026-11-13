@@ -549,6 +549,7 @@ describe("PublicKeyContract Multisignature", () => {
       const dto = (
         await createValidSubmitDTO(UpdatePublicKeyDto, {
           publicKey: newKey.publicKey,
+          userAlias: alias,
           signerAddress: alias,
           dtoOperation: "asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey"
         })

@@ -758,6 +758,14 @@ export class UpdatePublicKeyDto extends SubmitCallDTO {
 
   @JSONSchema({
     description:
+      "Alias of the user whose key is being rotated. Must match the calling user. " +
+      "Included so the new-key proof commits to this account and not just to the new key material."
+  })
+  @IsUserAlias()
+  userAlias: UserAlias;
+
+  @JSONSchema({
+    description:
       "Signature from the new public key. " +
       "The signature should be created over the same data as the main signature of this DTO, " +
       "but the `signature` and `multisig` fields should be empty. " +
