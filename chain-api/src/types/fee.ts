@@ -591,6 +591,44 @@ export class FeeBalanceSettlementDto extends ChainCallDTO {
   owner?: UserRef;
 }
 
+function RequireIncreasingFeeAccelerationRate() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "requireIncreasingFeeAccelerationRate",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (!(value instanceof BigNumber)) {
+            return true;
+          }
+
+          const rateType = (args.object as FeeCodeDefinitionDto).feeAccelerationRateType;
+
+          if (rateType === FeeAccelerationRateType.Multiplicative) {
+            return value.isGreaterThan(0);
+          }
+
+          if (rateType === FeeAccelerationRateType.Exponential) {
+            return value.isGreaterThanOrEqualTo(1);
+          }
+
+          return true;
+        },
+        defaultMessage(args: ValidationArguments) {
+          const rateType = (args.object as FeeCodeDefinitionDto).feeAccelerationRateType;
+
+          if (rateType === FeeAccelerationRateType.Multiplicative) {
+            return "feeAccelerationRate must be greater than 0 for Multiplicative fee acceleration, otherwise charges never increase with usage";
+          }
+
+          return "feeAccelerationRate must be at least 1 for Exponential fee acceleration, otherwise charges decrease with usage";
+        }
+      }
+    });
+  };
+}
+
 @JSONSchema({
   description: "Define a Fee Rate Schedule for a Fee Code."
 })
@@ -636,6 +674,7 @@ export class FeeCodeDefinitionDto extends SubmitCallDTO {
   @IsNotEmpty()
   @BigNumberIsNotNegative()
   @BigNumberProperty()
+  @RequireIncreasingFeeAccelerationRate()
   public feeAccelerationRate: BigNumber;
 
   @JSONSchema({
