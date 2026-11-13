@@ -15,6 +15,7 @@
 import {
   TokenBalance,
   TokenInstanceQuantity,
+  TokenSwapFill,
   TokenSwapRequest,
   TokenSwapRequestInstanceWanted
 } from "@gala-chain/api";
@@ -119,6 +120,67 @@ describe("batch swap records", () => {
     });
 
     expect(first.getCompositeKey()).not.toEqual(second.getCompositeKey());
+    expect(second.fillOrdinal).toEqual("1");
+  });
+
+  it("stores a fill under a distinct key when an earlier transaction already committed one at the same millisecond", async () => {
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const swap = plainToInstance(TokenSwapRequest, {
+      created: 1,
+      txid: "test-tx-id",
+      offered: [leg(currencyInstanceKey, "1")],
+      wanted: [leg(currencyInstanceKey, "1")],
+      offeredBy: users.testUser1.identityKey,
+      offeredTo: users.testUser2.identityKey,
+      fillIds: [],
+      uses: new BigNumber("2"),
+      usesSpent: new BigNumber("0"),
+      expires: 0
+    });
+    swap.swapRequestId = swap.getCompositeKey();
+
+    const offeredBalance = plainToInstance(TokenBalance, {
+      ...currency.tokenBalance(),
+      lockedHolds: [
+        {
+          createdBy: users.testUser1.identityKey,
+          instanceId: currencyInstanceKey.instance,
+          quantity: new BigNumber("1"),
+          name: swap.swapRequestId,
+          created: 1,
+          expires: 0
+        }
+      ]
+    });
+    const wantedBalance = plainToInstance(TokenBalance, {
+      ...currency.tokenBalance(),
+      owner: users.testUser2.identityKey,
+      quantity: new BigNumber("1"),
+      lockedHolds: []
+    });
+
+    const f = fixture(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), swap, offeredBalance, wantedBalance);
+    const { ctx } = f;
+
+    // Given: a fill already committed by an earlier transaction, at the same millisecond
+    // this transaction will use, occupying the first (unsuffixed) fill key.
+    const earlierFill = plainToInstance(TokenSwapFill, {
+      swapRequestId: swap.swapRequestId,
+      filledBy: users.testUser2.identityKey,
+      created: ctx.txUnixTime,
+      uses: new BigNumber("1")
+    });
+    f.savedState(earlierFill);
+
+    const second = await fillTokenSwap(ctx, {
+      swapRequestId: swap.swapRequestId,
+      filledBy: users.testUser2.identityKey,
+      uses: new BigNumber("1")
+    });
+
+    expect(second.getCompositeKey()).not.toEqual(earlierFill.getCompositeKey());
     expect(second.fillOrdinal).toEqual("1");
   });
 
