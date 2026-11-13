@@ -460,6 +460,38 @@ describe("GalaContract.DryRun", () => {
     });
   });
 
+  it("should discard attempted business writes on a failed simulated method, keeping only the replay reservation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = await createValidDTO(KVDto, { key: "test-key-1", value: "robot", uniqueKey: "dry-run-uk" });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "ReturnErrorAfterPutState",
+      callerPublicKey,
+      dto: instanceToPlain(dto) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual({
+      Status: GalaChainResponseType.Success,
+      Data: {
+        response: transactionErrorMessageContains("Some error returned after put"),
+        reads: {
+          [callerProfileKey]: "",
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: "",
+          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: "",
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: ""
+        },
+        writes: {
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
+        },
+        deletes: {}
+      }
+    });
+  });
+
   it("should return error response on method not found", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

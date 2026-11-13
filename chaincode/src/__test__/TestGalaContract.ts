@@ -195,6 +195,17 @@ export default class TestGalaContract extends GalaContract {
     return GalaChainResponse.Error(new NotImplementedError("Some error returned after external call"));
   }
 
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async ReturnErrorAfterPutState(ctx: GalaChainContext, dto: KVDto): Promise<GalaChainResponse<void>> {
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+    return GalaChainResponse.Error(new NotImplementedError("Some error returned after put"));
+  }
+
   @Transaction()
   public async Put(ctx: GalaChainContext, key: string, value: string): Promise<GalaChainResponse<void>> {
     return GalaChainResponse.Success(await ctx.stub.putState(key, Buffer.from(value)));

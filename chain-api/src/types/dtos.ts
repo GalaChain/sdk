@@ -637,6 +637,10 @@ export class DryRunResultDto extends ChainCallDTO {
    * with a valid signature. See the Hyperledger Fabric documentation on
    * [Valid Transactions](https://hyperledger-fabric.readthedocs.io/en/release-2.5/smartcontract/smartcontract.html#valid-transactions)
    * for more details on the importantce of Read/Write sets.
+   *
+   * When `response` is an error, this only lists the replay reservation writes that a
+   * real failed transaction would still keep, not the business writes that were
+   * attempted and would be discarded.
    */
   @IsNotEmpty()
   @IsObject()
@@ -661,6 +665,9 @@ export class DryRunResultDto extends ChainCallDTO {
    * valid signature. See the Hyperledger Fabric documentation on
    * [Valid Transactions](https://hyperledger-fabric.readthedocs.io/en/release-2.5/smartcontract/smartcontract.html#valid-transactions)
    * for more details on the importantce of Read/Write sets.
+   *
+   * When `response` is an error, this is empty, since a real failed transaction
+   * discards its deletes along with its business writes.
    */
   @IsNotEmpty()
   @IsObject()

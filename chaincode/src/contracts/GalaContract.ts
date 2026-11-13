@@ -313,11 +313,19 @@ export abstract class GalaContract extends Contract {
 
     const gcStub = ctx.stub as unknown as GalaChainStub;
 
+    // A failed simulated method keeps only the replay reservations that a real failed
+    // transaction would keep (see afterTransaction's Error branch); its business writes
+    // and deletes are discarded, so report the same effective set here.
+    const effectiveWrites = GalaChainResponse.isError(response)
+      ? UniqueTransactionService.pickUniqueTransactionWrites(gcStub.getWrites())
+      : gcStub.getWrites();
+    const effectiveDeletes = GalaChainResponse.isError(response) ? {} : gcStub.getDeletes();
+
     return await createValidDTO(DryRunResultDto, {
       response,
-      writes: Object.fromEntries(Object.entries(gcStub.getWrites()).map(([k, v]) => [k, v.toString()])),
+      writes: Object.fromEntries(Object.entries(effectiveWrites).map(([k, v]) => [k, v.toString()])),
       reads: Object.fromEntries(Object.entries(gcStub.getReads()).map(([k, v]) => [k, v.toString()])),
-      deletes: gcStub.getDeletes()
+      deletes: effectiveDeletes
     });
   }
 
