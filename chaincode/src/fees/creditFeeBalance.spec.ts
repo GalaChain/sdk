@@ -254,6 +254,71 @@ describe("creditFeeBalance", () => {
     expect(replay.Message).toContain(authDto.uniqueKey);
   });
 
+  it("credits independent authorizations that share a caller-local key", async () => {
+    // Given two separate authorities that each sign an authorization with the same key
+    const authorizedFeeQuantity = new BigNumber("100");
+    const alice = randomUser("client|alice-authority", [UserRole.CURATOR]);
+    const bob = randomUser("client|bob-authority", [UserRole.CURATOR]);
+
+    const buildAuth = async (user: typeof alice) => {
+      const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+        authority: user.identityKey,
+        quantity: authorizedFeeQuantity,
+        signerPublicKey: user.publicKey,
+        uniqueKey: "shared-authorization-key"
+      });
+      authDto.sign(user.privateKey, true);
+      return authDto;
+    };
+
+    const buildPublicKey = (user: typeof alice) => {
+      const pk = new TestPublicKey();
+      pk.publicKey = user.publicKey;
+      pk.userId = user.identityKey;
+      return pk;
+    };
+
+    const aliceAuth = await buildAuth(alice);
+    const bobAuth = await buildAuth(bob);
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(alice, bob)
+      .savedState(buildPublicKey(alice), buildPublicKey(bob));
+
+    const buildVerification = async (
+      user: typeof alice,
+      auth: FeeAuthorizationDto,
+      feeKey: string,
+      outerKey: string
+    ) =>
+      createValidSubmitDTO(FeeVerificationDto, {
+        authorization: auth.serialize(),
+        authority: user.identityKey,
+        created: 1,
+        txId: "tx-1",
+        quantity: authorizedFeeQuantity,
+        feeAuthorizationKey: feeKey,
+        uniqueKey: outerKey
+      })
+        .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+        .signed(user.privateKey);
+
+    // When both authorities credit their fee under the same signed key
+    const aliceResponse = (await contract.CreditFeeBalance(
+      ctx,
+      await buildVerification(alice, aliceAuth, "alice-reference", "credit-alice")
+    )) as { Status: GalaChainResponseType };
+    const bobResponse = (await contract.CreditFeeBalance(
+      ctx,
+      await buildVerification(bob, bobAuth, "bob-reference", "credit-bob")
+    )) as { Status: GalaChainResponseType };
+
+    // Then both succeed because the reservation is scoped to each authority
+    expect(aliceResponse.Status).toEqual(GalaChainResponseType.Success);
+    expect(bobResponse.Status).toEqual(GalaChainResponseType.Success);
+  });
+
   it("should require a unique key when setting fee properties", async () => {
     const properties = {
       collection: "GALA",

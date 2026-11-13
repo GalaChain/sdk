@@ -84,16 +84,26 @@ export async function creditFeeBalance(
     throw new ValidationFailedError("Fee authorization is missing its unique key.");
   }
 
-  // The caller-supplied key and the key inside the signed authorization are both consumed.
-  // They are flagged to roll back with the credit, so a failed outer transaction does not
-  // keep them while discarding the pending-balance increase they back.
+  // The signed proof key and the burn-reference key are reserved under the authorizing
+  // identity and kept in distinct roles, so independent authorizations that happen to
+  // share a caller-local key, or a proof key that equals another reference key, do not
+  // collide. The scoped records still reject a genuine duplicate of the same proof or
+  // reference, and the pre-scoping single-part records stay blocking.
+  const proofReplayKey = `fee-authorization-proof|${authorizedBy}|${signedKey}`;
+  const referenceReplayKey = `fee-authorization-reference|${authorizedBy}|${feeAuthorizationKey}`;
+
+  await UniqueTransactionService.ensureUniqueKeyNotConsumed(ctx, signedKey);
   if (signedKey !== feeAuthorizationKey) {
-    await UniqueTransactionService.ensureUniqueTransaction(ctx, signedKey, {
-      global: true,
-      rollbackWithEffect: true
-    });
+    await UniqueTransactionService.ensureUniqueKeyNotConsumed(ctx, feeAuthorizationKey);
   }
-  await UniqueTransactionService.ensureUniqueTransaction(ctx, feeAuthorizationKey, {
+
+  // Both keys are flagged to roll back with the credit, so a failed outer transaction does
+  // not keep them while discarding the pending-balance increase they back.
+  await UniqueTransactionService.ensureUniqueTransaction(ctx, proofReplayKey, {
+    global: true,
+    rollbackWithEffect: true
+  });
+  await UniqueTransactionService.ensureUniqueTransaction(ctx, referenceReplayKey, {
     global: true,
     rollbackWithEffect: true
   });

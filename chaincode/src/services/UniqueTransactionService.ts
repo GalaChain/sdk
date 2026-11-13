@@ -23,6 +23,12 @@ import { UniqueTransactionConflictError } from "./UniqueTransactionError";
 export class UniqueTransactionService {
   private static UT_INDEX_KEY = UniqueTransaction.INDEX_KEY;
 
+  // Scope under which global (caller-independent) records are kept. It is not a
+  // valid user alias, so it can never equal a caller-scoped replay scope, which
+  // keeps global records out of the single-part namespace that caller-scoped
+  // checks read as a compatibility fallback.
+  private static GLOBAL_SCOPE = "global";
+
   // A signer's Ethereum address stays the same when its identity is registered
   // or its key is rotated, while the application alias does not. Scope replay
   // records by the address when one is known so those transitions cannot move
@@ -97,20 +103,44 @@ export class UniqueTransactionService {
   ): Promise<void> {
     const global = options?.global === true;
     const rollbackWithEffect = options?.rollbackWithEffect === true;
-    const caller = global ? undefined : UniqueTransactionService.replayCaller(ctx);
-    const parts = global ? [uniqueKey] : [caller as string, uniqueKey];
-    await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, parts);
-    if (!global) {
-      // The same signer under a different scope, such as an alias recorded
-      // before its address became the scope, must still conflict.
-      const alias = UniqueTransactionService.replayAlias(ctx);
-      if (alias !== undefined && alias !== caller) {
-        await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [alias, uniqueKey]);
-      }
-      // A key consumed before caller scope still lives under the old single-part record.
+    if (global) {
+      // Keep global records in their own scope so a committed global key is not
+      // read as a single-part compatibility record and does not reject an
+      // unrelated caller-scoped use of the same key.
+      await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [
+        UniqueTransactionService.GLOBAL_SCOPE,
+        uniqueKey
+      ]);
+      // A global key consumed before this scope still lives under the old single-part record.
       await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
+      await UniqueTransactionService.putUniqueTransaction(
+        ctx,
+        uniqueKey,
+        UniqueTransactionService.GLOBAL_SCOPE,
+        rollbackWithEffect
+      );
+      return;
     }
+    const caller = UniqueTransactionService.replayCaller(ctx);
+    await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [caller, uniqueKey]);
+    // The same signer under a different scope, such as an alias recorded
+    // before its address became the scope, must still conflict.
+    const alias = UniqueTransactionService.replayAlias(ctx);
+    if (alias !== undefined && alias !== caller) {
+      await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [alias, uniqueKey]);
+    }
+    // A key consumed before caller scope still lives under the old single-part record.
+    await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
     await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, caller, rollbackWithEffect);
+  }
+
+  /**
+   * Reject a key that was already consumed under the single-part record used
+   * before caller or role scoping existed, without reserving it again. Lets a
+   * caller adopt a scoped key while still honouring pre-scoping reservations.
+   */
+  public static async ensureUniqueKeyNotConsumed(ctx: GalaChainContext, uniqueKey: string): Promise<void> {
+    await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
   }
 
   public static isUniqueTransactionKey(key: string): boolean {

@@ -172,6 +172,51 @@ describe("UniqueTransactionService", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("does not let a global key block a later caller-scoped use of the same key", async () => {
+    // Given a key already consumed as a global record
+    const ethAddress = users.testUser1.ethAddress;
+    const { ctx } = fixture(TestGalaContract).callingUser({
+      alias: "client|alice" as UserAlias,
+      ethAddress,
+      roles: users.testUser1.roles
+    });
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, "shared-global", { global: true });
+
+    // When & Then a caller-scoped use of the same key is still allowed
+    await expect(
+      UniqueTransactionService.ensureUniqueTransaction(ctx, "shared-global")
+    ).resolves.toBeUndefined();
+  });
+
+  it("still rejects a repeated global use of the same key", async () => {
+    // Given a key already consumed as a global record
+    const { ctx } = fixture(TestGalaContract).callingUser({
+      alias: "client|alice" as UserAlias,
+      ethAddress: users.testUser1.ethAddress,
+      roles: users.testUser1.roles
+    });
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, "repeat-global", { global: true });
+
+    // When & Then a second global use conflicts
+    await expect(
+      UniqueTransactionService.ensureUniqueTransaction(ctx, "repeat-global", { global: true })
+    ).rejects.toThrow(UniqueTransactionConflictError);
+  });
+
+  it("rejects a global key already stored as a legacy single-part record", async () => {
+    // Given a key consumed before scoping, stored without a caller
+    const legacy = new UniqueTransaction();
+    legacy.uniqueKey = "global-legacy-uk";
+    legacy.created = 1;
+    legacy.transactionId = "old-tx";
+    const { ctx } = fixture(TestGalaContract).savedState(legacy);
+
+    // When & Then a global use of the same key still conflicts
+    await expect(
+      UniqueTransactionService.ensureUniqueTransaction(ctx, "global-legacy-uk", { global: true })
+    ).rejects.toThrow(UniqueTransactionConflictError);
+  });
+
   it("rejects a key already stored without a caller", async () => {
     const legacy = new UniqueTransaction();
     legacy.uniqueKey = "legacy-uk";
