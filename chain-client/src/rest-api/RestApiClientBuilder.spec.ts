@@ -93,6 +93,31 @@ describe("chain REST client", () => {
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
   });
 
+  it("rediscovers contract metadata for a published scope after an explicit refresh", async () => {
+    // Given a builder whose contract metadata has already been published
+    const url = "https://refresh-scope.example";
+    jest
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({
+        data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+      })
+      .mockResolvedValue({
+        data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: true }] } }
+      });
+
+    const builder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+    await builder.forContract(contract).evaluateTransaction("Ping");
+    await expect(builder.forContract(contract).submitTransaction("Ping")).rejects.toThrow(/read-only/);
+
+    // When the gateway's metadata changes and the builder scope is refreshed
+    await builder.refreshContractApis();
+
+    // Then a new client for the same scope resolves methods against the refreshed metadata
+    const refreshed = builder.forContract(contract);
+    await expect(refreshed.submitTransaction("Ping")).resolves.toBeDefined();
+    await expect(refreshed.evaluateTransaction("Ping")).rejects.toThrow(/not read-only/);
+  });
+
   it("aborts discovery when an initialization waiter times out", async () => {
     jest.useFakeTimers();
     const url = "https://slow-init.example";

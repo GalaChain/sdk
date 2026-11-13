@@ -50,6 +50,7 @@ export class GlobalRestApiConfig {
   private isRestApiInitializedAndHealthy: Record<string, RestApiStatus | Error> = {};
   private initialization: Record<string, RestApiInitialization> = {};
   private contractApis: Record<string, ContractApiValue> = {};
+  private contractApiKeysByScope: Record<string, Set<string>> = {};
   private authorizedFabloRest: Record<string, string> = {};
   private usesFabloRestByUrl: Record<string, boolean> = {};
   private publishedBuilderScopes = new Set<string>();
@@ -134,6 +135,13 @@ export class GlobalRestApiConfig {
       scope
     );
     this.contractApis[key] = { contractPath: params.contractPath, api: params.api };
+
+    let keysForScope = this.contractApiKeysByScope[scope];
+    if (!keysForScope) {
+      keysForScope = new Set<string>();
+      this.contractApiKeysByScope[scope] = keysForScope;
+    }
+    keysForScope.add(key);
   }
 
   public getContractApi(restApiUrl: string, params: ContractConfig, scope = "") {
@@ -176,6 +184,18 @@ export class GlobalRestApiConfig {
 
   public markBuilderScopePublished(scope: string) {
     this.publishedBuilderScopes.add(scope);
+  }
+
+  public invalidateBuilderScope(scope: string) {
+    this.publishedBuilderScopes.delete(scope);
+
+    const keysForScope = this.contractApiKeysByScope[scope];
+    if (keysForScope) {
+      for (const key of keysForScope) {
+        delete this.contractApis[key];
+      }
+      delete this.contractApiKeysByScope[scope];
+    }
   }
 }
 

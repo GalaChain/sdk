@@ -82,6 +82,12 @@ export class RestApiClientBuilder extends ChainClientBuilder {
     });
   }
 
+  public async refreshContractApis(): Promise<void> {
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    globalRestApiConfig.invalidateBuilderScope(scope);
+    await this.publishBuilderApis();
+  }
+
   public forContract(config: ContractConfig): ChainClient {
     const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
     return new AsyncProxyClient(
