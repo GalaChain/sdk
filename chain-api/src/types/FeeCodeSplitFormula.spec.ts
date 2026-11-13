@@ -63,18 +63,10 @@ test("calculateAmounts() method calculates correct amounts and respects TokenCla
   expect(simpleBurnQuantity.toNumber()).toBe(expectedSimpleBurnQuantity.toNumber());
   expect(simpleTransferQuantity).toEqual(expectedSimpleFeeSplit);
 
-  const expectedDecimalTransferQuantity = decimalFee
-    .times(transferDetails.transferPercentage)
-    .decimalPlaces(tokenClassDecimalPlaces);
-
-  const expectedDecimalBurnQuantity = decimalFee
-    .decimalPlaces(tokenClassDecimalPlaces)
-    .minus(expectedDecimalTransferQuantity);
-
-  // illustrate rounding error introduced when simply multiplying the total fee
-  // by all the defined percentages
-  const roundedDecimalQuantity = decimalFee.times(0.9).decimalPlaces(tokenClassDecimalPlaces);
-  const roundedSum = roundedDecimalQuantity.plus(expectedDecimalTransferQuantity);
+  // Both shares land exactly on a half-unit (burn 282743338.5, transfer 31415926.5 at 8
+  // decimals), so the single leftover unit goes to whichever share is listed first (burn).
+  const expectedDecimalBurnQuantity = new BigNumber("2.82743339");
+  const expectedDecimalTransferQuantity = new BigNumber("0.31415926");
 
   const expectedDecimalFeeSplit = plainToInstance(FeeCodeTransferQuantity, {
     transferToUser: "client|test-user",
@@ -88,8 +80,6 @@ test("calculateAmounts() method calculates correct amounts and respects TokenCla
   );
 
   expect(decimalTransferQuantity).toEqual(expectedDecimalFeeSplit);
-
-  expect(roundedSum.toNumber()).toBeGreaterThan(decimalFee.decimalPlaces(8).toNumber());
 });
 
 test("calculateAmounts() supports multiple transfer identities", async () => {
@@ -222,6 +212,71 @@ test("calculateAmounts() does not assign a negative burn when rounded transfers 
 
   expect(burnQuantity.isNegative()).toBe(false);
   expect(burnQuantity.plus(transferSum).toFixed()).toBe(new BigNumber("0.02").toFixed());
+});
+
+test("calculateAmounts() gives burn its fair remainder share instead of only the leftover", () => {
+  // Given
+  const transferPercentages = [0.26, 0.26, 0.26].map((transferPercentage, index) =>
+    plainToInstance(FeeCodeTransferPercentage, {
+      transferToUser: `client|pool-${index}`,
+      transferPercentage
+    })
+  );
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0.22,
+    transferPercentages
+  });
+
+  // When
+  const [burnQuantity, transfers] = splitFormula.calculateAmounts(new BigNumber("0.06"), 2);
+
+  // Then
+  // Exact shares are burn 0.0132, transfers 0.0156 each. Burn's remainder (0.32 of a unit)
+  // is smaller than the transfers' (0.56 each), so the two leftover units go to the first
+  // two transfers rather than to burn, which still receives a positive amount.
+  expect(burnQuantity.toFixed()).toBe("0.01");
+  expect(transfers.map((t) => t.transferQuantity.toFixed())).toEqual(["0.02", "0.02", "0.01"]);
+
+  const total = transfers.reduce((sum, t) => sum.plus(t.transferQuantity), burnQuantity);
+  expect(total.toFixed()).toBe("0.06");
+});
+
+test("calculateAmounts() spreads a small fee's leftover units across equal recipients", () => {
+  // Given
+  const transferPercentages = Array.from({ length: 10 }, (_, index) =>
+    plainToInstance(FeeCodeTransferPercentage, {
+      transferToUser: `client|pool-${index}`,
+      transferPercentage: 0.1
+    })
+  );
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0,
+    transferPercentages
+  });
+
+  // When
+  const [burnQuantity, transfers] = splitFormula.calculateAmounts(new BigNumber("0.02"), 2);
+
+  // Then
+  // Each recipient's exact share (0.002) ties at the same fractional remainder, so the two
+  // leftover units are spread across the first two recipients instead of all going to the last.
+  expect(burnQuantity.toFixed()).toBe("0");
+  expect(transfers.map((t) => t.transferQuantity.toFixed())).toEqual([
+    "0.01",
+    "0.01",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0",
+    "0"
+  ]);
 });
 
 test("calculateAmounts() rejects a fee with more decimals than the token supports", () => {

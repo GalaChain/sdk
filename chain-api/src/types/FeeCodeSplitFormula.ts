@@ -100,35 +100,51 @@ export class FeeCodeSplitFormula extends ChainObject {
       );
     }
 
-    let remainingFeeQuantity = totalFeeQuantity.decimalPlaces(tokenDecimals);
+    // Largest-remainder apportionment: give burn and every recipient their floored share of
+    // the total token units first, then hand out the leftover units one at a time to the
+    // shares with the largest fractional remainder. This keeps the split proportional to the
+    // configured percentages regardless of recipient order, instead of letting whichever share
+    // is processed first keep its rounding gain at the expense of whichever is processed last.
+    const smallestUnit = new BigNumber(10).pow(-tokenDecimals);
+    const totalUnits = totalFeeQuantity.decimalPlaces(tokenDecimals).dividedBy(smallestUnit);
+
+    const shares = [burnPercentage, ...transferPercentages.map((t) => t.transferPercentage)].map(
+      (percentage) => {
+        const exactUnits = totalUnits.times(percentage);
+        const flooredUnits = exactUnits.decimalPlaces(0, BigNumber.ROUND_DOWN);
+        return { units: flooredUnits, remainder: exactUnits.minus(flooredUnits) };
+      }
+    );
+
+    let leftoverUnits = totalUnits.minus(
+      shares.reduce((sum, share) => sum.plus(share.units), new BigNumber(0))
+    );
+
+    const distributionOrder = shares
+      .map((_, index) => index)
+      .sort((a, b) => shares[b].remainder.comparedTo(shares[a].remainder) || a - b);
+
+    for (const index of distributionOrder) {
+      if (!leftoverUnits.isGreaterThan(0)) {
+        break;
+      }
+      shares[index].units = shares[index].units.plus(1);
+      leftoverUnits = leftoverUnits.minus(1);
+    }
+
+    const [burnShare, ...transferShares] = shares;
 
     for (let i = 0; i < transferPercentages.length; i++) {
-      let amount: BigNumber;
-      if (burnPercentage === 0 && i + 1 === transferPercentages.length) {
-        // last one, assign remainder, avoid roundings errors from multiplication
-        amount = remainingFeeQuantity;
-      } else {
-        amount = totalFeeQuantity
-          .times(transferPercentages[i].transferPercentage)
-          .decimalPlaces(tokenDecimals);
-
-        if (amount.isGreaterThan(remainingFeeQuantity)) {
-          amount = remainingFeeQuantity;
-        }
-      }
-
-      remainingFeeQuantity = remainingFeeQuantity.minus(amount);
-
       const transferQuantity = plainToInstance(FeeCodeTransferQuantity, {
         transferToUser: transferPercentages[i].transferToUser,
         transferPercentage: transferPercentages[i].transferPercentage,
-        transferQuantity: amount
+        transferQuantity: transferShares[i].units.times(smallestUnit)
       });
 
       transferQuantities.push(transferQuantity);
     }
 
-    const burnQuantity = remainingFeeQuantity;
+    const burnQuantity = burnShare.units.times(smallestUnit);
 
     return [burnQuantity, transferQuantities];
   }
