@@ -15,7 +15,13 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
-import { FetchAllowancesDto, RefreshAllowancesDto } from "./allowance";
+import {
+  DeleteAllowancesDto,
+  FetchAllowancesDto,
+  FetchAllowancesLegacyDto,
+  FullAllowanceCheckDto,
+  RefreshAllowancesDto
+} from "./allowance";
 
 const allowanceKey = {
   grantedTo: "client|user1",
@@ -103,5 +109,82 @@ describe("FetchAllowancesDto", () => {
 
     // Then
     expect(errors).toEqual([]);
+  });
+});
+
+const prefixProps = ["collection", "category", "type", "additionalKey", "instance"];
+
+describe("FetchAllowancesLegacyDto", () => {
+  it("rejects an empty string category even when collection is missing", async () => {
+    // Given
+    const dto = plainToInstance(FetchAllowancesLegacyDto, { grantedTo: "client|user1", category: "" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "category")).toBe(true);
+    expect(errors.some((e) => e.property === "collection")).toBe(true);
+  });
+
+  it("does not flag a valid collection-only prefix", async () => {
+    // Given
+    const dto = plainToInstance(FetchAllowancesLegacyDto, { grantedTo: "client|user1", collection: "CC" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => prefixProps.includes(e.property))).toBe(false);
+  });
+});
+
+describe("DeleteAllowancesDto", () => {
+  it("rejects an empty string category even when collection is missing", async () => {
+    // Given
+    const dto = plainToInstance(DeleteAllowancesDto, { grantedTo: "client|user1", category: "" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "category")).toBe(true);
+    expect(errors.some((e) => e.property === "collection")).toBe(true);
+  });
+
+  it("does not flag a valid collection-only prefix", async () => {
+    // Given
+    const dto = plainToInstance(DeleteAllowancesDto, { grantedTo: "client|user1", collection: "CC" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => prefixProps.includes(e.property))).toBe(false);
+  });
+});
+
+describe("FullAllowanceCheckDto", () => {
+  it("rejects an empty string category even when collection is missing", async () => {
+    // Given
+    const dto = plainToInstance(FullAllowanceCheckDto, { category: "" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "category")).toBe(true);
+    expect(errors.some((e) => e.property === "collection")).toBe(true);
+  });
+
+  it("does not flag a valid collection-only prefix", async () => {
+    // Given
+    const dto = plainToInstance(FullAllowanceCheckDto, { collection: "CC" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => prefixProps.includes(e.property))).toBe(false);
   });
 });

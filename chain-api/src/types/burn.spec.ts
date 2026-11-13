@@ -15,7 +15,7 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
-import { BurnTokensDto, FetchBurnsDto } from "./burn";
+import { BurnTokensDto, FetchBurnCountersWithPaginationDto, FetchBurnsDto } from "./burn";
 
 const tokenInstance = {
   collection: "CC",
@@ -92,5 +92,31 @@ describe("FetchBurnsDto", () => {
 
     // Then
     expect(errors).toHaveLength(0);
+  });
+});
+
+describe("FetchBurnCountersWithPaginationDto", () => {
+  it("rejects an empty string category even when collection is missing", async () => {
+    // Given
+    const dto = plainToInstance(FetchBurnCountersWithPaginationDto, { category: "" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "category")).toBe(true);
+    expect(errors.some((e) => e.property === "collection")).toBe(true);
+  });
+
+  it("does not flag a valid collection-only prefix", async () => {
+    // Given
+    const dto = plainToInstance(FetchBurnCountersWithPaginationDto, { collection: "CC" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    const prefixProps = ["collection", "category", "type", "additionalKey"];
+    expect(errors.some((e) => prefixProps.includes(e.property))).toBe(false);
   });
 });

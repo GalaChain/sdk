@@ -197,28 +197,28 @@ export class FetchBurnCountersWithPaginationDto extends ChainCallDTO {
   @JSONSchema({
     description: "Token collection. Optional, but required if category is provided."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, but required if type is provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, but required if additionalKey is provided."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
   @JSONSchema({
     description: "Token additionalKey. Optional, but required if instance is provided."
   })
-  @ValidateIf((o) => !!o.instance)
+  @ValidateIf((o) => o.additionalKey !== undefined)
   @IsNotEmpty()
   additionalKey?: string;
 
