@@ -12,12 +12,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { RangedChainObject, TokenMintRequest, UserAlias, asValidUserAlias } from "@gala-chain/api";
+import {
+  BatchMintTokenDto,
+  RangedChainObject,
+  TokenMintRequest,
+  UserAlias,
+  asValidUserAlias
+} from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { currency } from "../testdata";
+import { currency, nft } from "../testdata";
 import { GalaChainContext } from "../types";
 import { batchMintToken } from "./batchMintToken";
 import { fetchMintSupply } from "./fetchMintSupply";
@@ -64,5 +70,41 @@ describe("batchMintToken", () => {
 
     // Then
     expect(supply).toEqual(new BigNumber("2"));
+  });
+
+  it("should reject remaining mints once the aggregate write budget is exceeded", async () => {
+    // Given
+    const originalMaxAggregateWrites = BatchMintTokenDto.MAX_AGGREGATE_WRITES;
+    BatchMintTokenDto.MAX_AGGREGATE_WRITES = 3;
+
+    const alice = asValidUserAlias("client|alice");
+    const bob = asValidUserAlias("client|bob");
+    const nftClass = nft.tokenClass();
+    const tokenAllowance = nft.tokenMintAllowance();
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .callingUser(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const mintTo = (owner: UserAlias) => ({
+      tokenClassKey: nft.tokenClassKey(),
+      owner,
+      quantity: new BigNumber("2"),
+      authorizedOnBehalf: undefined
+    });
+
+    try {
+      // When
+      const result = batchMintToken(ctx, [mintTo(alice), mintTo(bob)]);
+
+      // Then
+      await expect(result).rejects.toThrow(
+        `Batch mint write budget of ${BatchMintTokenDto.MAX_AGGREGATE_WRITES} keys exceeded`
+      );
+    } finally {
+      BatchMintTokenDto.MAX_AGGREGATE_WRITES = originalMaxAggregateWrites;
+    }
   });
 });

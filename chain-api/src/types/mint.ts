@@ -136,6 +136,11 @@ export class MintTokenWithAllowanceDto extends SubmitCallDTO {
 export class BatchMintTokenDto extends SubmitCallDTO {
   static MAX_ARR_SIZE = 1000;
 
+  // Caps the total chain writes the batch can perform, independent of MAX_ARR_SIZE
+  // and MintTokenDto.MAX_NFT_MINT_SIZE, which bound each dimension separately but
+  // allow their product when combined.
+  static MAX_AGGREGATE_WRITES = 10_000;
+
   @JSONSchema({
     description: "DTOs of tokens to mint."
   })

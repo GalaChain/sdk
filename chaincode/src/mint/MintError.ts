@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  BatchMintTokenDto,
   ConflictError,
   DefaultError,
   MintTokenDto,
@@ -53,6 +54,16 @@ export class UseAllowancesFailedError extends DefaultError {
 export class BatchMintError extends DefaultError {
   constructor(errorMessages: string[]) {
     super(`No token was minted. Errors: ${errorMessages.join("; ")}.`, { errorMessages });
+  }
+}
+
+export class BatchMintWriteLimitExceededError extends ValidationFailedError {
+  constructor() {
+    super(
+      `Batch mint write budget of ${BatchMintTokenDto.MAX_AGGREGATE_WRITES} keys exceeded. ` +
+        `This operation can be repeated with a smaller batch.`,
+      { maxAggregateWrites: BatchMintTokenDto.MAX_AGGREGATE_WRITES }
+    );
   }
 }
 

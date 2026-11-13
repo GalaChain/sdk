@@ -12,11 +12,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { AuthorizedOnBehalf, TokenClassKey, TokenInstanceKey, UserAlias } from "@gala-chain/api";
+import {
+  AuthorizedOnBehalf,
+  BatchMintTokenDto,
+  TokenClassKey,
+  TokenInstanceKey,
+  UserAlias
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
-import { BatchMintError } from "./MintError";
+import { BatchMintError, BatchMintWriteLimitExceededError } from "./MintError";
 import { fetchMintSupply } from "./fetchMintSupply";
 import { mintToken } from "./mintToken";
 import { tokenClassGroupKey } from "./tokenClassGroupKey";
@@ -38,7 +44,7 @@ export async function batchMintToken(
 
   const opsByTokenClass: Record<string, indexedMintOperationsByTokenClass> = indexMintOperations(ctx, ops);
 
-  for (const indexKey in opsByTokenClass) {
+  tokenClassLoop: for (const indexKey in opsByTokenClass) {
     const opsByToken = opsByTokenClass[indexKey];
     const tokenClassKey = opsByToken.tokenClassKey;
 
@@ -51,6 +57,13 @@ export async function batchMintToken(
 
       // mints sequentially; fails all mints if at least one operation fails
       for (let i = 0; i < mintOpsBatch.length; i += 1) {
+        // the write budget is shared across every item in the batch, so an oversized
+        // batch is rejected instead of being allowed to keep writing NFT instances
+        if (ctx.stub.getWritesCount() >= BatchMintTokenDto.MAX_AGGREGATE_WRITES) {
+          errors.push(`index: ${i}, message: ${new BatchMintWriteLimitExceededError().message}`);
+          break tokenClassLoop;
+        }
+
         const mintOp = mintOpsBatch[i];
 
         mintOp.knownTotalSupply = new BigNumber(knownTotalSupply);
