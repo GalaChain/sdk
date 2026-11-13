@@ -12,7 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainError, ChainObject, FeeProperties, FeePropertiesDto } from "@gala-chain/api";
+import {
+  ChainError,
+  ChainObject,
+  FeeProperties,
+  FeePropertiesDto,
+  TokenClass,
+  ValidationFailedError
+} from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
@@ -43,6 +50,24 @@ export async function fetchGalaFeeProperties(ctx: GalaChainContext): Promise<Fee
 
 export async function setGalaFeeProperties(ctx: GalaChainContext, dto: FeePropertiesDto) {
   const { collection, category, type, additionalKey, instance } = dto;
+
+  // The fee currency must reference an existing token class that can settle fees.
+  // Fetching the class rejects a nonexistent selection; a non-fungible class is
+  // incompatible with fractional fee calculations and burn/transfer splitting.
+  const tokenClassKey = TokenClass.getCompositeKeyFromParts(TokenClass.INDEX_KEY, [
+    collection,
+    category,
+    type,
+    additionalKey
+  ]);
+  const tokenClass = await getObjectByKey(ctx, TokenClass, tokenClassKey);
+
+  if (tokenClass.isNonFungible) {
+    throw new ValidationFailedError(
+      `Fee currency must be a fungible token class, but a non-fungible class was provided: ` +
+        `${collection}|${category}|${type}|${additionalKey}`
+    );
+  }
 
   const feeProperties = plainToInstance(FeeProperties, {
     id: galaFeePropertiesIdentifier,
