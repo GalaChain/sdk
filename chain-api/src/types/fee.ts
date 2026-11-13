@@ -696,9 +696,11 @@ export class FeeCodeDefinitionDto extends SubmitCallDTO {
 export class FeeCodeSplitFormulaDto extends SubmitCallDTO {
   @JSONSchema({
     description:
-      "feeCode which this split formula should apply to. If the FeeCodeDefinition object does not " +
-      "exist on chain yet, the chaincode will throw an error. Be sure to define a FeeCodeDefinition " +
-      "before attempting to define a split formula."
+      "feeCode which this split formula should apply to. The chaincode does not check this " +
+      "against an existing FeeCodeDefinition, so a feeCode that does not match any fee actually " +
+      "charged (for example due to a typo) will save without error and simply have no effect: " +
+      "the fee will keep burning in full instead of splitting. Match this value exactly to the " +
+      "feeCode used by the FeeCodeDefinition and by the fee being paid."
   })
   @IsString()
   @IsNotEmpty()
