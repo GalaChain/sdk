@@ -22,6 +22,7 @@ import {
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
 
@@ -45,9 +46,11 @@ export async function fetchFeeThresholdUses(
   ctx: GalaChainContext,
   data: FetchFeeThresholdUsesParams
 ): Promise<FetchFeeThresholdUsesResDto> {
+  const user = await resolveUserAlias(ctx, data.user);
+
   const useThresholdChainKey = ChainObject.getCompositeKeyFromParts(FeeThresholdUses.INDEX_KEY, [
     data.feeCode,
-    data.user
+    user
   ]);
 
   const existingUseThreshold = await getObjectByKey(ctx, FeeThresholdUses, useThresholdChainKey).catch(
@@ -58,7 +61,7 @@ export async function fetchFeeThresholdUses(
     existingUseThreshold ??
     plainToInstance(FeeThresholdUses, {
       feeCode: data.feeCode,
-      user: data.user,
+      user,
       cumulativeUses: new BigNumber("0"),
       cumulativeFeeQuantity: new BigNumber("0")
     });
