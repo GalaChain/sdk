@@ -46,7 +46,7 @@ import {
   serialize,
   signatures
 } from "../utils";
-import { IsUserAlias, IsUserRef, SerializeIf, StringEnumProperty } from "../validators";
+import { IsBoundedObject, IsUserAlias, IsUserRef, SerializeIf, StringEnumProperty } from "../validators";
 import { UserAlias } from "./UserAlias";
 import { UserRef } from "./UserRef";
 import { GalaChainResponse } from "./contract";
@@ -142,6 +142,13 @@ export function createValidSubmitDTO<T extends SubmitCallDTO>(
     uniqueKey: plain?.uniqueKey ?? randomUniqueKey()
   } as unknown as NonFunctionProperties<T>);
 }
+
+// `domain` and `types` are caller-supplied records walked recursively while building
+// the EIP-712 type graph and checking field coverage. Bound their nesting depth and
+// total field/element count so that work stays proportional to a signable payload
+// instead of an arbitrarily large or deeply nested object.
+const MAX_TYPED_DATA_DEPTH = 10;
+const MAX_TYPED_DATA_NODES = 2000;
 
 /**
  * @description
@@ -258,6 +265,7 @@ export class ChainCallDTO {
   })
   @IsOptional()
   @IsObject()
+  @IsBoundedObject(MAX_TYPED_DATA_DEPTH, MAX_TYPED_DATA_NODES)
   public domain?: Record<string, unknown>;
 
   @JSONSchema({
@@ -267,6 +275,7 @@ export class ChainCallDTO {
   })
   @IsOptional()
   @IsObject()
+  @IsBoundedObject(MAX_TYPED_DATA_DEPTH, MAX_TYPED_DATA_NODES)
   public types?: Record<string, unknown>;
 
   validate(): Promise<ValidationError[]> {

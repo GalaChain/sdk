@@ -350,6 +350,71 @@ export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions
 }
 
 /**
+ * Counts nested object keys and array elements, stopping as soon as either the
+ * depth or the running node count exceeds its budget, so an oversized or
+ * deeply nested value is rejected without first walking all of it.
+ */
+function isWithinStructuralBudget(
+  value: unknown,
+  maxDepth: number,
+  maxNodes: number,
+  depth: number,
+  counter: { nodes: number }
+): boolean {
+  if (value === null || typeof value !== "object") {
+    return true;
+  }
+  if (depth > maxDepth) {
+    return false;
+  }
+  const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  for (const entry of entries) {
+    counter.nodes += 1;
+    if (
+      counter.nodes > maxNodes ||
+      !isWithinStructuralBudget(entry, maxDepth, maxNodes, depth + 1, counter)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Bounds the nesting depth and total field/element count of an object property.
+ * Use on recursively-processed, caller-supplied records (e.g. EIP-712 `domain`/`types`)
+ * so an oversized or deeply nested value is rejected before downstream processing
+ * walks it.
+ */
+export function IsBoundedObject(maxDepth: number, maxNodes: number, validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string): void {
+    registerDecorator({
+      name: "isBoundedObject",
+      target: object.constructor,
+      propertyName,
+      constraints: [maxDepth, maxNodes],
+      options: validationOptions,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (value === undefined) {
+            return true;
+          }
+          const [depthLimit, nodeLimit] = args.constraints;
+          return isWithinStructuralBudget(value, depthLimit, nodeLimit, 0, { nodes: 0 });
+        },
+        defaultMessage(args: ValidationArguments) {
+          const [depthLimit, nodeLimit] = args.constraints;
+          return (
+            `${args.property} must not be nested deeper than ${depthLimit} levels ` +
+            `or contain more than ${nodeLimit} fields or elements in total`
+          );
+        }
+      }
+    });
+  };
+}
+
+/**
  * @description Decorator that conditionally includes/excludes a property during serialization/deserialization
  * based on a condition function that evaluates other properties of the object.
  *

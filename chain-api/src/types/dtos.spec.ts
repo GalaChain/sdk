@@ -79,6 +79,25 @@ it("should allow EIP-712 domain and types", async () => {
   });
 });
 
+it("should reject a types object nested deeper than the supported budget", async () => {
+  // Given
+  let deeplyNested: Record<string, unknown> = { leaf: 1 };
+  for (let i = 0; i < 20; i++) {
+    deeplyNested = { nested: deeplyNested };
+  }
+  const withTypedData = JSON.stringify({
+    playerIds: ["123"],
+    domain: { name: "GalaChain" },
+    types: deeplyNested
+  });
+
+  // When
+  const errors = await getPlainOrError(TestDtoWithArray, withTypedData);
+
+  // Then
+  expect(errors).toEqual(expect.arrayContaining([expect.stringContaining("isBoundedObject")]));
+});
+
 it("should parse TestDtoWithArray", async () => {
   const valid = '{"playerIds":["123"]}';
   const invalid1 = '{"playerIds":[]}';

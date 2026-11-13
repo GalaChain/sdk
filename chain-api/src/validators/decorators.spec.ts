@@ -12,10 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ArrayNotEmpty } from "class-validator";
+import { ArrayNotEmpty, IsOptional } from "class-validator";
 
 import { ChainCallDTO } from "../types";
-import { ArrayUniqueObjects } from "./decorators";
+import { ArrayUniqueObjects, IsBoundedObject } from "./decorators";
 
 describe("ArrayUniqueObject", () => {
   it("validation should give errors when two users have the same id", async () => {
@@ -86,5 +86,61 @@ describe("ArrayUniqueObject", () => {
 
     // Then
     expect(output.length).toEqual(0);
+  });
+});
+
+describe("IsBoundedObject", () => {
+  class MockDto extends ChainCallDTO {
+    @IsOptional()
+    @IsBoundedObject(2, 5)
+    value?: Record<string, unknown>;
+  }
+
+  it("should pass for an object within depth and node budgets", async () => {
+    // Given
+    const dto = new MockDto();
+    dto.value = { a: { b: 1 } };
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output.length).toEqual(0);
+  });
+
+  it("should reject an object nested deeper than the depth budget", async () => {
+    // Given
+    const dto = new MockDto();
+    dto.value = { a: { b: { c: { d: 1 } } } };
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          isBoundedObject: expect.stringContaining("nested deeper than 2 levels")
+        })
+      })
+    ]);
+  });
+
+  it("should reject an object with more fields than the node budget", async () => {
+    // Given
+    const dto = new MockDto();
+    dto.value = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          isBoundedObject: expect.stringContaining("more than 5 fields")
+        })
+      })
+    ]);
   });
 });
