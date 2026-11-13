@@ -262,17 +262,6 @@ export function ensureQuantityCanBeMinted(
   totalKnownMintAllowanceCount?: BigNumber,
   totalKnownBurnsCount?: BigNumber
 ): boolean {
-  // todo: remove if applicable when totalSupply is fully deprecated
-  // temporary hotfix for supporting maxSupply in the legacy MintToken function
-  if (
-    tokenClass.totalSupply &&
-    tokenClass.totalSupply.isGreaterThan("0") &&
-    tokenClass.maxSupply.isGreaterThan(0) &&
-    tokenClass.totalSupply.plus(quantity).isGreaterThan(tokenClass.maxSupply)
-  ) {
-    throw new TotalSupplyExceededError(tokenClass.getCompositeKey(), tokenClass.maxSupply, quantity);
-  }
-
   // todo: totalMintAllowance not being accounted for here in original MintToken implementation.
   // Transitioning to the experimental (as of 2023-03) high-throughput-mint implementation is anticipated to resolve this.
   // currently, using the original MintToken implementation will always end up setting totalKnownMintAllowanceCount to zero,
@@ -287,6 +276,19 @@ export function ensureQuantityCanBeMinted(
   // enforcing burns on mint capacity will require moving to the high throughput mint implementation
   if (!totalKnownBurnsCount) {
     totalKnownBurnsCount = new BigNumber("0");
+  }
+
+  // todo: remove if applicable when totalSupply is fully deprecated
+  // temporary hotfix for supporting maxSupply in the legacy MintToken function
+  // Subtract known burns so this check uses the same burn-adjusted supply model as the
+  // maxSupply check below, instead of rejecting issuance that burns have made room for.
+  if (
+    tokenClass.totalSupply &&
+    tokenClass.totalSupply.isGreaterThan("0") &&
+    tokenClass.maxSupply.isGreaterThan(0) &&
+    tokenClass.totalSupply.minus(totalKnownBurnsCount).plus(quantity).isGreaterThan(tokenClass.maxSupply)
+  ) {
+    throw new TotalSupplyExceededError(tokenClass.getCompositeKey(), tokenClass.maxSupply, quantity);
   }
 
   // If there is a maxCapacity, then total mint allowance cannot exceed that

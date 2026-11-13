@@ -61,6 +61,50 @@ describe("CheckMintableQuantity", () => {
     );
   });
 
+  it("should allow issuance that known burns have made room for under max supply", async () => {
+    // Given
+    const currencyClass = currency.tokenClass();
+    currencyClass.maxSupply = new BigNumber("100");
+    currencyClass.maxCapacity = new BigNumber("0");
+    currencyClass.totalSupply = new BigNumber("100");
+    const knownMintAllowanceCount = new BigNumber("0");
+    const knownBurnsCount = new BigNumber("20");
+
+    // When
+    const response = ensureQuantityCanBeMinted(
+      currencyClass,
+      new BigNumber("10"),
+      knownMintAllowanceCount,
+      knownBurnsCount
+    );
+
+    // Then
+    expect(response).toEqual(true);
+  });
+
+  it("should report Invalid_Supply when burns do not restore enough capacity", async () => {
+    // Given
+    const currencyClass = currency.tokenClass();
+    currencyClass.maxSupply = new BigNumber("100");
+    currencyClass.maxCapacity = new BigNumber("0");
+    currencyClass.totalSupply = new BigNumber("100");
+    const knownMintAllowanceCount = new BigNumber("0");
+    const knownBurnsCount = new BigNumber("5");
+
+    // When
+    const response = () =>
+      ensureQuantityCanBeMinted(currencyClass, new BigNumber("10"), knownMintAllowanceCount, knownBurnsCount);
+
+    // Then
+    expect(response).toThrow(
+      new TotalSupplyExceededError(
+        currencyClass.getCompositeKey(),
+        currencyClass.maxSupply,
+        new BigNumber("10")
+      )
+    );
+  });
+
   it("should report Invalid_Capacity", async () => {
     // Given
     const currencyClass = currency.tokenClass();
