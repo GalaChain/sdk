@@ -34,9 +34,12 @@ import { ChainCallDTO, SubmitCallDTO } from "./dtos";
 
 // Reserving a collection name creates a permanent claim, so it must already satisfy the
 // constraints enforced when the name is later used: composite keys accept "$" only as the
-// first character, and name-like fields are limited to 200 characters.
+// first character, and name-like fields are limited to 200 characters. The reservation is
+// also keyed by a lower-cased name, so the alphabet is limited to printable ASCII, where
+// lower-casing is a stable one-to-one mapping and cannot produce two different reservation
+// keys for what is meant to be one case-insensitive claim.
 export const NFT_COLLECTION_NAME_MAX_LENGTH = 200;
-export const NFT_COLLECTION_NAME_REGEX = /^\$?[^$]*$/;
+export const NFT_COLLECTION_NAME_REGEX = /^\$?[\x20-\x23\x25-\x7E]*$/;
 
 @JSONSchema({
   description:
@@ -50,7 +53,7 @@ export class GrantNftCollectionAuthorizationDto extends SubmitCallDTO {
   @IsNotEmpty()
   @MaxLength(NFT_COLLECTION_NAME_MAX_LENGTH)
   @Matches(NFT_COLLECTION_NAME_REGEX, {
-    message: "collection may contain $ only as its first character"
+    message: "collection must be printable ASCII and may contain $ only as its first character"
   })
   public collection: string;
 

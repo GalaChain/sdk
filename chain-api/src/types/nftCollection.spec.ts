@@ -103,6 +103,21 @@ describe("NFT Collection DTOs", () => {
       expect(errors.some((e) => e.property === "collection")).toBe(true);
     });
 
+    it("should fail validation when collection contains a non-ASCII character", async () => {
+      // Given
+      const invalid = {
+        collection: "Straße",
+        authorizedUser: "client|testuser"
+      };
+
+      // When
+      const dto = plainToInstance(GrantNftCollectionAuthorizationDto, invalid);
+      const errors = await dto.validate();
+
+      // Then
+      expect(errors.some((e) => e.property === "collection")).toBe(true);
+    });
+
     it("should allow a leading $ in collection", async () => {
       // Given
       const valid = {
