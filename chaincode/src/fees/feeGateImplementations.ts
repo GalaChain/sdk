@@ -293,6 +293,17 @@ export async function requestTokenBridgeOutFeeGate(
     );
   }
 
+  // Require the assertion to carry its own cryptographic signature, so the
+  // unsigned service-origin authentication mode cannot admit a service identity
+  // that happens to be a listed oracle authority without a signature over the quote.
+  if (oracleAssertion.signature === undefined && oracleAssertion.multisig === undefined) {
+    throw new UnauthorizedError(
+      `BridgeTokenOut to destination chain ${destinationChainId} requires an Oracle Assertion ` +
+        `signed by a Bridge oracle authority. The provided OracleBridgeFeeAssertionDto must ` +
+        `include a signature over the quoted transaction fee. `
+    );
+  }
+
   const identity = await authenticate(ctx, oracleAssertion, undefined);
 
   // The recovered signer must be a listed authority, and signingIdentity must be that signer's alias or eth address.

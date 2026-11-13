@@ -26,6 +26,7 @@ import {
   OracleDefinition,
   UnauthorizedError,
   ValidationFailedError,
+  asValidUserRef,
   createValidChainObject,
   createValidSubmitDTO
 } from "@gala-chain/api";
@@ -402,6 +403,39 @@ describe("requestTokenBridgeOutFeeGate", () => {
       .map(([, value]) => JSON.parse(value));
 
     expect(receipts).toEqual([expect.objectContaining({ quantity: "5" })]);
+  });
+
+  it("rejects an unsigned assertion that claims a service identity authority", async () => {
+    // Given a service alias listed as an authority and an unsigned assertion that
+    // claims it through the origin-chaincode (service) identity rather than a signature
+    const serviceAlias = "service|basic-asset";
+    const { ctx, getWrites } = setup([serviceAlias]);
+
+    const assertion = await createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+      galaDecimals: 8,
+      bridgeToken: currency.tokenClassKey(),
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0"),
+      destinationChainId: ChainId.Ethereum,
+      timestamp: ctx.txUnixTime,
+      signingIdentity: serviceAlias
+    });
+    assertion.signerAddress = asValidUserRef(serviceAlias);
+
+    // When
+    const runGate = requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+
+    // Then the unsigned assertion is rejected and nothing is written
+    await expect(runGate).rejects.toThrow(UnauthorizedError);
+    expect(getWrites()).toEqual({});
   });
 
   it("rejects an assertion past its signed expiration deadline", async () => {
