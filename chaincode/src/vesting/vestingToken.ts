@@ -33,7 +33,7 @@ import { MintTokenWithAllowanceParams, mintTokenWithAllowance } from "../mint";
 import { CreateTokenClassParams, createTokenClass } from "../token";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
-import { VestingAllocationError } from "./VestingError";
+import { VestingAllocationError, VestingNonFungibleError } from "./VestingError";
 
 export interface CreateVestingTokenParams {
   network: string;
@@ -106,6 +106,11 @@ export async function createVestingToken(
   params: CreateVestingTokenParams
 ): Promise<VestingToken> {
   // TODO validations
+
+  // vesting locks tokens at the fungible instance, so a non-fungible class is not supported
+  if (params.isNonFungible) {
+    throw new VestingNonFungibleError();
+  }
 
   // allocations add up to total supply/max cap
   const allocationTotal = params.allocations.reduce(

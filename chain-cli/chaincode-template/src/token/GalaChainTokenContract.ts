@@ -788,7 +788,7 @@ export default class GalaChainTokenContract extends GalaContract {
     return createVestingToken(ctx, {
       network: dto.tokenClass.network ?? CreateTokenClassDto.DEFAULT_NETWORK,
       tokenClass: dto.tokenClass.tokenClass,
-      isNonFungible: false, // remove from dto?
+      isNonFungible: !!dto.tokenClass.isNonFungible,
       decimals: dto.tokenClass.decimals ?? CreateTokenClassDto.DEFAULT_DECIMALS,
       name: dto.tokenClass.name,
       symbol: dto.tokenClass.symbol,

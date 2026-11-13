@@ -20,3 +20,9 @@ export class VestingAllocationError extends ValidationFailedError {
     super(`Vesting Allocation total is not equal to token Max Supply`, { maxSupply, totalAllocations });
   }
 }
+
+export class VestingNonFungibleError extends ValidationFailedError {
+  constructor() {
+    super(`Vesting tokens must be fungible; isNonFungible must not be set to true`);
+  }
+}

@@ -3396,7 +3396,7 @@ Please consult [GalaChain SDK documentation](https://github.com/GalaChain/sdk/bl
             "type": "number",
           },
           "tokenClass": {
-            "description": "The Token Class to be created with Vesting. Contains properties of token class to be created. Actual token units and NFT instances are created on mint.",
+            "description": "The Token Class to be created with Vesting. Vesting supports fungible token classes only; requests with tokenClass.isNonFungible set to true are rejected. Contains properties of token class to be created. Actual token units and NFT instances are created on mint.",
             "minLength": 1,
             "properties": {
               "authorities": {

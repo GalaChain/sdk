@@ -131,7 +131,9 @@ export class FetchVestingTokenDto extends ChainCallDTO {
 })
 export class CreateVestingTokenDto extends SubmitCallDTO {
   @JSONSchema({
-    description: "The Token Class to be created with Vesting."
+    description:
+      "The Token Class to be created with Vesting. Vesting supports fungible token classes only; " +
+      "requests with tokenClass.isNonFungible set to true are rejected."
   })
   @ValidateNested()
   @Type(() => CreateTokenClassDto)
