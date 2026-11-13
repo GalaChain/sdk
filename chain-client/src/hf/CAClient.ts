@@ -49,7 +49,9 @@ export class CAClient {
     }
 
     const pending = this.wallet
-      .then((wallet) => enrollUser(this.caClient, wallet, this.orgMsp, this.adminId, this.adminSecret))
+      .then((wallet) =>
+        enrollUser(this.caClient, wallet, this.orgMsp, this.adminId, this.adminSecret, this.provisioningScope)
+      )
       .then((identity) => {
         if (identity === undefined) {
           throw new Error(`Failed to enroll admin user (${this.adminId})`);
@@ -105,7 +107,14 @@ export class CAClient {
       registrationSecrets.set(key, userSecret);
     }
 
-    const enrolled = await enrollUser(this.caClient, wallet, this.orgMsp, userId, userSecret);
+    const enrolled = await enrollUser(
+      this.caClient,
+      wallet,
+      this.orgMsp,
+      userId,
+      userSecret,
+      this.provisioningScope
+    );
     registrationSecrets.delete(key);
     return enrolled;
   }
@@ -153,14 +162,15 @@ function buildCAClient(ccp: Record<string, unknown>, caHostName: string): Fabric
   return new FabricCAServices(caUrl, tlsConfig, caName);
 }
 
-const pendingEnrollments = new Map<string, true>();
+const pendingEnrollments = new Map<string, Promise<Identity>>();
 
 export async function enrollUser(
   caClient: FabricCAServices,
   wallet: Wallet,
   orgMspId: string,
   userId: string,
-  userSecret: string
+  userSecret: string,
+  provisioningScope: string
 ): Promise<Identity> {
   // Check to see if we've already enrolled the admin user.
   const identity = await wallet.get(userId);
@@ -169,18 +179,16 @@ export async function enrollUser(
     return identity;
   }
 
-  // Verify if the enrollment is already in progress - too many simultaneous
-  // enrollments will cause the CA to fail with a timeout
-  if (pendingEnrollments.has(userId)) {
-    // Try again after a short delay
-    return new Promise((res) => {
-      setTimeout(() => res(undefined), 200);
-    }).then(() => enrollUser(caClient, wallet, orgMspId, userId, userSecret));
+  // Key the in-flight guard by CA/wallet scope together with the user id, and share
+  // the actual enrollment promise, so concurrent callers in the same scope await the
+  // same outcome instead of coordinating unrelated CAs through a process-wide user id.
+  const key = onboardingKey(provisioningScope, userId);
+  const inFlight = pendingEnrollments.get(key);
+  if (inFlight) {
+    return inFlight;
   }
 
-  pendingEnrollments.set(userId, true);
-
-  try {
+  const pending = (async (): Promise<Identity> => {
     // Enroll the user, and import the new identity into the wallet.
     const enrollment = await caClient.enroll({
       enrollmentID: userId,
@@ -198,10 +206,15 @@ export async function enrollUser(
     await wallet.put(userId, x509Identity);
 
     return x509Identity;
-  } finally {
-    // Always clear the pending flag, even on error, to prevent infinite retry loops
-    pendingEnrollments.delete(userId);
-  }
+  })().finally(() => {
+    // Always clear the pending entry, even on error, to prevent infinite retry loops
+    if (pendingEnrollments.get(key) === pending) {
+      pendingEnrollments.delete(key);
+    }
+  });
+
+  pendingEnrollments.set(key, pending);
+  return pending;
 }
 
 async function registerUser(

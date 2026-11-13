@@ -270,6 +270,28 @@ describe("enrollment retry", () => {
     expect(register).toHaveBeenCalledTimes(2);
   });
 
+  it("enrolls the same admin id for independent CAs without waiting on each other", async () => {
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const first = new CAClient(
+      "OrgIndependentOne",
+      "admin",
+      "pw",
+      orgProfile("OrgIndependentOne", "https://ca-indep-one.example:7054")
+    );
+    const second = new CAClient(
+      "OrgIndependentTwo",
+      "admin",
+      "pw",
+      orgProfile("OrgIndependentTwo", "https://ca-indep-two.example:7054")
+    );
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+
+    await Promise.all([first.isReady(), second.isReady()]);
+
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(enroll).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses the registration secret when enrollment fails", async () => {
     enroll
       .mockResolvedValueOnce(enrolled("admin"))
@@ -308,7 +330,14 @@ describe("pending enrollment ids", () => {
       put: jest.fn().mockResolvedValue(undefined)
     };
 
-    const identity = await enrollUser(caClient as never, wallet as never, "Org1MSP", userId, "secret");
+    const identity = await enrollUser(
+      caClient as never,
+      wallet as never,
+      "Org1MSP",
+      userId,
+      "secret",
+      "scope"
+    );
 
     expect(caClient.enroll).toHaveBeenCalledWith({ enrollmentID: userId, enrollmentSecret: "secret" });
     expect(wallet.put).toHaveBeenCalledWith(userId, expect.objectContaining({ type: "X.509" }));
