@@ -453,22 +453,41 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
 
     const relativeRoot = path.relative(chaincodeDirectory, networkRoot).split(path.sep).join("/");
     const dockerignorePath = path.join(chaincodeDirectory, ".dockerignore");
-    const patterns = fs.existsSync(dockerignorePath)
+    const rules = fs.existsSync(dockerignorePath)
       ? readFileSync(dockerignorePath, "utf-8")
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .filter((line) => line.length > 0 && !line.startsWith("#") && !line.startsWith("!"))
-          .map((line) => line.replace(/^\.?\//, "").replace(/\/+$/, ""))
+          .filter((line) => line.length > 0 && !line.startsWith("#"))
+          .map((line) => {
+            const negate = line.startsWith("!");
+            const pattern = (negate ? line.slice(1) : line).replace(/^\.?\//, "").replace(/\/+$/, "");
+            return { negate, pattern };
+          })
       : [];
 
-    const ignored = patterns.some((p) => relativeRoot === p || relativeRoot.startsWith(`${p}/`));
-    if (!ignored) {
+    if (!isRootFullyIgnored(relativeRoot, rules)) {
       throw new Error(
         `Error: Network root "${networkRoot}" is inside chaincode directory "${chaincodeDirectory}" ` +
-          `and is not listed in "${dockerignorePath}". Add "${relativeRoot}" to that file.`
+          `and is not listed in "${dockerignorePath}" without being re-included by a later "!" rule. ` +
+          `Add "${relativeRoot}" to that file and do not re-include it or anything inside it.`
       );
     }
   });
+}
+
+// Walks the .dockerignore rules in file order, since a later "!" rule can undo an earlier exclusion
+// of the same path, or re-include a descendant of it. The latter case leaves part of the subtree
+// unprotected even though its ignore state can't be fully resolved here, so it is treated as not ignored.
+function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; pattern: string }[]): boolean {
+  let ignored = false;
+  for (const { negate, pattern } of rules) {
+    if (pattern === relativeRoot || relativeRoot.startsWith(`${pattern}/`)) {
+      ignored = !negate;
+    } else if (negate && pattern.startsWith(`${relativeRoot}/`)) {
+      return false;
+    }
+  }
+  return ignored;
 }
 
 function isEqualOrInside(directory: string, candidate: string): boolean {

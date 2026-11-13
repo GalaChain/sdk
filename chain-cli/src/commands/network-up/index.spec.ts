@@ -123,6 +123,48 @@ describe("network path checks", () => {
     fs.rmSync(project, { recursive: true, force: true });
   });
 
+  it('rejects a network directory whose .dockerignore exclusion is undone by a later "!" rule', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-network\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('rejects a network directory when a later "!" rule re-includes part of it', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-network/keep\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
   it("checks the env file next to the network root", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-network-"));
     const network = path.join(root, "test-network");
