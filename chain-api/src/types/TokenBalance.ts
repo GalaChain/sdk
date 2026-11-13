@@ -23,6 +23,8 @@ import {
   IsString,
   Min,
   ValidateNested,
+  ValidationArguments,
+  registerDecorator,
   validate
 } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
@@ -660,6 +662,30 @@ export class TokenBalance extends ChainObject {
   }
 }
 
+function RequireVestingExpiryAtOrAfterStart() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "requireVestingExpiryAtOrAfterStart",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (typeof value !== "number" || value === 0) {
+            return true;
+          }
+
+          const vestingPeriodStart = (args.object as TokenHold).vestingPeriodStart;
+
+          return vestingPeriodStart === undefined || value >= vestingPeriodStart;
+        },
+        defaultMessage() {
+          return "expires must be at or after vestingPeriodStart for vesting holds, unless expires is 0 (no expiration)";
+        }
+      }
+    });
+  };
+}
+
 export class TokenHold {
   public static readonly DEFAULT_EXPIRES = 0;
 
@@ -696,6 +722,7 @@ export class TokenHold {
   })
   @Min(0)
   @IsInt()
+  @RequireVestingExpiryAtOrAfterStart()
   public readonly expires: number;
 
   @IsString()

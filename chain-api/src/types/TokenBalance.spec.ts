@@ -818,6 +818,52 @@ describe("vesting hold locked quantity", () => {
   });
 });
 
+describe("TokenHold vesting endpoint validation", () => {
+  function vestingHold(expires: number, vestingPeriodStart: number): TokenHold {
+    return new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(0),
+      quantity: new BigNumber(1),
+      created: 1,
+      expires,
+      vestingPeriodStart
+    });
+  }
+
+  it("should reject an expires earlier than vestingPeriodStart", async () => {
+    // Given
+    const hold = vestingHold(999, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).not.toEqual([]);
+  });
+
+  it("should allow an expires at or after vestingPeriodStart", async () => {
+    // Given
+    const hold = vestingHold(1_000, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).toEqual([]);
+  });
+
+  it("should allow a zero expires as the never-expiring sentinel on a vesting hold", async () => {
+    // Given
+    const hold = vestingHold(0, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("legacy state compatibility", () => {
   it("should pass strict validation for balances with legacy inUseHolds in world state", async () => {
     // Given - balance JSON as written to chain before the use/release feature was removed
