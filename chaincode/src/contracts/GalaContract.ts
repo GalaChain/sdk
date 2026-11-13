@@ -55,6 +55,15 @@ export class BatchWriteLimitExceededError extends ValidationFailedError {
   }
 }
 
+export class BatchReadLimitExceededError extends ValidationFailedError {
+  constructor(readsLimit: number) {
+    super(
+      `Batch reads limit of ${readsLimit} keys exceeded. ` +
+        `This operation can be repeated with a smaller batch.`
+    );
+  }
+}
+
 export class BatchPartialSuccessRequiredError extends ChainError {
   public readonly code: ErrorCode;
 
@@ -433,6 +442,9 @@ export abstract class GalaContract extends Contract {
     batchDto: BatchDto
   ): Promise<GalaChainResponse<unknown>[]> {
     const responses: GalaChainResponse<unknown>[] = [];
+    const softReadsLimit = batchDto.readsLimit ?? BatchDto.READS_DEFAULT_LIMIT;
+    const readsLimit = Math.min(softReadsLimit, BatchDto.READS_HARD_LIMIT);
+    let readsCount = 0;
 
     for (const [index, op] of batchDto.operations.entries()) {
       const response = await ctx.otel.send(
@@ -440,7 +452,8 @@ export abstract class GalaContract extends Contract {
         {
           "gala.batch.index": index,
           "gala.batch.method": op.method,
-          "gala.batch.type": "evaluate"
+          "gala.batch.type": "evaluate",
+          "gala.batch.reads_count": readsCount
         },
         async (span) => {
           // Create a new context for each operation. A batch evaluate never commits its
@@ -452,6 +465,10 @@ export abstract class GalaContract extends Contract {
           // Execute the operation. Collect both successful and failed responses.
           let opResponse: GalaChainResponse<unknown>;
           try {
+            if (readsCount >= readsLimit) {
+              throw new BatchReadLimitExceededError(readsLimit);
+            }
+
             const method = getApiMethod(
               this,
               op.method,
@@ -462,6 +479,10 @@ export abstract class GalaContract extends Contract {
           } catch (error) {
             opResponse = GalaChainResponse.Error(error);
           }
+
+          // Each operation gets a fresh sandbox, so its read set reflects only the
+          // keys that operation read. Sum it into the running total across the batch.
+          readsCount += Object.keys(sandboxCtx.stub.getReads()).length;
 
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);

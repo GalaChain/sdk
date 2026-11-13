@@ -240,6 +240,17 @@ export default class TestGalaContract extends GalaContract {
     return response;
   }
 
+  @UnsignedEvaluate({
+    in: KVDto
+  })
+  public async GetCachedKv(ctx: GalaChainContext, dto: KVDto): Promise<string> {
+    const response = (await ctx.stub.getCachedState(dto.key)).toString();
+    if (response === "") {
+      throw new NotFoundError(`Object ${dto.key} not found`);
+    }
+    return response;
+  }
+
   @GalaTransaction({
     type: SUBMIT,
     in: KVDto,

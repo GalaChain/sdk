@@ -438,6 +438,8 @@ export class BatchDto extends ChainCallDTO {
   public static readonly BATCH_SIZE_LIMIT: number = 1_000;
   public static readonly WRITES_DEFAULT_LIMIT: number = 10_000;
   public static readonly WRITES_HARD_LIMIT: number = 100_000;
+  public static readonly READS_DEFAULT_LIMIT: number = 10_000;
+  public static readonly READS_HARD_LIMIT: number = 100_000;
 
   @JSONSchema({
     description:
@@ -453,6 +455,21 @@ export class BatchDto extends ChainCallDTO {
   @Max(BatchDto.WRITES_HARD_LIMIT)
   @IsOptional()
   writesLimit?: number;
+
+  @JSONSchema({
+    description:
+      "Soft limit of keys read from chain while evaluating a batch. " +
+      "If the limit is exceeded, all subsequent operations in batch fail. " +
+      "Typically it is safe to repeat failed operations in the next batch. " +
+      `Default: ${BatchDto.READS_DEFAULT_LIMIT}. ` +
+      `Max: ${BatchDto.READS_HARD_LIMIT}.`
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(BatchDto.READS_HARD_LIMIT)
+  @IsOptional()
+  readsLimit?: number;
 
   @JSONSchema({
     description:

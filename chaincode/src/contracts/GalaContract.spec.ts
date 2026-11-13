@@ -907,6 +907,41 @@ describe("GalaContract.Batch", () => {
     ]);
   });
 
+  it("should fail on reads limit exceeded", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ]
+    });
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "GetCachedKv", dto: { key: "test-key-1" } },
+        { method: "GetCachedKv", dto: { key: "test-key-2" } },
+        { method: "GetCachedKv", dto: { key: "test-key-3" } }
+      ],
+      readsLimit: 2
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([
+        transactionSuccess("robot"),
+        transactionSuccess("zerg"),
+        transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")
+      ])
+    );
+  });
+
   it("should fail on duplicate unique keys", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
