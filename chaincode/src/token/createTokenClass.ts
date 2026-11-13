@@ -90,6 +90,21 @@ export async function createTokenClass(
     ...(params.quantityLimit !== undefined ? { quantityLimit: params.quantityLimit } : {})
   });
 
+  // maxSupply of 0 means unlimited, so only enforce the cap when it's a positive, finite value
+  if (newToken.maxSupply.isGreaterThan(0) && newToken.totalSupply.isGreaterThan(newToken.maxSupply)) {
+    throw new ValidationFailedError(
+      `Token class totalSupply (${newToken.totalSupply.toFixed()}) cannot exceed maxSupply ` +
+        `(${newToken.maxSupply.toFixed()})`
+    );
+  }
+
+  if (newToken.totalBurned.isGreaterThan(newToken.totalSupply)) {
+    throw new ValidationFailedError(
+      `Token class totalBurned (${newToken.totalBurned.toFixed()}) cannot exceed totalSupply ` +
+        `(${newToken.totalSupply.toFixed()})`
+    );
+  }
+
   // Token ID cannot be duplicated
   // Make sure the ID is not duplicated across networks by only querying for ID
   const tokenAlreadyExists = await objectExists(ctx, newToken.getCompositeKey());

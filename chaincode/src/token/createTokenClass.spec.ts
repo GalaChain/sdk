@@ -107,6 +107,76 @@ it("should CreateTokenClass when max supply is omitted", async () => {
   expect(getWrites()).toEqual(writesMap(expectedInstance, expectedClass));
 });
 
+it("should reject totalSupply greater than a finite maxSupply", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("1000000000"),
+    maxSupply: new BigNumber("100"),
+    totalSupply: new BigNumber("110"),
+    name: "TESTCURRENCY",
+    description: "A mock currency for automated tests.",
+    decimals: 4,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTCOIN",
+    isNonFungible: false,
+    authorities: [users.admin.identityKey]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    expect.objectContaining({ Status: 0, Message: expect.stringContaining("cannot exceed maxSupply") })
+  );
+  expect(getWrites()).toEqual({});
+});
+
+it("should reject totalBurned greater than totalSupply", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("1000000000"),
+    totalSupply: new BigNumber("0"),
+    totalBurned: new BigNumber("5"),
+    name: "TESTCURRENCY",
+    description: "A mock currency for automated tests.",
+    decimals: 4,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTCOIN",
+    isNonFungible: false,
+    authorities: [users.admin.identityKey]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    expect.objectContaining({ Status: 0, Message: expect.stringContaining("cannot exceed totalSupply") })
+  );
+  expect(getWrites()).toEqual({});
+});
+
 it.each([
   ["at the start of", "$Currency", "Success"],
   ["inside", "Curr$ency", "Error"]
