@@ -141,13 +141,19 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
 
   private get commonContext(): IContextDetails {
     const fcn = this.ctx?.stub?.getFunctionAndParameters?.();
+    // A nested batch operation shares the outer stub, so getFunctionAndParameters
+    // returns the whole batch request rather than this item. Repeating those
+    // parameters in every item's record grows with the batch size, so keep them
+    // out of nested records; the per-item dto is carried in the record metadata
+    // and txId already references the outer request.
+    const batchIndex = this.ctx?.stub?.getBatchIndex?.();
     return {
       uniqueId: this.uniqueId,
       channelId: this.ctx.stub?.getChannelID(),
       creator: this.ctx.stub?.getCreator()?.mspid,
       txId: this.ctx?.stub?.getTxID(),
       chaincode: fcn?.fcn,
-      parameters: fcn?.params,
+      parameters: batchIndex === undefined ? fcn?.params : [],
       createdAt: this.createdAtDate
     };
   }
@@ -224,6 +230,15 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
     // JSON.stringify rejects, or a transport error). Keep any such failure here
     // so it cannot change the transaction outcome by escaping to the caller.
     try {
+      // Begin/End timelines are debug; failures stay error for alerting.
+      const level = error ? "error" : "debug";
+
+      // Skip building and serializing the payload when the level is disabled, so
+      // turning a level off removes the serialization work and not only the output.
+      if (!this.instance.isLevelEnabled(level)) {
+        return;
+      }
+
       const args: ITimeLogData = {
         description: timelineActionDescription,
         requestId: this.uniqueId,
@@ -241,9 +256,6 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
       if (this.ctx.otel.trace) {
         args.trace = this.ctx.otel.trace;
       }
-
-      // Begin/End timelines are debug; failures stay error for alerting.
-      const level = error ? "error" : "debug";
 
       const logData: Record<string, unknown> & { message: string } = {
         timestamp: Date.now(),

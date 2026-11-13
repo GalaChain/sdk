@@ -105,6 +105,15 @@ class StubCache {
     return this.stub.getTxID();
   }
 
+  getBatchIndex(): number | undefined {
+    if (typeof this.index === "number") {
+      return this.index;
+    }
+    // A sandbox stub is wrapped again when bound to its context, so the batch
+    // index lives on the inner stub; delegate like getTxID does.
+    return (this.stub as Partial<GalaChainStub>).getBatchIndex?.();
+  }
+
   async getState(key: string): Promise<Uint8Array> {
     return withSpan(
       "stub.getState",
@@ -455,6 +464,9 @@ function sameArgs(a: ReadonlyArray<Uint8Array | string>, b: ReadonlyArray<Uint8A
 
 export interface GalaChainStub extends ChaincodeStub {
   getTxID(): string;
+
+  /** Index of this operation within a batch, or undefined for a direct call. */
+  getBatchIndex(): number | undefined;
 
   getCachedState(key: string): Promise<Uint8Array>;
 

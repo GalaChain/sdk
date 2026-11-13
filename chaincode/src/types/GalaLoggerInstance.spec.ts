@@ -15,6 +15,7 @@
 import { fixture } from "@gala-chain/test";
 
 import TestGalaContract from "../__test__/TestGalaContract";
+import { GalaLoggerInstanceImpl } from "./GalaLoggerInstance";
 
 it("should not throw when timeline metadata cannot be serialized", () => {
   // Given
@@ -27,4 +28,80 @@ it("should not throw when timeline metadata cannot be serialized", () => {
 
   // Then
   expect(call).not.toThrow();
+});
+
+it("should keep nested batch timeline parameters item-local", () => {
+  // Given
+  const { ctx } = fixture(TestGalaContract);
+  const nestedCtx = ctx.createReadOnlyContext(0);
+  jest
+    .spyOn(nestedCtx.stub, "getFunctionAndParameters")
+    .mockReturnValue({ fcn: "Submit", params: ["one", "two", "three"] });
+
+  const instance = (nestedCtx.logger as GalaLoggerInstanceImpl).instance;
+  instance.level = "debug";
+  const records: Record<string, unknown>[] = [];
+  jest.spyOn(instance, "log").mockImplementation((record: unknown) => {
+    records.push(record as unknown as Record<string, unknown>);
+    return instance;
+  });
+
+  // When
+  nestedCtx.logger.logTimeline("Begin Transaction", "ctx", [{ dto: "item-0" }]);
+
+  // Then
+  const logged = JSON.parse(records[0].message as string);
+  expect(logged.info.context.parameters).toEqual([]);
+  expect(logged.metaData).toEqual([{ dto: "item-0" }]);
+});
+
+it("should keep direct-call timeline parameters", () => {
+  // Given
+  const { ctx } = fixture(TestGalaContract);
+  jest
+    .spyOn(ctx.stub, "getFunctionAndParameters")
+    .mockReturnValue({ fcn: "Submit", params: ["one", "two", "three"] });
+
+  const instance = (ctx.logger as GalaLoggerInstanceImpl).instance;
+  instance.level = "debug";
+  const records: Record<string, unknown>[] = [];
+  jest.spyOn(instance, "log").mockImplementation((record: unknown) => {
+    records.push(record as unknown as Record<string, unknown>);
+    return instance;
+  });
+
+  // When
+  ctx.logger.logTimeline("Begin Transaction", "ctx", [{ dto: "item" }]);
+
+  // Then
+  const logged = JSON.parse(records[0].message as string);
+  expect(logged.info.context.parameters).toEqual(["one", "two", "three"]);
+});
+
+it("should not build a timeline record when its level is disabled", () => {
+  // Given
+  const { ctx } = fixture(TestGalaContract);
+  const instance = (ctx.logger as GalaLoggerInstanceImpl).instance;
+  instance.level = "warn";
+  const logSpy = jest.spyOn(instance, "log").mockImplementation(() => instance);
+
+  // When
+  ctx.logger.logTimeline("Begin Transaction", "ctx", [{ dto: "item" }]);
+
+  // Then
+  expect(logSpy).not.toHaveBeenCalled();
+});
+
+it("should build a timeline record when its level is enabled", () => {
+  // Given
+  const { ctx } = fixture(TestGalaContract);
+  const instance = (ctx.logger as GalaLoggerInstanceImpl).instance;
+  instance.level = "debug";
+  const logSpy = jest.spyOn(instance, "log").mockImplementation(() => instance);
+
+  // When
+  ctx.logger.logTimeline("Begin Transaction", "ctx", [{ dto: "item" }]);
+
+  // Then
+  expect(logSpy).toHaveBeenCalled();
 });
