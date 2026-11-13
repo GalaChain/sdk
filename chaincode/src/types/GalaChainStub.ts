@@ -58,6 +58,11 @@ class StubCache {
 
   private reads: Record<string, Uint8Array> = {};
 
+  // Keys read from the ledger and the first value seen for each. Unlike `reads`, which is a
+  // value cache evicted whenever the same key is written or deleted, this keeps every key the
+  // execution depended on, so the reported read set stays complete even after later writes.
+  private readDependencies: Record<string, Uint8Array> = {};
+
   private deletes: Record<string, true> = {};
 
   private invokeChaincodeCalls: Record<string, string[]> = {};
@@ -151,6 +156,12 @@ class StubCache {
     // Cache miss: instrumented getState records the Fabric I/O.
     const result = await this.getState(key);
     this.reads[key] = result;
+
+    // Record the read dependency with the first value seen. It is kept even if the key is
+    // later written or deleted, so the key is never dropped from the reported read set.
+    if (!(key in this.readDependencies)) {
+      this.readDependencies[key] = result;
+    }
 
     return copyBytes(result);
   }
@@ -365,7 +376,7 @@ class StubCache {
   }
 
   getReads(): Record<string, Uint8Array> {
-    return copyBytesMap(this.reads);
+    return copyBytesMap(this.readDependencies);
   }
 
   getWrites(): Record<string, Uint8Array> {
@@ -383,7 +394,7 @@ class StubCache {
   setReads(reads: Record<string, Uint8Array>): void {
     // Import independent copies so the source (for example a parent journal seeding a
     // sandbox) and this cache never share buffers across the boundary.
-    this.reads = copyBytesMap(reads);
+    this.readDependencies = copyBytesMap(reads);
   }
 
   setWrites(writes: Record<string, Uint8Array>): void {

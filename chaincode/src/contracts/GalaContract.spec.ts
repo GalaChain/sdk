@@ -292,7 +292,9 @@ describe("GalaContract.DryRun", () => {
         reads: {
           [callerProfileKey]: "",
           [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: "",
-          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: ""
+          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: "",
+          // A key read before it is written stays in the read set rather than being evicted.
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: ""
         },
         writes: {
           [superhero.getCompositeKey()]: serialize({ age: 32, name: "Batman" }),

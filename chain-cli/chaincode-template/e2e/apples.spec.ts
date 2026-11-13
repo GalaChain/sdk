@@ -133,7 +133,10 @@ describe("Apple trees", () => {
         response: { Status: GalaChainResponseType.Success },
         reads: {
           [`\u0000GCUP\u0000${user.ethAddress}\u0000`]: expect.any(String),
-          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: ""
+          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: "",
+          // A key read before it is written stays in the read set rather than being evicted.
+          [saved.getCompositeKey()]: "",
+          [`\u0000UNTX\u0000${user.identityKey}\u0000${dto.uniqueKey}\u0000`]: ""
         },
         writes: {
           [saved.getCompositeKey()]: expect.any(String),

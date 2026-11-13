@@ -243,6 +243,51 @@ describe("cached reads", () => {
   });
 });
 
+describe("reported read set", () => {
+  const key = "name";
+  const initialValue = Buffer.from("Kate Dibiasky");
+  const updatedValue = Buffer.from("Randall Mindy");
+
+  const setupTestWithInitialState = () => setupTest({ [key]: initialValue.toString() });
+
+  it("should keep a read key after a staged write to the same key", async () => {
+    // Given
+    const { gcStub } = setupTestWithInitialState();
+    await gcStub.getCachedState(key);
+
+    // When
+    await gcStub.putState(key, updatedValue);
+
+    // Then
+    expect(gcStub.getReads()[key]).toEqual(initialValue);
+  });
+
+  it("should keep a read key after a staged delete of the same key", async () => {
+    // Given
+    const { gcStub } = setupTestWithInitialState();
+    await gcStub.getCachedState(key);
+
+    // When
+    await gcStub.deleteState(key);
+
+    // Then
+    expect(gcStub.getReads()[key]).toEqual(initialValue);
+  });
+
+  it("should report the first value read, not a later written value", async () => {
+    // Given
+    const { gcStub } = setupTestWithInitialState();
+    await gcStub.getCachedState(key);
+    await gcStub.putState(key, updatedValue);
+
+    // When
+    const reads = gcStub.getReads();
+
+    // Then
+    expect(reads[key]).toEqual(initialValue);
+  });
+});
+
 describe("buffer isolation", () => {
   it("should not let a mutated putState buffer change the staged payload", async () => {
     // Given
