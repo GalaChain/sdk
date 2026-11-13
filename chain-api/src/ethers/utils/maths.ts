@@ -110,7 +110,12 @@ export function getBigInt(value: BigNumberish, name?: string): bigint {
         if (value === "") {
           throw new Error("empty string");
         }
-        if (value[0] === "-" && value[1] !== "-") {
+        // Require a complete decimal or hexadecimal number with at least one
+        // digit, so a lone sign or whitespace is not treated as zero.
+        if (!/^-?(0[xX][0-9a-fA-F]+|[0-9]+)$/.test(value)) {
+          throw new Error("missing or invalid digits");
+        }
+        if (value[0] === "-") {
           return -BigInt(value.substring(1));
         }
         return BigInt(value);
