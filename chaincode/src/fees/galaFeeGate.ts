@@ -38,6 +38,28 @@ export interface GalaFeeGateParams {
   // directly (for example the bridge fee gate). Generic callers leave this unset so that
   // a Custom-only schedule is rejected instead of silently charging zero.
   allowCustomAccelerationRateType?: boolean | undefined;
+  // Caller-approved maximum total fee for this operation. When set, the gate rejects the
+  // transaction if the calculated fee exceeds it, so a schedule change cannot charge more
+  // than the caller agreed to. Left unset accepts whatever the current schedule calculates.
+  maxAcceptableFee?: BigNumber | undefined;
+}
+
+/**
+ * Rejects a calculated fee that exceeds the caller-approved maximum, before any balance is
+ * debited. A caller that omits `maxAcceptableFee` accepts the fee calculated from the
+ * current schedule.
+ */
+export function assertFeeWithinMaxAcceptable(
+  feeCode: string,
+  feeAmount: BigNumber,
+  maxAcceptableFee: BigNumber | undefined
+): void {
+  if (maxAcceptableFee !== undefined && feeAmount.isGreaterThan(maxAcceptableFee)) {
+    throw new ValidationFailedError(
+      `Calculated fee of ${feeAmount.toFixed()} for fee code ${feeCode} exceeds the maximum ` +
+        `acceptable fee of ${maxAcceptableFee.toFixed()} specified for this operation.`
+    );
+  }
 }
 
 /**
@@ -85,6 +107,8 @@ export async function galaFeeGate(ctx: GalaChainContext, data: GalaFeeGateParams
   }
 
   const { feeAmount, selectedDefinition } = await writeUsageAndCalculateFeeAmount(ctx, data);
+
+  assertFeeWithinMaxAcceptable(data.feeCode, feeAmount, data.maxAcceptableFee);
 
   if (feeAmount.isGreaterThan("0")) {
     const isCrossChannelFee = selectedDefinition?.isCrossChannel ?? false;

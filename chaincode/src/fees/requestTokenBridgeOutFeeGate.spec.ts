@@ -286,6 +286,56 @@ describe("requestTokenBridgeOutFeeGate", () => {
     expect(receipts).toEqual([expect.objectContaining({ quantity: "0.00000001" })]);
   });
 
+  it("rejects a bridge fee that exceeds the caller's maximum acceptable fee", async () => {
+    // Given a bridge oracle, a funded caller, and a positive gas fee quote
+    const oracleDefinition = new OracleDefinition();
+    oracleDefinition.name = KnownOracles.Bridge;
+    oracleDefinition.authorities = [oracle.identityKey];
+
+    const feeProperties = await createValidChainObject(FeeProperties, {
+      id: "galachain",
+      ...currency.tokenClassKey(),
+      instance: new BigNumber("0")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(oracle)
+      .registeredUsers(oracle)
+      .savedState(
+        oracleDefinition,
+        feeProperties,
+        currency.tokenClass(),
+        currency.tokenInstance(),
+        currency.tokenBalance()
+      );
+
+    const assertion = await createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+      galaDecimals: 8,
+      bridgeToken: currency.tokenClassKey(),
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0.000000001"),
+      destinationChainId: ChainId.Ethereum,
+      timestamp: ctx.txUnixTime,
+      signingIdentity: oracle.identityKey
+    }).signed(oracle.privateKey);
+
+    // When the caller caps the acceptable fee below the calculated gas fee
+    const runGate = requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion,
+      maxAcceptableFee: new BigNumber("0")
+    });
+
+    // Then the gate rejects before any balance is debited or record written
+    await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
   it("rejects an assertion past its signed expiration deadline", async () => {
     // Given a fresh assertion whose signed dtoExpiresAt deadline has already passed
     const { getWrites, runGate } = await run(

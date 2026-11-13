@@ -59,7 +59,12 @@ import { resolveUserAlias } from "../services/resolveUserAlias";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKey, putChainObject } from "../utils";
 import { burnToMintProcessing } from "./extendedFeeGateProcessing";
-import { galaFeeGate, isFeeExempt, writeUsageAndCalculateFeeAmount } from "./galaFeeGate";
+import {
+  assertFeeWithinMaxAcceptable,
+  galaFeeGate,
+  isFeeExempt,
+  writeUsageAndCalculateFeeAmount
+} from "./galaFeeGate";
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
@@ -79,7 +84,10 @@ const assertionExpirationLimit: number =
 const assertionFutureSkewLimit = 60 * 1000;
 
 export async function batchFillTokenSwapFeeGate(ctx: GalaChainContext, dto: BatchFillTokenSwapDto) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.BatchFillTokenSwap });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.BatchFillTokenSwap,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function batchMintTokenFeeGate(ctx: GalaChainContext, dto: BatchMintTokenDto) {
@@ -112,21 +120,31 @@ export async function batchMintTokenFeeGate(ctx: GalaChainContext, dto: BatchMin
 
 export async function burnTokensFeeGate(ctx: GalaChainContext, dto: BurnTokensDto) {
   return galaFeeGate(ctx, {
-    feeCode: FeeGateCodes.BurnTokens
+    feeCode: FeeGateCodes.BurnTokens,
+    maxAcceptableFee: dto.maxAcceptableFee
     // v1 fees requires only callingUser identities pay fees
     // activeUser: dto.owner ?? ctx.callingUser
   });
 }
 
 export async function terminateTokenSwapFeeGate(ctx: GalaChainContext, dto: TerminateTokenSwapDto) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.TerminateTokenSwap });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.TerminateTokenSwap,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function mintTokenFeeGate(ctx: GalaChainContext, dto: MintTokenDto) {
   const feeCode = FeeGateCodes.MintToken;
   const owner = dto.owner ? await resolveUserAlias(ctx, dto.owner) : ctx.callingUser;
 
-  await combinedMintFees(ctx, { feeCode, tokenClass: dto.tokenClass, owner, quantity: dto.quantity });
+  await combinedMintFees(ctx, {
+    feeCode,
+    tokenClass: dto.tokenClass,
+    owner,
+    quantity: dto.quantity,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function mintTokenWithAllowanceFeeGate(
@@ -140,7 +158,8 @@ export async function mintTokenWithAllowanceFeeGate(
     feeCode,
     tokenClass: params.tokenClass,
     owner,
-    quantity: params.quantity
+    quantity: params.quantity,
+    maxAcceptableFee: params.maxAcceptableFee
   });
 }
 
@@ -175,6 +194,7 @@ export interface RequestTokenBridgeOutFeeGateParams {
   tokenInstance: TokenInstanceKey;
   quantity: BigNumber;
   destinationChainTxFee?: OracleBridgeFeeAssertionDto;
+  maxAcceptableFee?: BigNumber | undefined;
 }
 
 export async function requestTokenBridgeOutFeeGate(
@@ -208,7 +228,10 @@ export async function requestTokenBridgeOutFeeGate(
 
   if (oracleDefinitionLookup instanceof ChainError && oracleDefinitionLookup.code === ErrorCode.NOT_FOUND) {
     // if the oracle is not defined, we don't charge a dynamic, gas based fee
-    return galaFeeGate(ctx, { feeCode: FeeGateCodes.BridgeTokenOut });
+    return galaFeeGate(ctx, {
+      feeCode: FeeGateCodes.BridgeTokenOut,
+      maxAcceptableFee: dto.maxAcceptableFee
+    });
   } else if (oracleDefinitionLookup instanceof Error) {
     throw oracleDefinitionLookup;
   }
@@ -324,6 +347,8 @@ export async function requestTokenBridgeOutFeeGate(
 
   const combinedFeeTotal = paddedGasFeeQuantity.plus(individualUsageFee);
 
+  assertFeeWithinMaxAcceptable(FeeGateCodes.BridgeTokenOut, combinedFeeTotal, dto.maxAcceptableFee);
+
   if (combinedFeeTotal.isGreaterThan(0)) {
     // Route by the tier the user actually reached: the selected usage tier when one
     // applies, otherwise the bridge-specific multiplier tier driving the padded gas fee.
@@ -404,7 +429,8 @@ export async function requestTokenBridgeOutFeeGate(
 
 export async function transferTokenFeeGate(ctx: GalaChainContext, dto: TransferTokenDto) {
   return galaFeeGate(ctx, {
-    feeCode: FeeGateCodes.TransferToken
+    feeCode: FeeGateCodes.TransferToken,
+    maxAcceptableFee: dto.maxAcceptableFee
     // v1 fees requires only callingUser identities pay fees
     // uncomment below to require benefiting / initiating user to pay,
     // regardless of who executes the method
@@ -413,11 +439,17 @@ export async function transferTokenFeeGate(ctx: GalaChainContext, dto: TransferT
 }
 
 export async function galaSwapRequestFeeGate(ctx: GalaChainContext, dto: ChainCallDTO) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.SwapTokenRequest });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.SwapTokenRequest,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function galaSwapFillFeeGate(ctx: GalaChainContext, dto: FillTokenSwapDto) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.SwapTokenFill });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.SwapTokenFill,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function galaSwapBatchFillFeeGate(ctx: GalaChainContext, dto: BatchFillTokenSwapDto) {
@@ -430,11 +462,17 @@ export async function nftCollectionAuthorizationFeeGate(
   ctx: GalaChainContext,
   dto: GrantNftCollectionAuthorizationDto
 ) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.NftCollectionAuthorization });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.NftCollectionAuthorization,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function createNftCollectionFeeGate(ctx: GalaChainContext, dto: CreateNftCollectionDto) {
-  return galaFeeGate(ctx, { feeCode: FeeGateCodes.CreateNftCollection });
+  return galaFeeGate(ctx, {
+    feeCode: FeeGateCodes.CreateNftCollection,
+    maxAcceptableFee: dto.maxAcceptableFee
+  });
 }
 
 export async function setTokenInstanceMetadataFeeGate(
@@ -469,7 +507,7 @@ export async function setTokenInstanceMetadataFeeGate(
     }
   }
 
-  return galaFeeGate(ctx, { feeCode, additionalFee });
+  return galaFeeGate(ctx, { feeCode, additionalFee, maxAcceptableFee: dto.maxAcceptableFee });
 }
 
 export async function simpleFeeGate(ctx: GalaChainContext, dto: ChainCallDTO) {
@@ -520,6 +558,7 @@ export interface ICombinedMintFees {
   tokenClass: TokenClassKey;
   quantity: BigNumber;
   owner: UserAlias;
+  maxAcceptableFee?: BigNumber | undefined;
 }
 
 export async function combinedMintFees(ctx: GalaChainContext, data: ICombinedMintFees): Promise<void> {
@@ -549,7 +588,8 @@ export async function combinedMintFees(ctx: GalaChainContext, data: ICombinedMin
     // uncomment below to require benefiting / initiating user to pay,
     // regardless of who executes the method
     // activeUser: dto.owner ?? ctx.callingUser,
-    additionalFee: additionalFeeInGala
+    additionalFee: additionalFeeInGala,
+    maxAcceptableFee: data.maxAcceptableFee
   }).catch((e) => {
     if (e instanceof ChainError && e.code === ErrorCode.PAYMENT_REQUIRED) {
       paymentErrors.push(e);

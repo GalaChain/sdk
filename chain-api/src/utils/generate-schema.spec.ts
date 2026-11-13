@@ -119,6 +119,14 @@ const expectedTestDtoSchema = {
       minLength: 1,
       type: "string"
     },
+    maxAcceptableFee: {
+      description:
+        "Maximum total fee, in GALA, the caller is willing to pay for this operation. " +
+        "When set, a fee gate rejects the transaction if the calculated fee exceeds this amount, " +
+        "so a schedule or quote change cannot charge more than the caller approved. " +
+        "Leave unset to accept the fee calculated from the current schedule. Number provided as a string.",
+      type: "string"
+    },
     uniqueKey: {
       description:
         "Unique key of the DTO. It is used to prevent double execution of the same transaction on chain. " +

@@ -22,6 +22,7 @@ import {
   FeeThresholdUses,
   FeeUserPaymentReceipt,
   PaymentRequiredError,
+  ValidationFailedError,
   createValidChainObject,
   createValidSubmitDTO
 } from "@gala-chain/api";
@@ -143,6 +144,105 @@ describe("feeGate", () => {
 
     // When
     const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(undefined);
+    expect(getWrites()).toEqual(
+      writesMap(
+        expectedBalanceWrite,
+        expectedChannelPaymentReceipt,
+        expectedUserPaymentReceipt,
+        expectedUsageWrite
+      )
+    );
+  });
+
+  it("should reject when the calculated fee exceeds the caller's maximum acceptable fee", async () => {
+    // Given
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber(feeThreshold),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userThresholdUses, userPendingBalance);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1, maxAcceptableFee: new BigNumber("0") })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should proceed when the calculated fee is within the caller's maximum acceptable fee", async () => {
+    // Given
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber(feeThreshold),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userThresholdUses, userPendingBalance);
+
+    const expectedUsageWrite = instanceToInstance(userThresholdUses);
+    expectedUsageWrite.cumulativeUses = userThresholdUses.cumulativeUses.plus("1");
+    expectedUsageWrite.cumulativeFeeQuantity = userThresholdUses.cumulativeFeeQuantity.plus(
+      feeCodeDefinition1.baseQuantity
+    );
+
+    const expectedBalanceWrite = userPendingBalance.copy();
+    expectedBalanceWrite.quantity = userPendingBalance.quantity.minus(feeCodeDefinition1.baseQuantity);
+
+    const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+
+    const expectedChannelPaymentReceipt = await createValidChainObject(FeeChannelPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: feeCodeDefinition1.baseQuantity,
+      status: FeeReceiptStatus.Open
+    });
+
+    const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: feeCodeDefinition1.baseQuantity,
+      status: FeeReceiptStatus.Open
+    });
+
+    // When
+    const result = await galaFeeGate(ctx, {
+      feeCode: feeCode1,
+      maxAcceptableFee: feeCodeDefinition1.baseQuantity
+    })
       .then(() => ctx.stub.flushWrites())
       .catch((e) => e);
 

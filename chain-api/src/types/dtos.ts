@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import BigNumber from "bignumber.js";
 import { Type, instanceToInstance, plainToInstance } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -46,7 +47,15 @@ import {
   serialize,
   signatures
 } from "../utils";
-import { IsBoundedObject, IsUserAlias, IsUserRef, SerializeIf, StringEnumProperty } from "../validators";
+import {
+  BigNumberIsNotNegative,
+  BigNumberProperty,
+  IsBoundedObject,
+  IsUserAlias,
+  IsUserRef,
+  SerializeIf,
+  StringEnumProperty
+} from "../validators";
 import { UserAlias } from "./UserAlias";
 import { UserRef } from "./UserRef";
 import { GalaChainResponse } from "./contract";
@@ -247,6 +256,18 @@ export class ChainCallDTO {
   @IsOptional()
   @IsNumber()
   public dtoExpiresAt?: number;
+
+  @JSONSchema({
+    description:
+      "Maximum total fee, in GALA, the caller is willing to pay for this operation. " +
+      "When set, a fee gate rejects the transaction if the calculated fee exceeds this amount, " +
+      "so a schedule or quote change cannot charge more than the caller approved. " +
+      "Leave unset to accept the fee calculated from the current schedule."
+  })
+  @IsOptional()
+  @BigNumberIsNotNegative()
+  @BigNumberProperty()
+  public maxAcceptableFee?: BigNumber;
 
   @JSONSchema({
     description:
