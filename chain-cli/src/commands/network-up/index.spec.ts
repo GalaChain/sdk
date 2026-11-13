@@ -20,11 +20,14 @@ import {
   SingleArg,
   assertApiConfigMatchesNetwork,
   assertNetworkUpPlatform,
+  backupFiles,
   chaincodeDirsForChannels,
+  clientProfilePaths,
   configtxProfileName,
   copyEnvFile,
   createConfigtxProfiles,
   customValidation,
+  restoreFiles,
   watchEnv,
   watchModeCommand
 } from "./index";
@@ -334,6 +337,63 @@ describe("assertApiConfigMatchesNetwork", () => {
         /is not valid JSON/
       );
     });
+  });
+});
+
+describe("backupFiles and restoreFiles", () => {
+  it("restores a pre-existing file's previous content after it is overwritten", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-profile-backup-"));
+    const filePath = path.join(root, "cpp-curator.json");
+    fs.writeFileSync(filePath, "old-tls-profile");
+    const backup = backupFiles([filePath]);
+    fs.writeFileSync(filePath, "new-non-tls-profile");
+
+    // When
+    restoreFiles(backup);
+
+    // Then
+    expect(fs.readFileSync(filePath, "utf-8")).toBe("old-tls-profile");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("removes a file that did not exist before the backup", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-profile-backup-"));
+    const filePath = path.join(root, "api-config.json");
+    const backup = backupFiles([filePath]);
+    fs.writeFileSync(filePath, "generated-for-replacement-network");
+
+    // When
+    restoreFiles(backup);
+
+    // Then
+    expect(fs.existsSync(filePath)).toBe(false);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("clientProfilePaths", () => {
+  it("lists the API config and every connection profile file", () => {
+    // Given
+    const fabloRoot = "/tmp/gala-network-root";
+    const apiConfigPath = path.resolve(fabloRoot, "api-config.json");
+
+    // When
+    const paths = clientProfilePaths(fabloRoot, apiConfigPath);
+
+    // Then
+    expect(paths).toEqual([
+      apiConfigPath,
+      path.resolve(fabloRoot, "connection-profiles/cpp-curator.json"),
+      path.resolve(fabloRoot, "connection-profiles/cpp-partner.json"),
+      path.resolve(fabloRoot, "connection-profiles/cpp-users.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-curator.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-partner.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-users.json")
+    ]);
   });
 });
 

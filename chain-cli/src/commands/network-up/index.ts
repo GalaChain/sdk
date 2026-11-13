@@ -114,6 +114,14 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
     const fabloRoot = path.resolve(flags.fabloRoot);
     const apiConfigPath = path.resolve(fabloRoot, "api-config.json");
 
+    // The API config and connection profiles below are overwritten with this run's requested
+    // settings before Fablo attempts to reconfigure an existing generated network. Fablo's
+    // "up" command can still reject that reconfiguration (for example an incompatible existing
+    // crypto-config), leaving the existing network running under its old settings while these
+    // files already describe the rejected new ones. Back them up first so a failed "up" can put
+    // the previous, still-matching files back.
+    const clientProfileBackup = backupFiles(clientProfilePaths(fabloRoot, apiConfigPath));
+
     // Generate API config content
     if (flags.contracts) {
       console.log("Processing api-config.json with contracts: " + flags.contracts);
@@ -139,18 +147,23 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
 
     const fabloConfig = flags.watch ? "fablo-config-dev-mode.json" : "fablo-config-default.json";
 
-    await Fablo.directory(fabloRoot)
-      .then(() => saveConnectionProfiles(fabloRoot, flags.watch, flags.channel ?? [], localhostName))
-      .config(fabloConfig, (cfg) => updatedFabloConfig(cfg, fabloRoot, singleArgs))
-      .then(() => updateConfigTxWithChannelProfile(fabloRoot, singleArgs))
-      .then(() =>
-        copyEnvFile(
-          fabloRoot,
-          flags.envConfig,
-          singleArgs.map((a) => a.chaincodeDir)
+    try {
+      await Fablo.directory(fabloRoot)
+        .then(() => saveConnectionProfiles(fabloRoot, flags.watch, flags.channel ?? [], localhostName))
+        .config(fabloConfig, (cfg) => updatedFabloConfig(cfg, fabloRoot, singleArgs))
+        .then(() => updateConfigTxWithChannelProfile(fabloRoot, singleArgs))
+        .then(() =>
+          copyEnvFile(
+            fabloRoot,
+            flags.envConfig,
+            singleArgs.map((a) => a.chaincodeDir)
+          )
         )
-      )
-      .execute("up");
+        .execute("up");
+    } catch (error) {
+      restoreFiles(clientProfileBackup);
+      throw error;
+    }
 
     startNetworkServices(fabloRoot, flags, apiConfigPath);
 
@@ -726,4 +739,44 @@ function saveConnectionProfiles(
   writeFileSync(cppDockerPath("curator"), JSON.stringify(cppsDocker.curator, undefined, 2));
   writeFileSync(cppDockerPath("partner"), JSON.stringify(cppsDocker.partner, undefined, 2));
   writeFileSync(cppDockerPath("users"), JSON.stringify(cppsDocker.users, undefined, 2));
+}
+
+// The files network-up overwrites with this run's requested settings before Fablo attempts to
+// reconfigure an existing generated network: the API config plus every connection profile
+// saveConnectionProfiles() writes.
+export function clientProfilePaths(fabloRoot: string, apiConfigPath: string): string[] {
+  const orgs = ["curator", "partner", "users"];
+  const cppLocalDir = path.resolve(fabloRoot, "connection-profiles");
+  const cppDockerDir = path.resolve(fabloRoot, "connection-profiles-docker");
+  return [
+    apiConfigPath,
+    ...orgs.map((org) => path.resolve(cppLocalDir, `cpp-${org}.json`)),
+    ...orgs.map((org) => path.resolve(cppDockerDir, `cpp-${org}.json`))
+  ];
+}
+
+export interface FileBackup {
+  path: string;
+  content: Buffer | undefined;
+}
+
+export function backupFiles(paths: string[]): FileBackup[] {
+  return paths.map((filePath) => ({
+    path: filePath,
+    content: fs.existsSync(filePath) ? readFileSync(filePath) : undefined
+  }));
+}
+
+// Puts a file back to its pre-backup state: restores the previous content, or removes the file
+// if it did not exist before the backup.
+export function restoreFiles(backups: FileBackup[]): void {
+  backups.forEach(({ path: filePath, content }) => {
+    if (content === undefined) {
+      if (fs.existsSync(filePath)) {
+        fs.rmSync(filePath);
+      }
+    } else {
+      writeFileSync(filePath, content);
+    }
+  });
 }
