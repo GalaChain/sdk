@@ -13,7 +13,8 @@
  * limitations under the License.
  */
 import BigNumber from "bignumber.js";
-import { IsDefined, IsNotEmpty } from "class-validator";
+import { Type } from "class-transformer";
+import { IsDefined, IsNotEmpty, IsOptional, ValidateNested } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ChainKey } from "../utils";
@@ -23,6 +24,16 @@ import { RangedChainObject } from "./RangedChainObject";
 import { TokenMintFulfillment } from "./TokenMintFulfillment";
 import { UserAlias } from "./UserAlias";
 import { TokenMintStatus, isFiniteIntegerTimeKey } from "./common";
+
+export class TokenMintRequestContribution {
+  @IsUserAlias()
+  public requestor: UserAlias;
+
+  @IsNotEmpty()
+  @BigNumberIsNotNegative()
+  @BigNumberProperty()
+  public quantity: BigNumber;
+}
 
 export class TokenMintRequest extends RangedChainObject {
   public static INDEX_KEY = "GCTMR";
@@ -58,6 +69,16 @@ export class TokenMintRequest extends RangedChainObject {
 
   @IsUserAlias()
   public requestor: UserAlias;
+
+  @JSONSchema({
+    description:
+      "Per-requestor quantities merged into this request when a later mint in the same transaction " +
+      "shares its key but was made by a different requestor than the one recorded above."
+  })
+  @IsOptional()
+  @ValidateNested({ each: true })
+  @Type(() => TokenMintRequestContribution)
+  public contributions?: TokenMintRequestContribution[];
 
   @JSONSchema({
     description: "Unix epoch timestamp in milliseconds (ms) when this mint request was created."

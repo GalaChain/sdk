@@ -12,7 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenClassKeyProperties, TokenMintRequest, TokenMintStatus, UserAlias } from "@gala-chain/api";
+import {
+  TokenClassKeyProperties,
+  TokenMintRequest,
+  TokenMintRequestContribution,
+  TokenMintStatus,
+  UserAlias
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
@@ -49,6 +55,24 @@ export async function writeMintRequest(
   // A second mint in this transaction uses the same key. Add its quantity to the record already written.
   try {
     const pending = await getRangedObjectByKey(ctx, TokenMintRequest, pendingKey.getRangedKey());
+
+    // A merge from a different requestor would otherwise be attributed only to the first requestor.
+    // Keep a per-requestor breakdown once that happens, so later attribution is recoverable.
+    if (pending.requestor !== callingUser || pending.contributions !== undefined) {
+      const newContribution = new TokenMintRequestContribution();
+      newContribution.requestor = callingUser;
+      newContribution.quantity = quantity;
+
+      pending.contributions = (
+        pending.contributions ?? [
+          Object.assign(new TokenMintRequestContribution(), {
+            requestor: pending.requestor,
+            quantity: pending.quantity
+          })
+        ]
+      ).concat([newContribution]);
+    }
+
     pending.quantity = pending.quantity.plus(quantity);
     await putRangedChainObject(ctx, pending);
     return pending;
