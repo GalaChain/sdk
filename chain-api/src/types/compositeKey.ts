@@ -14,7 +14,7 @@
  */
 import { classToPlain as instanceToPlain } from "class-transformer";
 
-import { getChainKeys } from "../utils";
+import { ValidationFailedError, getChainKeys } from "../utils";
 import { ChainObject, NestedCompositeKeyPart } from "./ChainObject";
 
 export function compositeKeyOmittingUnset(
@@ -24,15 +24,33 @@ export function compositeKeyOmittingUnset(
 ): string {
   const fields = getChainKeys(Object.getPrototypeOf(instance));
   const plain = instanceToPlain(instance);
+
+  const isUnset = (name: string): boolean => {
+    const live = instance[name];
+    const value = live !== undefined ? live : plain[name];
+    return value === undefined || value === null || `${value}` === "";
+  };
+
+  let sawOmittedField = false;
+  for (const field of fields) {
+    const name = field.key.toString();
+    const omitted = omitUnsetKeys.includes(name) && isUnset(name);
+    if (sawOmittedField && !omitted) {
+      throw new ValidationFailedError(
+        `compositeKeyOmittingUnset: key field '${name}' is set after an earlier omitted key field. ` +
+          `Omitted optional key fields must be a trailing suffix of the key.`
+      );
+    }
+    sawOmittedField = sawOmittedField || omitted;
+  }
+
   const keyParts = fields
     .filter((field) => {
       const name = field.key.toString();
       if (!omitUnsetKeys.includes(name)) {
         return true;
       }
-      const live = instance[name];
-      const value = live !== undefined ? live : plain[name];
-      return value !== undefined && value !== null && `${value}` !== "";
+      return !isUnset(name);
     })
     .map((field) => {
       const key = field.key.toString();
