@@ -187,7 +187,7 @@ describe("fungible", () => {
     balance.lockQuantity(hold);
 
     // When
-    balance.unlockQuantity(lockedTotal, Date.now());
+    balance.unlockQuantity(lockedTotal, Date.now(), undefined, balance.owner);
     balance.subtractQuantity(subtractTotal, Date.now(), undefined, to);
 
     // Then
@@ -259,7 +259,7 @@ describe("fungible", () => {
 
     const lockedTotal = quantityLockedPerHold.times(holds.length);
     // When
-    balance.unlockQuantity(quantityLockedPerHold, Date.now());
+    balance.unlockQuantity(quantityLockedPerHold, Date.now(), undefined, balance.owner);
     const unexpiredLockedHolds = balance.getUnexpiredLockedHolds(Date.now());
 
     // Then
@@ -293,7 +293,7 @@ describe("fungible", () => {
     const expectedHoldsRemainingOnBalance = quantityToUnlock.dividedToIntegerBy(quantityLockedPerHold);
 
     // When
-    balance.unlockQuantity(quantityToUnlock, Date.now());
+    balance.unlockQuantity(quantityToUnlock, Date.now(), undefined, balance.owner);
     const remainingLockedQuantity = balance.getLockedQuantityTotal(Date.now());
     const unexpiredLockedHolds = balance.getUnexpiredLockedHolds(Date.now());
 
@@ -342,6 +342,26 @@ describe("fungible", () => {
 
     // When
     const error = () => balance.unlockQuantity(new BigNumber(10), Date.now(), undefined, balance.owner);
+
+    const tokenClassKey = TokenClassKey.toStringKey({ ...balance });
+
+    // Then
+    expect(error).toThrow(
+      `Failed to unlock quantity 10 of Fungible token ${tokenClassKey} ` + `for TokenHold.name = undefined.`
+    );
+  });
+
+  it("should require a defined calling user to unlock a hold with no lockAuthority", () => {
+    // Given
+    const balance = emptyBalance();
+    const testQuantity = new BigNumber(10);
+    const hold = createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, testQuantity);
+
+    balance.addQuantity(testQuantity);
+    balance.lockQuantity(hold);
+
+    // When
+    const error = () => balance.unlockQuantity(testQuantity, Date.now(), undefined, undefined);
 
     const tokenClassKey = TokenClassKey.toStringKey({ ...balance });
 

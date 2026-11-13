@@ -601,9 +601,10 @@ export class TokenBalance extends ChainObject {
     return (
       hold.name === name &&
       (isTokenAuthority ||
-        callingUser === hold.lockAuthority ||
-        (hold.lockAuthority === undefined && callingUser === this.owner) ||
-        (hold.lockAuthority === undefined && callingUser === hold.createdBy))
+        (callingUser !== undefined &&
+          (callingUser === hold.lockAuthority ||
+            (hold.lockAuthority === undefined && callingUser === this.owner) ||
+            (hold.lockAuthority === undefined && callingUser === hold.createdBy))))
     );
   }
 
