@@ -212,6 +212,33 @@ export class PublicKeyService {
     return undefined;
   }
 
+  /**
+   * Ensures a signer entry can contribute a signature vote during multisig
+   * authentication. Unregistered Ethereum signers are supported, as a leaf
+   * signature recovers the eth| alias directly; only the zero address can never
+   * sign. Every other entry must have a single public key registered on chain
+   * so that a recovered leaf key maps back to it. This rejects service and
+   * system identities, nested multisig aliases, and unregistered client
+   * aliases, none of which can supply a matching vote.
+   */
+  public static async ensureSignerCanAuthenticate(ctx: GalaChainContext, signer: UserAlias): Promise<void> {
+    if (signer.startsWith("eth|")) {
+      const address = signer.slice(4).toLowerCase();
+      if (/^0+$/.test(address)) {
+        throw new ValidationFailedError(`Signer ${signer} cannot supply a signature`, { signer });
+      }
+      return;
+    }
+
+    const publicKey = await PublicKeyService.getPublicKey(ctx, signer);
+    if (publicKey?.publicKey === undefined) {
+      throw new ValidationFailedError(
+        `Signer ${signer} cannot supply a signature and is not allowed as a signer`,
+        { signer }
+      );
+    }
+  }
+
   public static async registerUser(
     ctx: GalaChainContext,
     publicKey: string | undefined,
@@ -239,6 +266,14 @@ export class PublicKeyService {
     // of UserAlias objects (unambiguous user identifiers on chain)
     if (signers && signers.length !== new Set(signers).size) {
       throw new ValidationFailedError(`Found duplicate signers in: ${signers.join(",")}`);
+    }
+
+    // Require every signer to be able to contribute a signature vote, so the
+    // quorum bound over the roster length matches the usable distinct identities
+    if (signers) {
+      for (const signer of signers) {
+        await PublicKeyService.ensureSignerCanAuthenticate(ctx, signer);
+      }
     }
 
     // Validate public key signature when publicKey is provided (for single-signed users)
@@ -437,6 +472,8 @@ export class PublicKeyService {
     if (currentUserProfile.signers === undefined) {
       throw new ValidationFailedError("Cannot add signer to a single signed user");
     }
+
+    await PublicKeyService.ensureSignerCanAuthenticate(ctx, newSigner);
 
     const allSigners = currentUserProfile.signers ?? [];
 

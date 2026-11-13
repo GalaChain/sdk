@@ -203,6 +203,54 @@ describe("PublicKeyContract Multisignature", () => {
         transactionErrorMessageContains(`User profile is already saved for user ${alias}`)
       );
     });
+
+    it("should fail when a signer cannot supply a signature", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const ghostSigner = asValidUserRef("client|ghost-signer");
+
+      const dto = await createValidSubmitDTO(RegisterUserDto, {
+        user: asValidUserAlias("client|roster-with-ghost"),
+        signers: [asValidUserRef(user1.alias), ghostSigner],
+        signatureQuorum: 2
+      });
+      const signedDto = dto
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${ghostSigner} cannot supply a signature`)
+      );
+    });
+
+    it("should fail when a signer is a service identity", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const serviceSigner = asValidUserRef("service|worker");
+
+      const dto = await createValidSubmitDTO(RegisterUserDto, {
+        user: asValidUserAlias("client|roster-with-service"),
+        signers: [asValidUserRef(user1.alias), serviceSigner],
+        signatureQuorum: 2
+      });
+      const signedDto = dto
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${serviceSigner} cannot supply a signature`)
+      );
+    });
   });
 
   describe("GetMyProfile", () => {
@@ -618,6 +666,35 @@ describe("PublicKeyContract Multisignature", () => {
           signatureQuorum: 2,
           signers: [user1.alias, user2.alias, user3.alias].sort()
         })
+      );
+    });
+
+    it("should not allow adding a signer that cannot supply a signature", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const multisigUser = await createRegisteredMultiSigUserForUsers(chaincode, {
+        users: [user1],
+        quorum: 1
+      });
+      const ghostSigner = asValidUserRef("client|ghost-signer");
+
+      const dto = (
+        await createValidSubmitDTO(AddSignerDto, {
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:AddSigner",
+          signerAddress: multisigUser.alias,
+          signer: ghostSigner
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(user1.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:AddSigner", dto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${ghostSigner} cannot supply a signature`)
       );
     });
   });
