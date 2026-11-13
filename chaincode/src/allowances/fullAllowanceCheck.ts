@@ -44,7 +44,8 @@ export interface FullAllowanceCheckParams {
  *
  * Using the provided `TokenClassKey` parameters (collection, category, type, additionalKey)
  * this method will query all the owners matching balances, and iterate through each
- * NFT instance ensuring that the allowance of specified `AllowanceType` exists and is validly
+ * NFT instance, as well as the fungible instance (0) for any balance holding a fungible
+ * quantity, ensuring that the allowance of specified `AllowanceType` exists and is validly
  * useable by the `grantedTo` identity.
  *
  * In the event one or more token instances has an expired, fully used, or otherwise missing
@@ -79,7 +80,7 @@ export async function fullAllowanceCheck(
   let instancesChecked = 0;
 
   for (const balance of balances) {
-    for (const instanceId of balance.getNftInstanceIds()) {
+    for (const instanceId of balance.getAllowanceCheckInstanceIds()) {
       // Shared across the whole portfolio, so a large owner balance cannot force
       // an unbounded number of per-instance allowance queries in one call.
       if (instancesChecked >= FullAllowanceCheckResDto.MAX_INSTANCES_CHECKED) {

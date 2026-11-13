@@ -16,6 +16,7 @@ import {
   FullAllowanceCheckDto,
   FullAllowanceCheckResDto,
   GalaChainResponse,
+  TokenAllowance,
   TokenInstanceKey,
   createValidDTO
 } from "@gala-chain/api";
@@ -24,7 +25,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { nft } from "../testdata/index";
+import { currency, nft } from "../testdata/index";
 
 describe("FullAllowanceCheck", () => {
   it("should return false with missing allowances when there are no allowances on chain", async () => {
@@ -68,6 +69,87 @@ describe("FullAllowanceCheck", () => {
           ]
         })
       )
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should return false with a missing fungible allowance when a fungible balance has no allowance", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const tokenBalance = currency.tokenBalance();
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(tokenClass, tokenBalance);
+
+    const dto = await createValidDTO(FullAllowanceCheckDto, {
+      collection: tokenClass.collection,
+      category: tokenClass.category,
+      type: tokenClass.type,
+      additionalKey: tokenClass.additionalKey,
+      owner: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey,
+      allowanceType: 1
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FullAllowanceCheck")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.FullAllowanceCheck(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Success(
+        await createValidDTO(FullAllowanceCheckResDto, {
+          all: false,
+          missing: [
+            plainToInstance(TokenInstanceKey, {
+              additionalKey: tokenClass.additionalKey,
+              category: tokenClass.category,
+              collection: tokenClass.collection,
+              instance: "0",
+              type: tokenClass.type
+            })
+          ]
+        })
+      )
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should return true when a fungible balance has a useable allowance", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const tokenBalance = currency.tokenBalance();
+    const tokenAllowance = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(1),
+      allowanceType: 1,
+      grantedBy: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(tokenClass, tokenBalance, tokenAllowance);
+
+    const dto = await createValidDTO(FullAllowanceCheckDto, {
+      collection: tokenClass.collection,
+      category: tokenClass.category,
+      type: tokenClass.type,
+      additionalKey: tokenClass.additionalKey,
+      owner: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey,
+      allowanceType: 1
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FullAllowanceCheck")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.FullAllowanceCheck(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Success(plainToInstance(FullAllowanceCheckResDto, { all: true }))
     );
     expect(getWrites()).toEqual({});
   });

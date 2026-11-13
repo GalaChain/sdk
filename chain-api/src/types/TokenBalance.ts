@@ -316,6 +316,19 @@ export class TokenBalance extends ChainObject {
     return this.instanceIds?.filter((id) => !TokenInstance.isFungible(id)) ?? [];
   }
 
+  /**
+   * Instance identifiers whose allowances are relevant for this balance: every held NFT
+   * instance, or the fungible instance (0) when this balance holds a positive fungible
+   * quantity. Empty when there is nothing held to grant an allowance against.
+   */
+  public getAllowanceCheckInstanceIds(): BigNumber[] {
+    if (this.containsAnyNftInstanceId()) {
+      return this.getNftInstanceIds();
+    }
+
+    return this.getQuantityTotal().isGreaterThan(0) ? [TokenInstance.FUNGIBLE_TOKEN_INSTANCE] : [];
+  }
+
   public cleanupExpiredHolds(currentTime: number): TokenBalance {
     this.lockedHolds = this.getUnexpiredLockedHolds(currentTime);
     return this;
