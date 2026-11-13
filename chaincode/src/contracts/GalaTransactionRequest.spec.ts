@@ -121,6 +121,59 @@ describe("ApplyRequests uniqueKey", () => {
   });
 });
 
+describe("saveRequest duplicate key", () => {
+  it("rejects a second save of the same method within one transaction", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "k1", value: "v1" },
+      "request-uk-1"
+    );
+
+    // When & Then
+    await expect(
+      saveRequest(
+        ctx,
+        contractName,
+        "TestGalaContract:ApplyPutKv",
+        { key: "k2", value: "v2" },
+        "request-uk-2"
+      )
+    ).rejects.toThrow(/already scheduled/);
+  });
+
+  it("allows different request methods within one transaction", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    // When
+    const first = await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "k1", value: "v1" },
+      "request-uk-1"
+    );
+    const second = await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyErrorAfterExternalCall",
+      { key: "k2", value: "v2" },
+      "request-uk-2"
+    );
+
+    // Then
+    expect(first).toEqual({ scheduled: true });
+    expect(second).toEqual({ scheduled: true });
+  });
+});
+
 describe("applySavedRequests repeated sweeps", () => {
   it("applies a saved request at most once across sweeps in the same transaction", async () => {
     // Given

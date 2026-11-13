@@ -15,6 +15,7 @@
 import {
   AppliedRequest,
   ApplyRequestsDto,
+  ConflictError,
   GalaChainResponse,
   HasPendingApplyRequestsDto,
   NotImplementedError,
@@ -81,6 +82,13 @@ export async function saveRequest(
     requestMethodKey,
     ctx.stub.getTxID()
   ]);
+
+  // The queue key is derived from the transaction id, time and method key, so a second save
+  // of the same method within one transaction would target this same key and silently replace
+  // the request already staged in this transaction. Reject the duplicate instead of overwriting.
+  if (rangedKey in ctx.stub.getWrites()) {
+    throw new ConflictError(`A request for '${requestMethodKey}' is already scheduled in this transaction`);
+  }
 
   const requestData: SavedRequest = {
     requestMethodKey,
