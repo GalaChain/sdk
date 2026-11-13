@@ -64,7 +64,7 @@ describe("grantNftCollectionAuthorization", () => {
 
     const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
       .callingUser(users.testUser1)
-      .savedState(saved);
+      .savedState(saved, existingReservation(collection));
 
     const expectedAuthorization = existingAuthorization(
       [users.testUser1.identityKey, users.testUser2.identityKey].sort()
@@ -104,7 +104,7 @@ describe("grantNftCollectionAuthorization", () => {
 
     const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
       .callingUser(users.testUser1)
-      .savedState(saved);
+      .savedState(saved, existingReservation(collection));
 
     // When
     const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser2.identityKey).then(
@@ -179,6 +179,60 @@ describe("grantNftCollectionAuthorization case-variant squatting", () => {
     // Then
     expect(result.collection).toEqual("Legacy");
     expect(result.authorizedUsers).toEqual([users.testUser2.identityKey]);
+  });
+
+  it("should backfill the reservation when a member updates an authorization without one", async () => {
+    // Given: an authorization exists without a companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], claimed);
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(legacy);
+
+    const expectedAuthorization = existingAuthorization(
+      [users.testUser1.identityKey, users.testUser2.identityKey].sort(),
+      claimed
+    );
+    const expectedReservation = existingReservation(claimed);
+
+    // When
+    await grantNftCollectionAuthorization(ctx, claimed, users.testUser2.identityKey).then(() =>
+      ctx.stub.flushWrites()
+    );
+
+    // Then
+    expect(getWrites()).toEqual(writesMap(expectedAuthorization, expectedReservation));
+  });
+
+  it("should reject a case variant after an authorization is reconciled on update", async () => {
+    // Given: an authorization without a companion reservation
+    const legacy = existingAuthorization([users.testUser1.identityKey], claimed);
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(legacy);
+
+    // When: the owner updates it (backfilling the reservation), then a stranger attempts a variant
+    await grantNftCollectionAuthorization(ctx, claimed, users.testUser2.identityKey);
+    await ctx.stub.flushWrites();
+
+    ctx.resetCallingUser();
+    ctx.callingUserData = {
+      alias: users.testUser3.identityKey,
+      ethAddress: users.testUser3.ethAddress,
+      roles: users.testUser3.roles,
+      signedBy: [],
+      signatureQuorum: 0,
+      allowedSigners: [],
+      isMultisig: false
+    };
+
+    const result = await grantNftCollectionAuthorization(ctx, "mirandus", users.testUser3.identityKey).catch(
+      (e) => e
+    );
+
+    // Then
+    expect(result).toEqual(new CollectionNameAlreadyClaimedError("mirandus", claimed));
   });
 
   it("should reserve the name on first claim so a later variant is blocked", async () => {

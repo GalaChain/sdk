@@ -43,26 +43,17 @@ export async function grantNftCollectionAuthorization(
       throw new UserNotAuthorizedForCollectionError(ctx.callingUser, collection);
     }
 
+    // Keep the normalized-name reservation consistent. Authorizations created before the
+    // reservation index existed have no companion reservation, so backfill it on update.
+    await reconcileNftCollectionNameReservation(ctx, collection);
+
     // Add user if not already in the list
     if (!authorization.authorizedUsers.includes(authorizedUser)) {
       authorization.authorizedUsers.push(authorizedUser);
       authorization.authorizedUsers.sort(); // Keep sorted for consistency
     }
   } else {
-    // A collection name is claimed across every letter case, so a name that differs from an
-    // existing claim only by case cannot be claimed by anyone else.
-    const reservation = await fetchNftCollectionNameReservation(ctx, collection);
-
-    if (reservation !== undefined && reservation.collection !== collection) {
-      throw new CollectionNameAlreadyClaimedError(collection, reservation.collection);
-    }
-
-    if (reservation === undefined) {
-      const newReservation = new NftCollectionNameReservation();
-      newReservation.normalizedName = NftCollectionNameReservation.normalize(collection);
-      newReservation.collection = collection;
-      await putChainObject(ctx, newReservation);
-    }
+    await reconcileNftCollectionNameReservation(ctx, collection);
 
     // Create new authorization object
     authorization = new NftCollectionAuthorization();
@@ -72,6 +63,27 @@ export async function grantNftCollectionAuthorization(
 
   await putChainObject(ctx, authorization);
   return authorization;
+}
+
+// Ensure a normalized-name reservation exists for the collection, creating it when absent so
+// legacy authorizations get backfilled. A collection name is claimed across every letter case,
+// so a name that differs from an existing claim only by case cannot be claimed by anyone else.
+async function reconcileNftCollectionNameReservation(
+  ctx: GalaChainContext,
+  collection: string
+): Promise<void> {
+  const reservation = await fetchNftCollectionNameReservation(ctx, collection);
+
+  if (reservation !== undefined && reservation.collection !== collection) {
+    throw new CollectionNameAlreadyClaimedError(collection, reservation.collection);
+  }
+
+  if (reservation === undefined) {
+    const newReservation = new NftCollectionNameReservation();
+    newReservation.normalizedName = NftCollectionNameReservation.normalize(collection);
+    newReservation.collection = collection;
+    await putChainObject(ctx, newReservation);
+  }
 }
 
 async function fetchNftCollectionNameReservation(
