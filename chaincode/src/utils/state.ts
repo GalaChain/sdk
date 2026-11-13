@@ -346,7 +346,7 @@ export async function getObjectByKey<T extends ChainObject>(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return ChainObject.deserialize(constructor, objectBuffer.toString());
+      return ChainObject.deserialize(constructor, Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }
@@ -392,7 +392,7 @@ export async function getRangedObjectByKey<T extends RangedChainObject>(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return RangedChainObject.deserialize(constructor, objectBuffer.toString());
+      return RangedChainObject.deserialize(constructor, Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }
@@ -418,7 +418,7 @@ export async function getPlainObjectByKey(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return JSON.parse(objectBuffer.toString());
+      return JSON.parse(Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }

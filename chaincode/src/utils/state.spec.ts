@@ -12,12 +12,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainKey, ChainObject, ForbiddenError } from "@gala-chain/api";
+import { ChainKey, ChainObject, ForbiddenError, RangedChainObject } from "@gala-chain/api";
 import { IsString } from "class-validator";
 
 import { GalaChainContext } from "../types";
 import { CachedKV, FabricIterable, fabricIterable } from "../types/FabricIterable";
-import { getObjectsByPartialCompositeKey } from "./state";
+import {
+  getObjectByKey,
+  getObjectsByPartialCompositeKey,
+  getPlainObjectByKey,
+  getRangedObjectByKey
+} from "./state";
 
 // Matches the Fabric default total query limit enforced in state.ts.
 const TOTAL_RESULTS_LIMIT = 100 * 1000;
@@ -28,6 +33,25 @@ class TestKeyedObject extends ChainObject {
   @ChainKey({ position: 0 })
   @IsString()
   id: string;
+}
+
+class TestRangedObject extends RangedChainObject {
+  static INDEX_KEY = "test-ranged";
+
+  @ChainKey({ position: 0 })
+  @IsString()
+  id: string;
+}
+
+// Builds a ctx whose cached point reader returns the given bytes verbatim, so a
+// test can supply a plain Uint8Array rather than a Node Buffer.
+function ctxReturningBytes(value: Uint8Array): GalaChainContext {
+  const ctx = new GalaChainContext({});
+  ctx.stub = {
+    getCachedState: async () => value,
+    setActiveOtelSpan: () => undefined
+  } as unknown as GalaChainContext["stub"];
+  return ctx;
 }
 
 // Lazily yields `total` results and records how many were pulled, so a test
@@ -97,5 +121,43 @@ describe("getObjectsByPartialCompositeKey", () => {
     // Then
     expect(results).toHaveLength(3);
     expect(counter.consumed).toBe(3);
+  });
+});
+
+describe("point readers decode a plain Uint8Array as UTF-8", () => {
+  it("getObjectByKey decodes JSON stored as a plain Uint8Array", async () => {
+    // Given
+    const json = JSON.stringify(Object.assign(new TestKeyedObject(), { id: "abc" }).toPlainObject());
+    const ctx = ctxReturningBytes(Uint8Array.from(Buffer.from(json, "utf8")));
+
+    // When
+    const result = await getObjectByKey(ctx, TestKeyedObject, "any-key");
+
+    // Then
+    expect(result.id).toBe("abc");
+  });
+
+  it("getRangedObjectByKey decodes JSON stored as a plain Uint8Array", async () => {
+    // Given
+    const json = JSON.stringify(Object.assign(new TestRangedObject(), { id: "abc" }).toPlainObject());
+    const ctx = ctxReturningBytes(Uint8Array.from(Buffer.from(json, "utf8")));
+
+    // When
+    const result = await getRangedObjectByKey(ctx, TestRangedObject, "any-key");
+
+    // Then
+    expect(result.id).toBe("abc");
+  });
+
+  it("getPlainObjectByKey decodes JSON stored as a plain Uint8Array", async () => {
+    // Given
+    const json = JSON.stringify({ id: "abc" });
+    const ctx = ctxReturningBytes(Uint8Array.from(Buffer.from(json, "utf8")));
+
+    // When
+    const result = await getPlainObjectByKey(ctx, "any-key");
+
+    // Then
+    expect(result).toEqual({ id: "abc" });
   });
 });
