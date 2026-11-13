@@ -15,7 +15,6 @@
 import { ChainError, ErrorCode } from "@gala-chain/api";
 import { Context } from "fabric-contract-api";
 
-import { getCaIdentityAlias } from "../contracts/getCaIdentityAlias";
 import { GalaChainContext, GalaChainStub } from "../types";
 import { getObjectByKey, putChainObject } from "../utils/state";
 import { CallerUniqueTransaction, UniqueTransaction } from "./UniqueTransaction";
@@ -37,7 +36,10 @@ export class UniqueTransactionService {
     try {
       return ctx.callingUser;
     } catch {
-      return getCaIdentityAlias(ctx);
+      // No application alias either. Use the canonical Fabric identity, which
+      // stays stable for an authorized certificate regardless of its subject
+      // layout, instead of converting the certificate subject into an alias.
+      return `${ctx.clientIdentity.getMSPID()}|${ctx.clientIdentity.getID()}`;
     }
   }
 

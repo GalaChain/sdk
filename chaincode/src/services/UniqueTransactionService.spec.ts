@@ -152,6 +152,26 @@ describe("UniqueTransactionService", () => {
     );
   });
 
+  it("records a key for an identity whose certificate subject uses an unsupported layout", async () => {
+    // Given a caller with no application alias or address, whose authorized
+    // certificate subject does not follow the OU-first layout
+    const { ctx } = fixture(TestGalaContract);
+    ctx.clientIdentity = {
+      getMSPID: () => "CuratorOrg",
+      getID: () => "x509::/CN=curator-admin/C=US::/C=US/CN=ca.curator.local",
+      getIDBytes: () => Buffer.from(""),
+      assertAttributeValue: () => {
+        throw new Error("Method 'assertAttributeValue' not implemented.");
+      },
+      getAttributeValue: () => null
+    } as unknown as typeof ctx.clientIdentity;
+
+    // When & Then the unique key is recorded without a certificate format error
+    await expect(
+      UniqueTransactionService.ensureUniqueTransaction(ctx, "ca-layout-uk")
+    ).resolves.toBeUndefined();
+  });
+
   it("rejects a key already stored without a caller", async () => {
     const legacy = new UniqueTransaction();
     legacy.uniqueKey = "legacy-uk";
