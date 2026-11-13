@@ -86,6 +86,9 @@ export class FetchNftCollectionAuthorizationDto extends ChainCallDTO {
   description: "DTO for fetching all NFT collection authorizations with pagination support."
 })
 export class FetchNftCollectionAuthorizationsWithPaginationDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 100;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Optional bookmark for pagination. Use the bookmark from the previous response to fetch the next page."
@@ -95,15 +98,15 @@ export class FetchNftCollectionAuthorizationsWithPaginationDto extends ChainCall
   public bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchNftCollectionAuthorizationsWithPaginationDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchNftCollectionAuthorizationsWithPaginationDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchNftCollectionAuthorizationsWithPaginationDto.MAX_LIMIT)
   @IsInt()
-  public limit?: number;
-
-  public static readonly DEFAULT_LIMIT = 100;
+  public limit?: number = FetchNftCollectionAuthorizationsWithPaginationDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

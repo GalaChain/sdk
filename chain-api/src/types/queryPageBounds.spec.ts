@@ -19,7 +19,7 @@ import { TokenInstanceQueryKey } from "./TokenInstance";
 import { FetchBurnsDto } from "./burn";
 import { FetchFeeAuthorizationsDto } from "./fee";
 import { FetchNftCollectionAuthorizationsWithPaginationDto } from "./nftCollection";
-import { FetchOracleDefinitionsDto } from "./oracle";
+import { FetchOracleAssertionsDto, FetchOracleDefinitionsDto } from "./oracle";
 
 it("should reject a token query key that skips a component", async () => {
   const gapped = plainToInstance(TokenInstanceQueryKey, { collection: "TEST", type: "Potion" });
@@ -73,5 +73,21 @@ it("should reject a page size outside 1 to 10000", async () => {
     expect(fraction.map((error) => error.property)).toContain("limit");
     expect(tooLarge.map((error) => error.property)).toContain("limit");
     expect(allowed.map((error) => error.property)).not.toContain("limit");
+  }
+});
+
+it("should apply the DTO's own default limit when the limit is omitted", async () => {
+  const dtoClasses = [
+    FetchFeeAuthorizationsDto,
+    FetchNftCollectionAuthorizationsWithPaginationDto,
+    FetchOracleAssertionsDto
+  ];
+
+  for (const dtoClass of dtoClasses) {
+    const omitted = plainToInstance(dtoClass, {});
+
+    expect(omitted.limit).toBe(dtoClass.DEFAULT_LIMIT);
+    expect(dtoClass.DEFAULT_LIMIT).toBeLessThanOrEqual(dtoClass.MAX_LIMIT);
+    expect(await validate(omitted)).toEqual([]);
   }
 });

@@ -103,6 +103,9 @@ export class FetchOracleDefinitionsDto extends ChainCallDTO {
   description: "Fetch Oracle Assertions with pagination"
 })
 export class FetchOracleAssertionsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "(optional). Provide a oracle name key to fetch a specific oracle definition"
   })
@@ -132,13 +135,15 @@ export class FetchOracleAssertionsDto extends ChainCallDTO {
   bookmark?: string | undefined;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchOracleAssertionsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchOracleAssertionsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchOracleAssertionsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number | undefined;
+  limit?: number | undefined = FetchOracleAssertionsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

@@ -189,6 +189,9 @@ export class FeeAuthorizationResDto extends ChainCallDTO {
     "Optional properties can be added to narrow the search result set."
 })
 export class FetchFeeAuthorizationsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "Owner of the token burned to authorize a fee balance credit on another channel."
   })
@@ -236,13 +239,15 @@ export class FetchFeeAuthorizationsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeAuthorizationsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeAuthorizationsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeAuthorizationsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchFeeAuthorizationsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
