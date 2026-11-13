@@ -15,6 +15,7 @@
 import {
   RuntimeError,
   TokenBalance,
+  TokenClass,
   TokenInstanceKey,
   UserAlias,
   ValidationFailedError
@@ -25,7 +26,7 @@ import { fetchOrCreateBalance } from "../balances";
 import { fetchTokenClass, fetchTokenInstance } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
-import { UnlockForbiddenUserError } from "./LockError";
+import { NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
 
 export interface UnlockTokenParams {
   tokenInstanceKey: TokenInstanceKey;
@@ -39,7 +40,13 @@ export async function unlockToken(
   { tokenInstanceKey, name, quantity, owner }: UnlockTokenParams
 ): Promise<TokenBalance> {
   if (tokenInstanceKey.isFungible()) {
-    return unlockFungibleToken(ctx, { tokenInstanceKey, name, quantity, owner });
+    const tokenClass = await fetchTokenClass(ctx, tokenInstanceKey);
+
+    if (tokenClass.isNonFungible) {
+      throw new NonFungibleUnlockQuantityError(tokenInstanceKey.toStringKey());
+    }
+
+    return unlockFungibleToken(ctx, { tokenInstanceKey, name, quantity, owner }, tokenClass);
   }
 
   const tokenInstance = await fetchTokenInstance(ctx, tokenInstanceKey);
@@ -82,7 +89,8 @@ export async function unlockToken(
 
 export async function unlockFungibleToken(
   ctx: GalaChainContext,
-  { tokenInstanceKey, name, quantity, owner }: UnlockTokenParams
+  { tokenInstanceKey, name, quantity, owner }: UnlockTokenParams,
+  tokenClass: TokenClass
 ): Promise<TokenBalance> {
   owner = owner ?? ctx.callingUser;
   const quantityToUnlock = quantity ?? new BigNumber("0");
@@ -93,7 +101,6 @@ export async function unlockFungibleToken(
 
   // determine if user is authorized to unlock
   // if calling user is not authorized, always token class authority can unlock
-  const tokenClass = await fetchTokenClass(ctx, tokenInstanceKey);
   const isTokenAuthority = tokenClass.authorities.includes(ctx.callingUser);
 
   const balance = await fetchOrCreateBalance(ctx, owner, tokenInstanceKey.getTokenClassKey());

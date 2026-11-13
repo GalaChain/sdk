@@ -263,6 +263,8 @@ export class TokenBalance extends ChainObject {
   }
 
   public unlockInstance(instanceId: BigNumber, name: string | undefined, currentTime: number): void {
+    this.ensureInstanceIsNft(instanceId);
+
     const unexpiredLockedHolds = this.getUnexpiredLockedHolds(currentTime);
     const updated = unexpiredLockedHolds.filter((h) => !h.matches(instanceId, name));
 

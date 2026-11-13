@@ -18,7 +18,7 @@ import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
-import { UnlockForbiddenUserError } from "./LockError";
+import { NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
 
 describe("UnlockToken", () => {
   test(`UnlockToken removes a "lock" hold from a user's GalaChainTokenBalance`, async () => {
@@ -230,6 +230,35 @@ describe("UnlockToken", () => {
       GalaChainResponse.Error(
         new UnlockForbiddenUserError(users.attacker.identityKey, nftInstanceKey.toStringKey())
       )
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  test("rejects an NFT class key with instance 0 from the fungible unlock path", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const nftInstanceZeroKey = nft.tokenInstance1Key((plain) => ({
+      ...plain,
+      instance: new BigNumber(0)
+    }));
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(nftClass);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, {
+      tokenInstance: nftInstanceZeroKey,
+      quantity: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(new NonFungibleUnlockQuantityError(nftInstanceZeroKey.toStringKey()))
     );
     expect(getWrites()).toEqual({});
   });

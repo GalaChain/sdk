@@ -640,6 +640,17 @@ describe("non-fungible", () => {
     expect(error).toThrow("is not locked");
   });
 
+  it("should fail to unlock instance for non-nft instanceId", () => {
+    // Given
+    const balance = emptyBalance();
+
+    // When
+    const error = () => balance.unlockInstance(new BigNumber(0), undefined, Date.now());
+
+    // Then
+    expect(error).toThrow("Instance ID must be positive integer");
+  });
+
   it("should find locked hold", () => {
     // Given
     const unexpiredHold = createHold(new BigNumber(1), 0);
