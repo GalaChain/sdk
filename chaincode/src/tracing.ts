@@ -100,12 +100,15 @@ export function initTracing(): void {
   if (initAttempted) {
     return;
   }
-  initAttempted = true;
 
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   if (!endpoint) {
+    // Do not latch when no endpoint is configured yet: the barrel calls this on
+    // import, so an endpoint set later in the same process must still initialize.
     return;
   }
+
+  initAttempted = true;
 
   const serviceName = process.env.OTEL_SERVICE_NAME ?? "gala-chaincode";
   const serviceVersion = process.env.OTEL_SERVICE_VERSION;

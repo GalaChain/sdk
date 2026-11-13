@@ -72,6 +72,19 @@ describe("tracing", () => {
     expect(ok).toBe(false);
   });
 
+  it("should initialize when the endpoint is configured after an earlier call with none", async () => {
+    // Given — first call happens (as on barrel import) before the endpoint is set
+    delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    await _resetTracingForTests();
+    expect(isTracingEnabled()).toBe(false);
+
+    // When — the endpoint is configured later in the same process
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+
+    // Then — a later call still creates the provider
+    expect(isTracingEnabled()).toBe(true);
+  });
+
   it("should fail startup check when endpoint is unreachable", async () => {
     // Given
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
