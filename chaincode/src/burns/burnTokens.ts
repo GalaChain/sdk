@@ -37,6 +37,7 @@ import { fetchOrCreateBalance } from "../balances";
 import { InvalidDecimalError, fetchTokenInstance } from "../token";
 import { GalaChainContext } from "../types";
 import {
+  deleteChainObject,
   getObjectByKey,
   getRangedObjectByKey,
   inverseEpoch,
@@ -195,6 +196,12 @@ export async function burnTokens(
     await putChainObject(ctx, userBalance);
     await putChainObject(ctx, newBurn);
     await putRangedChainObject(ctx, newBurnCounter);
+
+    if (tokenInstance.isNonFungible) {
+      // A burned NFT no longer has a balance entry; delete its instance record too, so
+      // lookups stop reporting the pre-burn owner as if the instance were still held.
+      await deleteChainObject(ctx, tokenInstance);
+    }
 
     burnResponses.push(newBurn);
   }

@@ -76,7 +76,8 @@ describe("BurnTokens", () => {
       writesMap(
         plainToInstance(TokenBalance, { ...tokenBalance, quantity: new BigNumber(0), instanceIds: [] }),
         nftTokenBurn,
-        nftTokenBurnCounter
+        nftTokenBurnCounter,
+        { key: nftInstance.getCompositeKey(), isDelete: true }
       )
     );
   });
