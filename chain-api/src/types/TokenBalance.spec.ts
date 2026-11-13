@@ -779,6 +779,44 @@ describe("non-fungible", () => {
   });
 });
 
+describe("locked holds bound", () => {
+  it("should reject locking fungible quantity once the active hold count reaches the max", () => {
+    // Given
+    const balance = emptyBalance();
+    balance.addQuantity(new BigNumber(TokenBalance.MAX_LOCKED_HOLDS));
+
+    for (let i = 0; i < TokenBalance.MAX_LOCKED_HOLDS; i++) {
+      balance.lockQuantity(createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, new BigNumber(1)));
+    }
+
+    // When
+    const error = () =>
+      balance.lockQuantity(createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, new BigNumber(0)));
+
+    // Then
+    expect(error).toThrow(`already has the maximum of ${TokenBalance.MAX_LOCKED_HOLDS} active locked holds`);
+  });
+
+  it("should reject locking an NFT instance once the active hold count reaches the max", () => {
+    // Given
+    const balance = emptyBalance();
+
+    for (let i = 1; i <= TokenBalance.MAX_LOCKED_HOLDS + 1; i++) {
+      balance.addInstance(new BigNumber(i));
+    }
+    for (let i = 1; i <= TokenBalance.MAX_LOCKED_HOLDS; i++) {
+      balance.lockInstance(createHold(new BigNumber(i), 0), Date.now());
+    }
+
+    // When
+    const error = () =>
+      balance.lockInstance(createHold(new BigNumber(TokenBalance.MAX_LOCKED_HOLDS + 1), 0), Date.now());
+
+    // Then
+    expect(error).toThrow(`already has the maximum of ${TokenBalance.MAX_LOCKED_HOLDS} active locked holds`);
+  });
+});
+
 describe("vesting hold locked quantity", () => {
   function vestingHold(quantity: BigNumber, vestingPeriodStart: number, expires: number): TokenHold {
     return new TokenHold({

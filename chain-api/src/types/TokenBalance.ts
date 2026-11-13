@@ -90,9 +90,25 @@ export class TokenQuantityNotUnlockedError extends ValidationFailedError {
   }
 }
 
+export class TooManyLockedHoldsError extends ValidationFailedError {
+  constructor(owner: string, tokenClass: TokenClassKeyProperties, max: number) {
+    const tokenClassKey = TokenClassKey.toStringKey(tokenClass);
+    super(`Balance of ${owner} for ${tokenClassKey} already has the maximum of ${max} active locked holds`, {
+      owner,
+      tokenClassKey,
+      max
+    });
+  }
+}
+
 export class TokenBalance extends ChainObject {
   @Exclude()
   public static readonly INDEX_KEY = "GCTB";
+
+  // Independent of any quantity limit: caps how many active holds a single balance can
+  // accumulate, regardless of their quantity. Checked only when a new hold is added, so it
+  // does not reject balances whose already-stored holds exceed it.
+  public static readonly MAX_LOCKED_HOLDS = 1000;
 
   @ChainKey({ position: 0 })
   @IsUserAlias()
@@ -264,7 +280,9 @@ export class TokenBalance extends ChainObject {
     this.ensureInstanceIsInBalance(hold.instanceId);
     this.ensureInstanceIsNotLockedWithTheSameName(hold.instanceId, hold.name, currentTime);
 
-    this.lockedHolds = [...this.getUnexpiredLockedHolds(currentTime), hold];
+    const unexpiredLockedHolds = this.getUnexpiredLockedHolds(currentTime);
+    this.ensureLockedHoldsWithinLimit(unexpiredLockedHolds.length);
+    this.lockedHolds = [...unexpiredLockedHolds, hold];
   }
 
   public unlockInstance(instanceId: BigNumber, name: string | undefined, currentTime: number): void {
@@ -549,6 +567,12 @@ export class TokenBalance extends ChainObject {
     }
   }
 
+  private ensureLockedHoldsWithinLimit(currentUnexpiredHoldsCount: number): void {
+    if (currentUnexpiredHoldsCount >= TokenBalance.MAX_LOCKED_HOLDS) {
+      throw new TooManyLockedHoldsError(this.owner, this, TokenBalance.MAX_LOCKED_HOLDS);
+    }
+  }
+
   private ensureTokenQuantityHoldIsFungible(hold: TokenHold) {
     if (!hold.instanceId.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
       const message = `Attempted to perform FT-specific operation on balance containing NFT instances`;
@@ -563,7 +587,9 @@ export class TokenBalance extends ChainObject {
     this.ensureTokenQuantityHoldIsFungible(hold);
     this.ensureQuantityIsSpendable(hold.quantity, hold.created);
 
-    this.lockedHolds = [...this.getUnexpiredLockedHolds(hold.created), hold];
+    const unexpiredLockedHolds = this.getUnexpiredLockedHolds(hold.created);
+    this.ensureLockedHoldsWithinLimit(unexpiredLockedHolds.length);
+    this.lockedHolds = [...unexpiredLockedHolds, hold];
   }
 
   private isCallingUserAuthorized(
