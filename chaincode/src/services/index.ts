@@ -17,7 +17,7 @@ import { PublicKeyService } from "./PublicKeyService";
 import { UniqueTransaction } from "./UniqueTransaction";
 import { UniqueTransactionConflictError } from "./UniqueTransactionError";
 import { UniqueTransactionService } from "./UniqueTransactionService";
-import { resolveUserAlias, resolveUserAliases } from "./resolveUserAlias";
+import { ethAliasFromUserRef, resolveUserAlias, resolveUserAliases } from "./resolveUserAlias";
 
 export {
   PublicKeyService,
@@ -26,5 +26,6 @@ export {
   UniqueTransactionConflictError,
   PkInvalidSignatureError,
   resolveUserAlias,
-  resolveUserAliases
+  resolveUserAliases,
+  ethAliasFromUserRef
 };

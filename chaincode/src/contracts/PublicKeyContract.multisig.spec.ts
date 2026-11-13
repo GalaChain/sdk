@@ -691,6 +691,84 @@ describe("PublicKeyContract Multisignature", () => {
         })
       );
     });
+
+    it("removes a stored signer after its address is registered under a separate alias", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2, key3] = keys;
+
+      // The first signer's key is later registered under its own alias, so resolving
+      // its address now yields that alias instead of the stored eth| signer entry.
+      const registerDto = (
+        await createValidSubmitDTO(RegisterUserDto, {
+          user: asValidUserAlias("client|registered-signer"),
+          publicKey: key1.publicKey
+        })
+      )
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .withPublicKeySignedBy(key1.privateKey)
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+      expect(await chaincode.invoke("PublicKeyContract:RegisterUser", registerDto)).toEqual(
+        transactionSuccess()
+      );
+
+      const removeDto = (
+        await createValidSubmitDTO(RemoveSignerDto, {
+          signer: asValidUserRef(signatures.getEthAddress(key1.publicKey)),
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:RemoveSigner",
+          signerAddress: alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key2.privateKey)
+        .signed(key3.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RemoveSigner", removeDto);
+
+      // Then
+      expect(response).toEqual(transactionSuccess());
+
+      const profileResponse = await getUserProfile(chaincode, alias);
+      expect(profileResponse).toEqual(
+        transactionSuccess({
+          alias,
+          roles: UserProfile.DEFAULT_ROLES,
+          signatureQuorum: 2,
+          signers: [
+            `eth|${signatures.getEthAddress(key2.publicKey)}`,
+            `eth|${signatures.getEthAddress(key3.publicKey)}`
+          ].sort()
+        })
+      );
+    });
+
+    it("rejects removing a signer that is not in the roster", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2] = keys;
+      const outsider = await createRegisteredUser(chaincode);
+
+      const removeDto = (
+        await createValidSubmitDTO(RemoveSignerDto, {
+          signer: asValidUserRef(outsider.alias),
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:RemoveSigner",
+          signerAddress: alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key1.privateKey)
+        .signed(key2.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RemoveSigner", removeDto);
+
+      // Then
+      expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+      expect(response).toEqual(transactionErrorMessageContains("is not in the list of signers"));
+    });
   });
 
   describe("UpdateSigners", () => {

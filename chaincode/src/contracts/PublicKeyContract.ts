@@ -30,7 +30,7 @@ import {
 } from "@gala-chain/api";
 import { Info } from "fabric-contract-api";
 
-import { PublicKeyService, resolveUserAlias, resolveUserAliases } from "../services";
+import { PublicKeyService, ethAliasFromUserRef, resolveUserAlias, resolveUserAliases } from "../services";
 import { PkNotFoundError } from "../services/PublicKeyError";
 import { GalaChainContext } from "../types";
 import { getVersion } from "../utils/version";
@@ -132,7 +132,7 @@ export class PublicKeyContract extends GalaContract {
   })
   public async RemoveSigner(ctx: GalaChainContext, dto: RemoveSignerDto): Promise<void> {
     const signer = await resolveUserAlias(ctx, dto.signer);
-    await PublicKeyService.removeSigner(ctx, signer);
+    await PublicKeyService.removeSigner(ctx, signer, ethAliasFromUserRef(dto.signer));
   }
 
   @Submit({
@@ -140,7 +140,8 @@ export class PublicKeyContract extends GalaContract {
     description: "Updates signers for the calling user's multisig setup by adding and/or removing signers."
   })
   public async UpdateSigners(ctx: GalaChainContext, dto: UpdateSignersDto): Promise<void> {
-    const signersToRemove = await resolveUserAliases(ctx, dto.toRemove);
+    const toRemove = dto.toRemove ?? [];
+    const signersToRemove = await resolveUserAliases(ctx, toRemove);
     const signersToAdd = await resolveUserAliases(ctx, dto.toAdd);
 
     // Check for conflicts: same signer in both toAdd and toRemove
@@ -151,8 +152,8 @@ export class PublicKeyContract extends GalaContract {
       }
     }
 
-    for (const signer of signersToRemove) {
-      await PublicKeyService.removeSigner(ctx, signer);
+    for (let i = 0; i < signersToRemove.length; i++) {
+      await PublicKeyService.removeSigner(ctx, signersToRemove[i], ethAliasFromUserRef(toRemove[i]));
     }
 
     for (const signer of signersToAdd) {

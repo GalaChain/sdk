@@ -456,7 +456,11 @@ export class PublicKeyService {
     );
   }
 
-  public static async removeSigner(ctx: GalaChainContext, signerToRemove: UserAlias): Promise<void> {
+  public static async removeSigner(
+    ctx: GalaChainContext,
+    signerToRemove: UserAlias,
+    storedReference?: UserAlias
+  ): Promise<void> {
     const userAlias = ctx.callingUser;
     const currentUserProfile = await PublicKeyService.getUserProfile(ctx, userAlias);
 
@@ -465,6 +469,19 @@ export class PublicKeyService {
     }
 
     const allSigners = currentUserProfile.signers ?? [];
+
+    // Prefer removing a specifically stored eth| reference over the alias its
+    // address may have later been registered under, so a stale entry can be removed.
+    const signer =
+      storedReference !== undefined && allSigners.includes(storedReference)
+        ? storedReference
+        : signerToRemove;
+
+    // Require the signer to actually be present, so a removal cannot report
+    // success without changing the roster.
+    if (!allSigners.includes(signer)) {
+      throw new ValidationFailedError(`Signer ${signer} is not in the list of signers`);
+    }
 
     // Check if we have multiple signers (multisig setup)
     if (allSigners.length <= 1) {
@@ -477,13 +494,13 @@ export class PublicKeyService {
     }
 
     // Check if the signer to remove is the calling transaction signer
-    if (ctx.callingUserSignedBy.includes(signerToRemove)) {
-      const msg = `Cannot remove the signer ${signerToRemove} that is the calling transaction signer`;
+    if (ctx.callingUserSignedBy.includes(signer)) {
+      const msg = `Cannot remove the signer ${signer} that is the calling transaction signer`;
       throw new ValidationFailedError(msg);
     }
 
-    // Update signers list by removing the signer to remove
-    const updatedSigners = allSigners.filter((signer) => signer !== signerToRemove);
+    // Update signers list by removing the signer
+    const updatedSigners = allSigners.filter((s) => s !== signer);
     updatedSigners.sort();
 
     await PublicKeyService.putUserProfile(

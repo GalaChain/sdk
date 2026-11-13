@@ -60,6 +60,30 @@ export async function resolveUserAlias(ctx: GalaChainContext, userRef: string): 
   throw new ValidationFailedError(`Invalid user reference (${key}): ${userRef}`, { userRef });
 }
 
+/**
+ * Returns the stable `eth|<address>` alias for a reference that denotes an
+ * Ethereum address, or undefined for any other reference. This matches the
+ * form stored before the address is registered under a separate alias, so a
+ * specifically stored eth| reference can be targeted directly instead of being
+ * retargeted to the alias its address was later registered under.
+ */
+export function ethAliasFromUserRef(userRef: string): UserAlias | undefined {
+  const res = validateUserRef(userRef);
+
+  const rawEthAddress =
+    res === UserRefValidationResult.VALID_ETH_ADDRESS
+      ? userRef
+      : res === UserRefValidationResult.VALID_USER_ALIAS && userRef.startsWith("eth|")
+        ? userRef.slice(4)
+        : undefined;
+
+  if (rawEthAddress === undefined) {
+    return undefined;
+  }
+
+  return asValidUserAlias(`eth|${signatures.normalizeEthAddress(rawEthAddress)}`);
+}
+
 async function resolveAliasFromEthAddress(ctx: GalaChainContext, rawEthAddress: string): Promise<UserAlias> {
   const ethAddress = signatures.normalizeEthAddress(rawEthAddress);
   const userProfile = await PublicKeyService.getUserProfile(ctx, ethAddress);
