@@ -264,19 +264,42 @@ test("calculateAmounts() spreads a small fee's leftover units across equal recip
   // Then
   // Each recipient's exact share (0.002) ties at the same fractional remainder, so the two
   // leftover units are spread across the first two recipients instead of all going to the last.
+  // Recipients whose share rounds down to zero are omitted rather than dispatched as no-op legs.
   expect(burnQuantity.toFixed()).toBe("0");
-  expect(transfers.map((t) => t.transferQuantity.toFixed())).toEqual([
-    "0.01",
-    "0.01",
-    "0",
-    "0",
-    "0",
-    "0",
-    "0",
-    "0",
-    "0",
-    "0"
+  expect(
+    transfers.map((t) => ({ transferToUser: t.transferToUser, quantity: t.transferQuantity.toFixed() }))
+  ).toEqual([
+    { transferToUser: "client|pool-0", quantity: "0.01" },
+    { transferToUser: "client|pool-1", quantity: "0.01" }
   ]);
+});
+
+test("calculateAmounts() omits transfer legs whose configured percentage is zero", () => {
+  // Given
+  const transferPercentages = [
+    plainToInstance(FeeCodeTransferPercentage, {
+      transferToUser: "client|zero-share",
+      transferPercentage: 0
+    }),
+    plainToInstance(FeeCodeTransferPercentage, {
+      transferToUser: "client|full-share",
+      transferPercentage: 1
+    })
+  ];
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0,
+    transferPercentages
+  });
+
+  // When
+  const [, transfers] = splitFormula.calculateAmounts(new BigNumber("10"), 8);
+
+  // Then
+  expect(transfers).toHaveLength(1);
+  expect(transfers[0].transferToUser).toBe("client|full-share");
+  expect(transfers[0].transferQuantity.toFixed()).toBe("10");
 });
 
 test("calculateAmounts() rejects a fee with more decimals than the token supports", () => {

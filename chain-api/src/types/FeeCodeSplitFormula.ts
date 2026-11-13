@@ -135,13 +135,22 @@ export class FeeCodeSplitFormula extends ChainObject {
     const [burnShare, ...transferShares] = shares;
 
     for (let i = 0; i < transferPercentages.length; i++) {
-      const transferQuantity = plainToInstance(FeeCodeTransferQuantity, {
-        transferToUser: transferPercentages[i].transferToUser,
-        transferPercentage: transferPercentages[i].transferPercentage,
-        transferQuantity: transferShares[i].units.times(smallestUnit)
-      });
+      const transferQuantity = transferShares[i].units.times(smallestUnit);
 
-      transferQuantities.push(transferQuantity);
+      // A zero or rounded-to-zero share has no funds to move. Omitting it keeps every
+      // dispatched record positive, matching FeeCodeTransferQuantity's invariant, and avoids
+      // triggering a no-op transfer against the recipient.
+      if (transferQuantity.isZero()) {
+        continue;
+      }
+
+      transferQuantities.push(
+        plainToInstance(FeeCodeTransferQuantity, {
+          transferToUser: transferPercentages[i].transferToUser,
+          transferPercentage: transferPercentages[i].transferPercentage,
+          transferQuantity
+        })
+      );
     }
 
     const burnQuantity = burnShare.units.times(smallestUnit);
