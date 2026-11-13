@@ -112,6 +112,36 @@ describe("updates/flush", () => {
     expect(internalStub.deleteState).toBeCalledTimes(2);
   });
 
+  it("should handle a put rejection when a delete also fails during flush", async () => {
+    // Given - a mixed flush where the delete rejects immediately and the already
+    // started put rejects on a later tick. Without a handler attached to the put,
+    // its rejection leaks as an unhandled rejection after the flush has returned.
+    const { internalStub, gcStub } = setupTest();
+    const deleteError = new Error("delete failed");
+    const putError = new Error("put failed");
+
+    internalStub.deleteState = jest.fn(() => Promise.reject(deleteError));
+    internalStub.putState = jest.fn(
+      () => new Promise<void>((_, reject) => setTimeout(() => reject(putError), 0))
+    );
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    await gcStub.deleteState("toDelete");
+    await gcStub.putState("toPut", Buffer.from("value"));
+
+    // When
+    const flushResult = gcStub.flushWrites();
+
+    // Then
+    await expect(flushResult).rejects.toThrow("delete failed");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", onUnhandled);
+    expect(unhandled).not.toContain(putError);
+  });
+
   it("should not flush writes in read-only mode", async () => {
     // Given
     const isReadOnly = true;

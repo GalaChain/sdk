@@ -407,8 +407,11 @@ class StubCache {
             this.activeOtelSpan
           )
         );
-        await Promise.all(deleteOps);
-        await Promise.all(putOps);
+        // Await deletes and puts together so a rejection handler is attached to every
+        // started operation immediately. Awaiting the groups one after another would let
+        // a delete failure propagate before the put promises are awaited, leaving an
+        // already-started put rejection unhandled.
+        await Promise.all([...deleteOps, ...putOps]);
       },
       this.activeOtelSpan
     );
