@@ -42,7 +42,8 @@ export class PublicKeyApi extends GalaChainBaseApi {
       method: "GetMyProfile",
       payload: {},
       sign: true,
-      url: this.chainCodeUrl
+      url: this.chainCodeUrl,
+      responseConstructor: UserProfile
     });
   }
 

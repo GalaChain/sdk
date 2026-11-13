@@ -17,6 +17,7 @@ import {
   TokenInstanceKey,
   TransferTokenDto,
   UserAlias,
+  UserProfile,
   asValidUserRef,
   createValidDTO,
   createValidSubmitDTO
@@ -140,6 +141,35 @@ describe("API tests", () => {
       Data: mockResponse.Data,
       Status: mockResponse.Status
     });
+  });
+  it("returns a UserProfile instance from GetMyProfile", async () => {
+    // Given
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "PublicKeyContract"
+    });
+    await connection.connect();
+
+    const publicKeyApi = new PublicKeyApi("https://example.com", connection);
+
+    const mockResponse = {
+      Data: {
+        alias: "client|63580d94c574ad78b121c267",
+        ethAddress: "3bb75c2Da3B669E253C338101420CC8dEBf0a777",
+        roles: ["EVALUATE", "SUBMIT"]
+      },
+      Status: 1
+    };
+    mockFetch(mockResponse, { "x-transaction-id": createRandomHash() });
+
+    // When
+    const response = await publicKeyApi.GetMyProfile();
+
+    // Then
+    expect(response.Data).toBeInstanceOf(UserProfile);
+    expect(typeof response.Data.serialize).toBe("function");
+    expect(response.Data.alias).toBe("client|63580d94c574ad78b121c267");
   });
   it("test both using same connection", async () => {
     const dto: RegisterUserDto = await createValidSubmitDTO(RegisterUserDto, {
