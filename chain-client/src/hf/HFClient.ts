@@ -126,6 +126,13 @@ export class HFClient extends ChainClient {
     return this.contractPromise.then((connected) => connected.contract);
   }
 
+  /**
+   * Closes the gateway connection and drops this client's cached contract/network handles.
+   * It does not evict the connecting identity from the Fabric CA wallet: that wallet is a
+   * process-global cache shared by CA/wallet scope (see `CAClient`), and other clients built
+   * from the same connection profile may still be using it. Use `CAClient.invalidateIdentity`
+   * or `CAClient.retireWallet` to explicitly refresh or retire cached identities.
+   */
   public async disconnect(): Promise<void> {
     const pending = this.contractPromise;
 

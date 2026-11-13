@@ -116,6 +116,26 @@ describe("Fabric CA wallet", () => {
     expect(second.wallet).toBe(first.wallet);
   });
 
+  it("starts a fresh wallet for the same profile after retireWallet", async () => {
+    // Given
+    const profile = walletProfile("ca-retire.example", { pem });
+    const first = new CAClient("Org1MSP", "admin", "pw", profile);
+    const identity = {
+      credentials: { certificate: "cert", privateKey: "key" },
+      mspId: "Org1MSP",
+      type: "X.509"
+    };
+    await (await first.wallet).put("user", identity);
+
+    // When
+    first.retireWallet();
+    const second = new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(second.wallet).not.toBe(first.wallet);
+    expect(await (await second.wallet).get("user")).toBeUndefined();
+  });
+
   it("reads tlsCACerts.path as certificate contents", () => {
     const certPath = path.join(directory, "ca.pem");
     fs.writeFileSync(certPath, pem);
@@ -223,6 +243,9 @@ describe("enrollment retry", () => {
         put: async (id: string, identity: unknown) => {
           stored.set(id, identity);
         },
+        remove: async (id: string) => {
+          stored.delete(id);
+        },
         getProviderRegistry: () => ({
           getProvider: () => ({
             getUserContext: async () => ({ name: "admin" })
@@ -313,6 +336,36 @@ describe("enrollment retry", () => {
 
     await expect(client.isReady()).rejects.toThrow("ca down");
     await expect(client.isReady()).resolves.toBe(true);
+    expect(enroll).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-registers and re-enrolls a user after invalidateIdentity", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgInvalidate", "admin", "pw", orgProfile("OrgInvalidate"));
+    const first = await client.getIdentityOrRegisterUser("alice");
+
+    // When
+    await client.invalidateIdentity("alice");
+    const second = await client.getIdentityOrRegisterUser("alice");
+
+    // Then
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(enroll).toHaveBeenCalledTimes(3); // admin once, alice before and after the invalidation
+    expect(first).not.toBe(second);
+  });
+
+  it("re-enrolls the admin after invalidateIdentity", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgInvalidateAdmin", "admin", "pw", orgProfile("OrgInvalidateAdmin"));
+    await client.isReady();
+
+    // When
+    await client.invalidateIdentity("admin");
+    await client.isReady();
+
+    // Then
     expect(enroll).toHaveBeenCalledTimes(2);
   });
 });

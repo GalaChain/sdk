@@ -24,7 +24,10 @@ import fs from "fs";
  * contact the CA, so any enrollment secret passed afterward for that same user id is not
  * checked. Callers that need separate credential contexts for the same user id must use a
  * separate connection profile (a different CA/wallet scope) rather than relying on this
- * client to isolate them.
+ * client to isolate them. A wallet is retained in that process-global cache for the life of
+ * the process unless a caller explicitly removes an identity with `invalidateIdentity` (to
+ * force a refresh of one user) or the whole scope with `retireWallet` (once a connection
+ * profile is no longer in use).
  */
 export class CAClient {
   public readonly orgMsp: string;
@@ -102,6 +105,34 @@ export class CAClient {
     });
     userProvisioning.set(key, pending);
     return pending;
+  }
+
+  /**
+   * Removes the cached identity for `userId` in this CA/wallet scope, along with any
+   * registration secret retained for it. A later call to `getIdentityOrRegisterUser` or
+   * `enrolledAdmin` registers and enrolls `userId` again instead of reusing an identity the
+   * CA has since rejected, rotated or revoked. Identities for other user ids and other
+   * CA/wallet scopes are unaffected.
+   */
+  public async invalidateIdentity(userId: string): Promise<void> {
+    const wallet = await this.wallet;
+    await wallet.remove(userId);
+    registrationSecrets.delete(onboardingKey(this.provisioningScope, userId));
+    if (userId === this.adminId) {
+      this.adminEnrollment = undefined;
+    }
+  }
+
+  /**
+   * Removes this CA's wallet from the process-global cache, so a connection profile that has
+   * been superseded by a new CA configuration does not keep its identities and private keys
+   * reachable for the rest of the process lifetime. Only call this once no other code still
+   * needs identities from this CA/wallet scope: a `Wallet` already obtained through `wallet`
+   * keeps working for whoever is holding it, but a new `CAClient` built from the same
+   * connection profile starts a fresh, empty wallet instead of reusing this one.
+   */
+  public retireWallet(): void {
+    globalWallets.delete(this.provisioningScope);
   }
 
   private async provisionUser(userId: string): Promise<Identity> {
