@@ -45,6 +45,17 @@ describe("saveApiConfig contract names", () => {
     ).rejects.toThrow(/Duplicate contract name "Apple"/);
   });
 
+  it("rejects an empty contracts list instead of writing a channel the loader would reject", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When & Then
+    await expect(saveApiConfig(dir, ["[]"], ["product-channel"], ["basic"])).rejects.toThrow(
+      /Channel "product-channel" requires at least one contract/
+    );
+    expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
+  });
+
   it("removes -channel only when it is a suffix", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
 

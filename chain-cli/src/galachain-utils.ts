@@ -685,6 +685,10 @@ function getApiConfigForChannel(channel: string, chaincodeName: string, contract
     throw new Error(`Invalid contracts JSON: ${contracts}`);
   }
 
+  if (contractNamesArr.length === 0) {
+    throw new Error(`Channel "${channel}" requires at least one contract.`);
+  }
+
   const seenNames = new Set<string>();
   const contractsArr = contractNamesArr.map((entry) => {
     const contractName = entry?.contractName;
