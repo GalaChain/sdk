@@ -259,6 +259,34 @@ describe("Deploy Command", () => {
     expect(stdOut.join("\n")).toContain(`Operation ID: ${submittedOperationId}`);
   });
 
+  it("counts image inspection time against the deployment deadline", async () => {
+    // Given
+    process.env.DEPLOYMENT_DEADLINE_MS = "200";
+    const dateNowSpy = jest.spyOn(Date, "now");
+    dateNowSpy.mockReturnValueOnce(0); // start of image inspection
+    dateNowSpy.mockReturnValueOnce(150); // image inspection took 150ms
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+
+    mockedAxios.post = jest.fn().mockImplementation((_url, _body, config) => {
+      return new Promise((_resolve, reject) => {
+        config.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+
+    try {
+      // When & Then
+      await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
+        "Deployment command deadline exceeded."
+      );
+
+      const deadlineCall = setTimeoutSpy.mock.calls.find(([, delay]) => delay === 50);
+      expect(deadlineCall).toBeDefined();
+    } finally {
+      dateNowSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
+    }
+  });
+
   it("reports the operation ID when the deploy request fails", async () => {
     // Given
     let submittedOperationId = "";

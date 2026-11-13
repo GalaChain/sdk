@@ -81,7 +81,9 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
 
     try {
       this.log(`Verifying Docker image ${imageTag}...`);
-      const { contracts, imageDigest } = getChaincodeImageInfo(imageTag);
+      const imageInspectionStart = Date.now();
+      const { contracts, imageDigest } = getChaincodeImageInfo(imageTag, deploymentDeadlineMs());
+      const imageInspectionDurationMs = Date.now() - imageInspectionStart;
 
       if (contracts.length === 0) {
         throw new Error("No contracts found in the Docker image.");
@@ -102,8 +104,9 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         }
       }
 
+      const remainingDeadlineMs = Math.max(deploymentDeadlineMs() - imageInspectionDurationMs, 0);
       const controller = new AbortController();
-      const deadline = setTimeout(() => controller.abort(), deploymentDeadlineMs());
+      const deadline = setTimeout(() => controller.abort(), remainingDeadlineMs);
       const operationId = nanoid();
       this.log(`Operation ID: ${operationId}`);
       try {

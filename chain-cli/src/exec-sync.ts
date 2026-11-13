@@ -24,8 +24,9 @@ export function execSyncStdio(cmd: string): void {
 
 /**
  * Execute a command without shell interpolation (safe from command injection).
- * Arguments are passed directly to the executable.
+ * Arguments are passed directly to the executable. An optional timeoutMs bounds
+ * how long the synchronous child process is allowed to run.
  */
-export function execFileSync(command: string, args: string[]): string {
-  return origExecFileSync(command, args).toString().trim();
+export function execFileSync(command: string, args: string[], timeoutMs?: number): string {
+  return origExecFileSync(command, args, { timeout: timeoutMs }).toString().trim();
 }

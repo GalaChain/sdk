@@ -15,9 +15,11 @@
 import { consts } from "./__test__/data";
 
 let repoDigests: string[] = [];
+let capturedTimeouts: (number | undefined)[] = [];
 
 jest.mock("./exec-sync", () => ({
-  execFileSync(command: string, args: string[]) {
+  execFileSync(command: string, args: string[], timeoutMs?: number) {
+    capturedTimeouts.push(timeoutMs);
     const cmd = `${command} ${args.join(" ")}`;
     if (cmd.includes("docker inspect")) {
       return JSON.stringify([
@@ -95,5 +97,29 @@ describe("registry digest matching", () => {
 
     // When & Then
     expect(() => getChaincodeImageInfo("example:1")).toThrow(/unsupported registry digest/);
+  });
+});
+
+describe("image inspection timeout", () => {
+  beforeEach(() => {
+    capturedTimeouts = [];
+    repoDigests = [`example@${consts.imageDigest}`];
+  });
+
+  it("bounds both docker inspect and docker run with the given timeout", () => {
+    // When
+    getChaincodeImageInfo("example:1", 1234);
+
+    // Then
+    expect(capturedTimeouts).toEqual([1234, 1234]);
+  });
+
+  it("bounds docker inspect and docker run even without an explicit timeout", () => {
+    // When
+    getChaincodeImageInfo("example:1");
+
+    // Then
+    expect(capturedTimeouts).toHaveLength(2);
+    expect(capturedTimeouts.every((timeout) => typeof timeout === "number" && timeout > 0)).toBe(true);
   });
 });

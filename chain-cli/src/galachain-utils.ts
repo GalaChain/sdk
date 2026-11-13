@@ -40,6 +40,7 @@ const DEFAULT_PUBLIC_KEYS_DIR = "keys";
 const DEFAULT_ADMIN_PRIVATE_KEY_NAME = "gc-admin-key";
 const DEFAULT_DEV_PRIVATE_KEY_NAME = "gc-dev-key";
 const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS = 5 * 60 * 1000;
 
 function requestConfig<T extends object>(
   config: T,
@@ -257,7 +258,10 @@ function registryDigest(imageTag: string, repoDigests: unknown): string {
   return digest;
 }
 
-export function getChaincodeImageInfo(imageTag: string): {
+export function getChaincodeImageInfo(
+  imageTag: string,
+  timeoutMs: number = DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS
+): {
   contracts: { contractName: string }[];
   imageArchitecture: string;
   imageDigest: string;
@@ -266,7 +270,7 @@ export function getChaincodeImageInfo(imageTag: string): {
   const inspectCommandDesc = `docker inspect <imageTag>`;
   let dockerJson;
   try {
-    const dockerImageInspect = execFileSync("docker", ["inspect", imageTag]);
+    const dockerImageInspect = execFileSync("docker", ["inspect", imageTag], timeoutMs);
     dockerJson = JSON.parse(dockerImageInspect);
   } catch (e) {
     throw new Error(`Invalid output of 'docker inspect' command:\n\n  ${inspectCommandDesc}\n\nError: ${e}`);
@@ -288,13 +292,11 @@ export function getChaincodeImageInfo(imageTag: string): {
   let response = "<command-not-executed-yet>";
 
   try {
-    const rawOutput = execFileSync("docker", [
-      "run",
-      "--rm",
-      imageTag,
-      "lib/src/cli.js",
-      "get-contract-names"
-    ]);
+    const rawOutput = execFileSync(
+      "docker",
+      ["run", "--rm", imageTag, "lib/src/cli.js", "get-contract-names"],
+      timeoutMs
+    );
     // Get the last non-empty line (equivalent to `tail -n 1`)
     const lines = rawOutput.split("\n").filter((line) => line.trim() !== "");
     response = lines[lines.length - 1] ?? "";
