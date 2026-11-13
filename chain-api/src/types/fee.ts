@@ -77,16 +77,20 @@ function RequireFeePropertiesUniqueKey() {
   description: "Configure GALA token properties on chain for use with supporting chaincalls."
 })
 export class FeePropertiesDto extends ChainCallDTO {
+  @IsString()
   @IsNotEmpty()
   @RequireFeePropertiesUniqueKey()
   public collection: string;
 
+  @IsString()
   @IsNotEmpty()
   public category: string;
 
+  @IsString()
   @IsNotEmpty()
   public type: string;
 
+  @IsString()
   @IsDefined()
   public additionalKey: string;
 

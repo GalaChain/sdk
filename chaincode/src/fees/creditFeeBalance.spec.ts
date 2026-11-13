@@ -338,4 +338,30 @@ describe("creditFeeBalance", () => {
     });
     expect(valid.uniqueKey).toBe("fee-properties-key");
   });
+
+  it("should reject non-string fee identifier fields", async () => {
+    // Given
+    const properties = {
+      collection: "GALA",
+      category: "Unit",
+      type: "none",
+      additionalKey: "none",
+      instance: new BigNumber("0"),
+      uniqueKey: "fee-properties-key"
+    };
+
+    // When & Then
+    await expect(
+      createValidDTO(FeePropertiesDto, { ...properties, collection: 123 as unknown as string })
+    ).rejects.toThrow(/collection/);
+    await expect(
+      createValidDTO(FeePropertiesDto, { ...properties, category: 123 as unknown as string })
+    ).rejects.toThrow(/category/);
+    await expect(
+      createValidDTO(FeePropertiesDto, { ...properties, type: 123 as unknown as string })
+    ).rejects.toThrow(/type/);
+    await expect(
+      createValidDTO(FeePropertiesDto, { ...properties, additionalKey: 123 as unknown as string })
+    ).rejects.toThrow(/additionalKey/);
+  });
 });
