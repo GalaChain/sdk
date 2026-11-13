@@ -291,11 +291,12 @@ describe("GalaContract.DryRun", () => {
         response: { Status: GalaChainResponseType.Success },
         reads: {
           [callerProfileKey]: "",
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: "",
           [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: ""
         },
         writes: {
           [superhero.getCompositeKey()]: serialize({ age: 32, name: "Batman" }),
-          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
         },
         deletes: {}
       }

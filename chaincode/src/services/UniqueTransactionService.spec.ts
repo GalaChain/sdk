@@ -12,18 +12,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { BatchDto, createValidDTO } from "@gala-chain/api";
+import { BatchDto, UserAlias, createValidDTO } from "@gala-chain/api";
 import {
   TestChaincode,
+  fixture,
   transactionError,
   transactionErrorKey,
   transactionSuccess,
+  users,
   writesMap
 } from "@gala-chain/test";
 import { plainToInstance } from "class-transformer";
 
 import TestGalaContract, { KVDto, SuperheroDto } from "../__test__/TestGalaContract";
-import { UniqueTransaction } from "./UniqueTransaction";
+import { CallerUniqueTransaction, UniqueTransaction } from "./UniqueTransaction";
+import { UniqueTransactionConflictError } from "./UniqueTransactionError";
+import { UniqueTransactionService } from "./UniqueTransactionService";
 
 describe("UniqueTransactionService", () => {
   it("should not error if transaction with uniqueKey does not exist on chain", async () => {
@@ -107,6 +111,45 @@ describe("UniqueTransactionService", () => {
     const retryResponse = await chaincode.invoke("TestGalaContract:PutKvWithProof", retry.serialize());
     expect(retryResponse).toEqual(transactionSuccess());
     expect(chaincode.getStateAll()["credited-key"]).toBeDefined();
+  });
+
+  it("rejects a key an eth signer consumed before its identity was registered", async () => {
+    // Given a key already consumed while the signer was an unregistered eth address
+    const ethAddress = users.testUser1.ethAddress;
+    const consumed = new CallerUniqueTransaction();
+    consumed.caller = `eth|${ethAddress}`;
+    consumed.uniqueKey = "shared-uk";
+    consumed.created = 1;
+    consumed.transactionId = "old-tx";
+
+    // and a context for the same signer now registered under a client alias
+    const { ctx } = fixture(TestGalaContract)
+      .callingUser({ alias: "client|alice" as UserAlias, ethAddress, roles: users.testUser1.roles })
+      .savedState(consumed);
+
+    // When & Then the same key conflicts under the new alias
+    await expect(UniqueTransactionService.ensureUniqueTransaction(ctx, "shared-uk")).rejects.toThrow(
+      UniqueTransactionConflictError
+    );
+  });
+
+  it("rejects a key already consumed under the registered alias scope", async () => {
+    // Given a key consumed under the registered alias scope
+    const ethAddress = users.testUser1.ethAddress;
+    const consumed = new CallerUniqueTransaction();
+    consumed.caller = "client|alice";
+    consumed.uniqueKey = "alias-uk";
+    consumed.created = 1;
+    consumed.transactionId = "old-tx";
+
+    const { ctx } = fixture(TestGalaContract)
+      .callingUser({ alias: "client|alice" as UserAlias, ethAddress, roles: users.testUser1.roles })
+      .savedState(consumed);
+
+    // When & Then the key still conflicts even though the scope is now the address
+    await expect(UniqueTransactionService.ensureUniqueTransaction(ctx, "alias-uk")).rejects.toThrow(
+      UniqueTransactionConflictError
+    );
   });
 
   it("rejects a key already stored without a caller", async () => {

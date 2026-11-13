@@ -24,11 +24,30 @@ import { UniqueTransactionConflictError } from "./UniqueTransactionError";
 export class UniqueTransactionService {
   private static UT_INDEX_KEY = UniqueTransaction.INDEX_KEY;
 
+  // A signer's Ethereum address stays the same when its identity is registered
+  // or its key is rotated, while the application alias does not. Scope replay
+  // records by the address when one is known so those transitions cannot move
+  // the scope and let an already consumed key be used again.
   private static replayCaller(ctx: GalaChainContext): string {
+    try {
+      return `eth|${ctx.callingUserAddress}`;
+    } catch {
+      // No address is known for this caller; fall back to the application alias.
+    }
     try {
       return ctx.callingUser;
     } catch {
       return getCaIdentityAlias(ctx);
+    }
+  }
+
+  // The application alias, when it differs from the stable replay scope, so a
+  // key consumed under the alias scope still conflicts.
+  private static replayAlias(ctx: GalaChainContext): string | undefined {
+    try {
+      return ctx.callingUser;
+    } catch {
+      return undefined;
     }
   }
 
@@ -79,8 +98,14 @@ export class UniqueTransactionService {
     const caller = global ? undefined : UniqueTransactionService.replayCaller(ctx);
     const parts = global ? [uniqueKey] : [caller as string, uniqueKey];
     await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, parts);
-    // A key consumed before caller scope still lives under the old single-part record.
     if (!global) {
+      // The same signer under a different scope, such as an alias recorded
+      // before its address became the scope, must still conflict.
+      const alias = UniqueTransactionService.replayAlias(ctx);
+      if (alias !== undefined && alias !== caller) {
+        await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [alias, uniqueKey]);
+      }
+      // A key consumed before caller scope still lives under the old single-part record.
       await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
     }
     await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, caller, rollbackWithEffect);
