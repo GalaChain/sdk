@@ -72,13 +72,16 @@ export class HFClientBuilder extends ChainClientBuilder {
     const gateway = new Gateway();
 
     const wallet = await this.caClient.wallet;
-    const identity = await this.caClient.getIdentityOrRegisterUser(userId);
+    await this.caClient.getIdentityOrRegisterUser(userId);
     const useServiceDiscovery = this.useServiceDiscovery;
     const asLocalhost = this.asLocalhost;
 
+    // Pass the wallet label, not the resolved identity object: fabric-network logs
+    // GatewayOptions verbatim at debug level, and the resolved identity carries the
+    // enrollment private key.
     const gatewayOpts = {
       wallet,
-      identity,
+      identity: userId,
       discovery: { enabled: useServiceDiscovery, asLocalhost: asLocalhost }
     };
 
