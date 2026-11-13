@@ -70,3 +70,58 @@ describe("TypedDataEncoder type graph", () => {
     expect(encoder.encodeType("B1")).toContain(`B${levels}(string v)`);
   });
 });
+
+describe("TypedDataEncoder array values", () => {
+  const types = {
+    Root: [{ name: "values", type: "uint256[]" }]
+  };
+
+  it("encodes a dense array", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+
+    // When
+    const result = encoder.encode({ values: [10, 20] });
+
+    // Then
+    expect(result).toMatch(/^0x[0-9a-f]+$/);
+  });
+
+  it("rejects a sparse array with a missing position", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [10, , 20];
+
+    // When & Then
+    expect(() => encoder.encode({ values: sparse })).toThrow(/missing array element at index 1/);
+  });
+
+  it("rejects a non-array value for an array field", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+
+    // When & Then
+    expect(() => encoder.encode({ values: "not-an-array" })).toThrow(/invalid array value/);
+  });
+
+  it("rejects a fixed-length array with the wrong length", () => {
+    // Given
+    const encoder = TypedDataEncoder.from({ Root: [{ name: "values", type: "uint256[3]" }] });
+
+    // When & Then
+    expect(() => encoder.encode({ values: [1, 2] })).toThrow(/array length mismatch/);
+  });
+
+  it("rejects a sparse array while visiting values", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [10, , 20];
+
+    // When & Then
+    expect(() => encoder.visit({ values: sparse }, (_type, value) => value)).toThrow(
+      /missing array element at index 1/
+    );
+  });
+});

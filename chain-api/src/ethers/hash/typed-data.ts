@@ -462,12 +462,16 @@ export class TypedDataEncoder {
       const subtype = array.prefix;
       const subEncoder = this.getEncoder(subtype);
       return (value: Array<any>) => {
+        assertArgument(Array.isArray(value), `invalid array value`, "value", value);
         assertArgument(
           array.count === -1 || array.count === value.length,
           `array length mismatch; expected length ${array.count}`,
           "value",
           value
         );
+        for (let i = 0; i < value.length; i++) {
+          assertArgument(i in value, `missing array element at index ${i}`, "value", value);
+        }
 
         let result = value.map(subEncoder);
         if (this.#fullTypes.has(subtype)) {
@@ -559,12 +563,16 @@ export class TypedDataEncoder {
     // Array
     const array = splitArray(type).array;
     if (array) {
+      assertArgument(Array.isArray(value), `invalid array value`, "value", value);
       assertArgument(
         array.count === -1 || array.count === value.length,
         `array length mismatch; expected length ${array.count}`,
         "value",
         value
       );
+      for (let i = 0; i < value.length; i++) {
+        assertArgument(i in value, `missing array element at index ${i}`, "value", value);
+      }
       return value.map((v: any) => this._visit(array.prefix, v, callback));
     }
 
