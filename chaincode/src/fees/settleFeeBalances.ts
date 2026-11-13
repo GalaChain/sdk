@@ -23,7 +23,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectsByKeys, putChainObject, txUnixTimeToDateIndexKeys } from "../utils";
+import { getObjectsByKeysMatching, putChainObject, txUnixTimeToDateIndexKeys } from "../utils";
 
 export interface SettleFeeBalancesParams {
   chainKeys: string[];
@@ -58,7 +58,7 @@ export async function settleFeeBalances(
   ctx: GalaChainContext,
   data: SettleFeeBalancesParams
 ): Promise<SettleFeeBalancesResponse> {
-  const results = await getObjectsByKeys(ctx, FeePendingBalance, data.chainKeys);
+  const results = await getObjectsByKeysMatching(ctx, FeePendingBalance, data.chainKeys);
 
   const settlementResults: FeeBalanceSettlement[] = [];
 

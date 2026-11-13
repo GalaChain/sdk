@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ChainObject,
   FeeBalanceCreditReceipt,
   FeePendingBalance,
   FeeReceiptStatus,
@@ -24,7 +25,7 @@ import { instanceToInstance, plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { GalaChainContext } from "../types";
-import { txUnixTimeToDateIndexKeys } from "../utils";
+import { ObjectKeyMismatchError, txUnixTimeToDateIndexKeys } from "../utils";
 import { settleFeeBalances } from "./settleFeeBalances";
 
 describe("settleFeeBalances", () => {
@@ -60,5 +61,25 @@ describe("settleFeeBalances", () => {
     });
 
     expect(getWrites()).toEqual(writesMap(expectedBalance, expectedReceipt));
+  });
+
+  it("should reject a key that does not resolve to a pending balance record", async () => {
+    // Given - a record with compatible fields stored under a different namespace
+    const decoy = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("5")
+    });
+    const foreignKey = ChainObject.getCompositeKeyFromParts("GCZZ", [users.testUser1.identityKey]);
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedKVState({ key: foreignKey, value: decoy.serialize() });
+
+    // When
+    const settle = settleFeeBalances(ctx, { chainKeys: [foreignKey] });
+
+    // Then
+    await expect(settle).rejects.toThrow(ObjectKeyMismatchError);
+    expect(getWrites()).toEqual({});
   });
 });

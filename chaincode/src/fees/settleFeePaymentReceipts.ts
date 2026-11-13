@@ -22,7 +22,12 @@ import {
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, getObjectsByKeys, getObjectsByPartialCompositeKey, putChainObject } from "../utils";
+import {
+  getObjectByKey,
+  getObjectsByKeysMatching,
+  getObjectsByPartialCompositeKey,
+  putChainObject
+} from "../utils";
 
 export interface SettleFeePaymentReceiptsParams {
   chainKeys: string[];
@@ -32,7 +37,7 @@ export async function settleFeePaymentReceipts(
   ctx: GalaChainContext,
   data: SettleFeePaymentReceiptsParams
 ): Promise<SettleFeePaymentReceiptsResponse> {
-  const results = await getObjectsByKeys(ctx, FeeChannelPaymentReceipt, data.chainKeys);
+  const results = await getObjectsByKeysMatching(ctx, FeeChannelPaymentReceipt, data.chainKeys);
 
   // A user receipt aggregates channel receipts across every fee code charged
   // to the user for a given day and transaction. Settle the selected channel

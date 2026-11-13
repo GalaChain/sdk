@@ -64,6 +64,15 @@ export class InvalidResultsError extends DefaultError {
   }
 }
 
+export class ObjectKeyMismatchError extends ValidationFailedError {
+  constructor(objectId: string, reconstructedKey: string) {
+    super(`Object read from key ${objectId} does not match the expected record type for that key`, {
+      objectId,
+      reconstructedKey
+    });
+  }
+}
+
 /**
  * @description
  *
@@ -519,6 +528,35 @@ export async function getObjectsByKeys<T extends ChainObject>(
       return successes;
     }
   );
+}
+
+/**
+ * @description
+ *
+ * Like `getObjectsByKeys`, but additionally requires that each decoded object's
+ * own composite key equals the key it was read from. Deserializing a stored
+ * value into a given type is not proof that the value is of that type: a record
+ * written under a different namespace can carry compatible fields. Reconstructing
+ * the composite key from the decoded object and comparing it to the requested key
+ * confirms the namespace and key shape before callers act on the result.
+ */
+export async function getObjectsByKeysMatching<T extends ChainObject>(
+  ctx: GalaChainContext,
+  constructor: ClassConstructor<Inferred<T, ChainObject>>,
+  objectIds: Array<string>
+): Promise<Array<T>> {
+  const objects = await getObjectsByKeys(ctx, constructor, objectIds);
+
+  // getObjectsByKeys preserves the order of objectIds, so each result lines up
+  // with the key it was requested by.
+  objects.forEach((object, index) => {
+    const reconstructedKey = object.getCompositeKey();
+    if (reconstructedKey !== objectIds[index]) {
+      throw new ObjectKeyMismatchError(objectIds[index], reconstructedKey);
+    }
+  });
+
+  return objects;
 }
 
 /**
