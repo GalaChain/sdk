@@ -17,12 +17,16 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 export interface FetchWithTimeoutOptions {
-  /** Deadline for the whole request, including reading the body. */
+  /** Deadline for the whole request, including reading the body. Must be a positive, finite number of milliseconds; any other value falls back to the default and there is no unlimited mode. */
   timeoutMs?: number;
   /** Caller signal that cancels the request. */
   signal?: AbortSignal;
-  /** Largest response body accepted, in bytes. */
+  /** Largest response body accepted, in bytes. Must be a positive, finite number; any other value falls back to the default and there is no unlimited mode. */
   maxResponseBytes?: number;
+}
+
+function resolvePositiveFiniteLimit(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 export interface FetchedResponse {
@@ -40,8 +44,8 @@ export async function fetchWithTimeout(
   init: RequestInit,
   options: FetchWithTimeoutOptions = {}
 ): Promise<FetchedResponse> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const timeoutMs = resolvePositiveFiniteLimit(options.timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
+  const maxBytes = resolvePositiveFiniteLimit(options.maxResponseBytes, DEFAULT_MAX_RESPONSE_BYTES);
   const controller = new AbortController();
   let abortError: Error | undefined;
   let rejectAborted: (error: Error) => void = () => undefined;

@@ -67,6 +67,29 @@ describe("REST request timeout", () => {
     );
   });
 
+  it("falls back to the default timeout when the caller timeout is not a positive finite number", async () => {
+    // Given
+    const post = jest.spyOn(axios, "post").mockResolvedValue({ data: { Status: 1 } });
+    const client = new RestApiClient(
+      Promise.resolve({} as never),
+      "https://rest.example",
+      { channel: "product", chaincode: "basic", contract: "GalaChainToken" },
+      "Org1"
+    );
+
+    // When
+    await client.post("http://rest.example/product/GalaChainToken/Ping", undefined, undefined, {
+      timeoutMs: Number.NaN
+    });
+
+    // Then
+    expect(post).toHaveBeenCalledWith(
+      "http://rest.example/product/GalaChainToken/Ping",
+      {},
+      expect.objectContaining({ timeout: DEFAULT_REQUEST_TIMEOUT_MS })
+    );
+  });
+
   it("bounds contract discovery", async () => {
     const post = jest.spyOn(axios, "post").mockResolvedValue({
       data: { Status: 1, Data: { methods: [] } }

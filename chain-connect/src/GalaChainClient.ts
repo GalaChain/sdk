@@ -45,9 +45,9 @@ type NonArrayClassConstructor<T> = T extends Array<unknown>
 export interface GalaChainProviderOptions {
   /** The type of signing to use for transactions */
   signingType?: SigningType;
-  /** Milliseconds to wait for a gateway response, including its body. Defaults to 30 seconds. */
+  /** Milliseconds to wait for a gateway response, including its body. Defaults to 30 seconds. Must be a positive, finite number; any other value falls back to the default and there is no unlimited mode. */
   timeoutMs?: number;
-  /** Largest gateway response body accepted, in bytes. Defaults to 10 MB. */
+  /** Largest gateway response body accepted, in bytes. Defaults to 10 MB. Must be a positive, finite number; any other value falls back to the default and there is no unlimited mode. */
   maxResponseBytes?: number;
   /**
    * EIP-712 domain name. Overrides network when set. chainId is left to the wallet.
