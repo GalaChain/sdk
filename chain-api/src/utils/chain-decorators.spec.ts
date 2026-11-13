@@ -45,6 +45,20 @@ it("rejects a chain key declared on a static property", () => {
   expect(declare).toThrow(/cannot be applied to static property/);
 });
 
+it("rejects a chain key declared on a symbol-keyed property", () => {
+  // Given
+  const symbolKey = Symbol("id");
+  class SymbolKeyed {
+    [symbolKey]: string;
+  }
+
+  // When
+  const declare = () => ChainKey({ position: 0 })(SymbolKeyed.prototype, symbolKey);
+
+  // Then
+  expect(declare).toThrow(/cannot be applied to symbol-keyed property/);
+});
+
 it("keeps distinct positions on sibling fields", () => {
   // Given / When
   const declare = () => {

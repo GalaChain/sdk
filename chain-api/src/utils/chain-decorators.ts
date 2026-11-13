@@ -22,7 +22,7 @@ export interface ChainKeyConfig {
 }
 
 export interface ChainKeyMetadata extends ChainKeyConfig {
-  key: string | symbol;
+  key: string;
 }
 
 export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
@@ -31,6 +31,13 @@ export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
     // instance prototypes, so metadata stored here would never be applied.
     if (typeof target === "function") {
       throw new ValidationFailedError(`@ChainKey cannot be applied to static property ${String(key)}`);
+    }
+
+    // Key resolution and serialization read fields by their string property
+    // name, so a symbol-keyed property would be read through an unrelated
+    // string-named property instead of the field it was declared on.
+    if (typeof key === "symbol") {
+      throw new ValidationFailedError(`@ChainKey cannot be applied to symbol-keyed property ${String(key)}`);
     }
 
     const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
