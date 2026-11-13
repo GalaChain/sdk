@@ -20,7 +20,9 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
+  MaxLength,
   Min,
   ValidateNested
 } from "class-validator";
@@ -29,6 +31,12 @@ import { JSONSchema } from "class-validator-jsonschema";
 import { BigNumberIsNotNegative, BigNumberProperty, IsUserRef } from "../validators";
 import { UserRef } from "./UserRef";
 import { ChainCallDTO, SubmitCallDTO } from "./dtos";
+
+// Reserving a collection name creates a permanent claim, so it must already satisfy the
+// constraints enforced when the name is later used: composite keys accept "$" only as the
+// first character, and name-like fields are limited to 200 characters.
+export const NFT_COLLECTION_NAME_MAX_LENGTH = 200;
+export const NFT_COLLECTION_NAME_REGEX = /^\$?[^$]*$/;
 
 @JSONSchema({
   description:
@@ -40,6 +48,10 @@ export class GrantNftCollectionAuthorizationDto extends SubmitCallDTO {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(NFT_COLLECTION_NAME_MAX_LENGTH)
+  @Matches(NFT_COLLECTION_NAME_REGEX, {
+    message: "collection may contain $ only as its first character"
+  })
   public collection: string;
 
   @JSONSchema({
