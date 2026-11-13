@@ -90,7 +90,7 @@ function takeUntilUndefinedRecursive(
     // expect all remaining fields to be undefined
     const definedField = args.find((a) => a !== undefined);
 
-    if (!definedField) {
+    if (definedField === undefined) {
       return [];
     } else {
       const arrStr = `[${originalArray.join(",")}]`;
