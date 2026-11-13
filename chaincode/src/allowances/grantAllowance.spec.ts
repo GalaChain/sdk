@@ -529,6 +529,46 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual(writesMap(allowance));
   });
 
+  it("rejects a partial-key grant once the expanded pair budget is exceeded", async () => {
+    // Given
+    const originalMaxAggregateExpansion = GrantAllowanceDto.MAX_AGGREGATE_EXPANSION;
+    GrantAllowanceDto.MAX_AGGREGATE_EXPANSION = 3;
+
+    const nftClass = nft.tokenClass();
+    const nftClassKey = nft.tokenClassKey();
+    const nftBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...nftClassKey });
+    nftBalance.addInstance(new BigNumber("1"));
+    nftBalance.addInstance(new BigNumber("2"));
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser2)
+      .savedState(nftClass, nftBalance);
+
+    // 2 recipients x 2 NFT instances = 4 expanded pairs, over the lowered budget of 3.
+    const dto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: await createValidDTO(TokenInstanceQueryKey, { collection: "TEST" }),
+      quantities: [
+        { user: users.testUser1.identityKey, quantity: new BigNumber("1") },
+        { user: users.testUser3.identityKey, quantity: new BigNumber("1") }
+      ],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1")
+    });
+    dto.dtoOperation = "asset-channel_basic-asset_GalaChainToken:GrantAllowance";
+    dto.sign(users.testUser2.privateKey);
+
+    try {
+      // When
+      const response = await contract.GrantAllowance(ctx, dto);
+
+      // Then
+      expect(response).toEqual(transactionErrorKey("GRANT_ALLOWANCE_PARTIAL_KEY_EXPANSION_LIMIT_EXCEEDED"));
+      expect(getWrites()).toEqual(writesMap());
+    } finally {
+      GrantAllowanceDto.MAX_AGGREGATE_EXPANSION = originalMaxAggregateExpansion;
+    }
+  });
+
   it("refreshes an existing partial-key allowance for every recipient", async () => {
     const nftClass = nft.tokenClass();
     const nftClassKey = nft.tokenClassKey();

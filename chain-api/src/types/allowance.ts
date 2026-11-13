@@ -15,6 +15,7 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsBoolean,
   IsInt,
@@ -279,6 +280,12 @@ export class DeleteAllowancesDto extends SubmitCallDTO {
 export class GrantAllowanceDto extends SubmitCallDTO {
   static DEFAULT_EXPIRES = 0;
 
+  // Caps the recipient list on a complete-key grant. A partial-key grant expands this
+  // list over every matching balance and NFT instance, so chaincode/src/allowances/grantAllowance.ts
+  // also checks GrantAllowanceDto.MAX_AGGREGATE_EXPANSION against that larger product.
+  static MAX_ARR_SIZE = 1000;
+  static MAX_AGGREGATE_EXPANSION = 10_000;
+
   @JSONSchema({
     description:
       "Token instance of token which the allowance concerns. " +
@@ -291,11 +298,15 @@ export class GrantAllowanceDto extends SubmitCallDTO {
   tokenInstance: TokenInstanceQueryKey;
 
   @JSONSchema({
-    description: "List of objects with user and token quantities. " + "The user fields must be unique"
+    description:
+      "List of objects with user and token quantities. " +
+      "The user fields must be unique. " +
+      `Max size: ${GrantAllowanceDto.MAX_ARR_SIZE}.`
   })
   @ValidateNested({ each: true })
   @Type(() => GrantAllowanceQuantity)
   @ArrayNotEmpty()
+  @ArrayMaxSize(GrantAllowanceDto.MAX_ARR_SIZE)
   @ArrayUniqueObjects("user")
   quantities: Array<GrantAllowanceQuantity>;
 

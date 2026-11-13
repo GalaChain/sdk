@@ -17,6 +17,7 @@ import {
   ConflictError,
   DefaultError,
   ForbiddenError,
+  GrantAllowanceDto,
   NotFoundError,
   TokenAllowance,
   TokenInstanceKey,
@@ -167,6 +168,18 @@ export class FullAllowanceCheckInstanceLimitExceededError extends ValidationFail
       `FullAllowanceCheck reached its limit of ${instanceLimit} checked token instances. ` +
         `Narrow the query with collection/category/type/additionalKey to check a smaller portfolio.`,
       { instanceLimit }
+    );
+  }
+}
+
+export class GrantAllowancePartialKeyExpansionLimitExceededError extends ValidationFailedError {
+  constructor() {
+    const expansionLimit = GrantAllowanceDto.MAX_AGGREGATE_EXPANSION;
+    super(
+      `GrantAllowance by partial key reached its limit of ${expansionLimit} expanded ` +
+        `balance/instance/recipient pairs. Narrow the token key, or split the recipient list across ` +
+        `multiple calls.`,
+      { expansionLimit }
     );
   }
 }

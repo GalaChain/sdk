@@ -16,6 +16,7 @@ import {
   AllowanceKey,
   AllowanceType,
   ChainObject,
+  GrantAllowanceDto,
   GrantAllowanceQuantity,
   TokenAllowance,
   TokenBalance,
@@ -59,6 +60,7 @@ import {
   DuplicateAllowanceError,
   DuplicateUserError,
   GrantAllowanceFailedError,
+  GrantAllowancePartialKeyExpansionLimitExceededError,
   InvalidTokenOwnerError,
   MintCapacityExceededError,
   TotalSupplyExceededError
@@ -87,10 +89,19 @@ async function grantAllowanceByPartialKey(
 
   const fetchAllowanceOps: Promise<TokenAllowance[]>[] = [];
 
+  // A partial key expands over every recipient, matching balance and NFT instance. Bound
+  // the resulting pair count here, before any lookup or write work is scheduled for it.
+  let expandedPairs = 0;
+
   for (const { user: grantedToUser } of quantities) {
     for (const balance of tokenBalances) {
       if (balance.containsAnyNftInstanceId()) {
         for (const balanceInstance of balance.getNftInstanceIds()) {
+          expandedPairs++;
+          if (expandedPairs > GrantAllowanceDto.MAX_AGGREGATE_EXPANSION) {
+            throw new GrantAllowancePartialKeyExpansionLimitExceededError();
+          }
+
           const allowanceQueryParamsForBalance = [
             grantedToUser,
             balance.collection,
@@ -112,6 +123,11 @@ async function grantAllowanceByPartialKey(
           );
         }
       } else {
+        expandedPairs++;
+        if (expandedPairs > GrantAllowanceDto.MAX_AGGREGATE_EXPANSION) {
+          throw new GrantAllowancePartialKeyExpansionLimitExceededError();
+        }
+
         // no instanceIds on balance, assume fungible TokenClass
         const allowanceQueryParamsForBalance = [
           grantedToUser,
