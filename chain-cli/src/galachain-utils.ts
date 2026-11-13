@@ -41,12 +41,21 @@ const DEFAULT_ADMIN_PRIVATE_KEY_NAME = "gc-admin-key";
 const DEFAULT_DEV_PRIVATE_KEY_NAME = "gc-dev-key";
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 function requestConfig<T extends object>(
   config: T,
   signal?: AbortSignal
-): T & { timeout: number; signal?: AbortSignal } {
-  return { timeout: REQUEST_TIMEOUT_MS, signal, ...config };
+): T & { timeout: number; signal?: AbortSignal; maxContentLength: number; maxBodyLength: number } {
+  return {
+    timeout: REQUEST_TIMEOUT_MS,
+    signal,
+    // Bound buffered response reads (decompressed) so a misbehaving endpoint cannot
+    // force unlimited memory allocation before the body is parsed.
+    maxContentLength: DEFAULT_MAX_RESPONSE_BYTES,
+    maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES,
+    ...config
+  };
 }
 
 export interface Config {

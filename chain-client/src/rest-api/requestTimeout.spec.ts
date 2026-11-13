@@ -16,7 +16,7 @@ import axios, { AxiosError } from "axios";
 
 import { RestApiClient } from "./RestApiClient";
 import { catchAxiosError } from "./catchAxiosError";
-import { DEFAULT_REQUEST_TIMEOUT_MS } from "./requestTimeout";
+import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_MS } from "./requestTimeout";
 
 describe("REST request timeout", () => {
   afterEach(() => {
@@ -37,7 +37,11 @@ describe("REST request timeout", () => {
     expect(post).toHaveBeenCalledWith(
       "http://rest.example/product/GalaChainToken/Ping",
       {},
-      expect.objectContaining({ timeout: DEFAULT_REQUEST_TIMEOUT_MS })
+      expect.objectContaining({
+        timeout: DEFAULT_REQUEST_TIMEOUT_MS,
+        maxContentLength: DEFAULT_MAX_RESPONSE_BYTES,
+        maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES
+      })
     );
   });
 

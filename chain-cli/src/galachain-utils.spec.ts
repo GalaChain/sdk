@@ -49,7 +49,11 @@ describe("service portal requests", () => {
 
     expect(mockedAxios.get).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ timeout: 30_000 })
+      expect.objectContaining({
+        timeout: 30_000,
+        maxContentLength: 10 * 1024 * 1024,
+        maxBodyLength: 10 * 1024 * 1024
+      })
     );
   });
 
