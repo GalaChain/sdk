@@ -50,9 +50,12 @@ export async function fetchTokenClassWithKnownSupply(
 
   tokenClass.knownMintSupply = knownMintSupply;
 
-  const totalBurned = await fetchKnownBurnCount(ctx, tokenClass);
+  // The counter-based reconstruction only counts burns recorded since the first
+  // `TokenBurnCounter` was written, so add it to the class's own baseline rather than
+  // replacing it, keeping any historical total the class was created with.
+  const knownBurnsSinceBaseline = await fetchKnownBurnCount(ctx, tokenClass);
 
-  tokenClass.totalBurned = totalBurned;
+  tokenClass.totalBurned = tokenClass.totalBurned.plus(knownBurnsSinceBaseline);
 
   return tokenClass;
 }
