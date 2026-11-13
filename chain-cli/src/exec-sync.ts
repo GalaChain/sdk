@@ -18,8 +18,8 @@ export function execSync(cmd: string): string {
   return origExecSync(cmd).toString().trim();
 }
 
-export function execSyncStdio(cmd: string): void {
-  origExecSync(cmd, { stdio: "inherit" });
+export function execSyncStdio(cmd: string, env?: NodeJS.ProcessEnv): void {
+  origExecSync(cmd, { stdio: "inherit", env });
 }
 
 /**

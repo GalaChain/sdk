@@ -14,6 +14,7 @@
  */
 import { Flags } from "@oclif/core";
 
+import dotenv from "dotenv";
 import { Fablo, FabloConfig } from "fablo";
 import * as fs from "fs";
 import { readFileSync, writeFileSync } from "fs";
@@ -156,7 +157,7 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
     printTestAdminCredentials(fabloRoot);
 
     if (flags.watch) {
-      startChaincodeInWatchMode(fabloRoot, singleArgs);
+      startChaincodeInWatchMode(fabloRoot, singleArgs, flags.envConfig);
     }
   }
 }
@@ -236,8 +237,40 @@ export function watchModeCommand(fabloRoot: string, chaincodeName: string): stri
   return commands.join(" && ");
 }
 
-function startChaincodeInWatchMode(fabloRoot: string, args: SingleArg[]): void {
-  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName));
+// bin/run preloads a project .env before this command processes --envConfig and lists the keys
+// that preload added in GALACHAIN_CLI_PRELOADED_ENV_KEYS. Drop those here and layer the newly
+// selected file underneath the rest of the environment, so the watch child process picks up the
+// selected file's values instead of ones left over from whatever .env bin/run preloaded, while a
+// real shell export for the same key still takes precedence over the file.
+export function watchEnv(
+  fabloRoot: string,
+  envConfigPath: string | undefined,
+  processEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const staleKeys = new Set(
+    (processEnv.GALACHAIN_CLI_PRELOADED_ENV_KEYS ?? "").split(",").filter((key) => key.length > 0)
+  );
+  const shellEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(processEnv)) {
+    if (!staleKeys.has(key)) {
+      shellEnv[key] = value;
+    }
+  }
+
+  if (!envConfigPath) {
+    return shellEnv;
+  }
+
+  const fileEnv = dotenv.parse(readFileSync(path.resolve(fabloRoot, "..", envConfigPath)));
+  return { ...fileEnv, ...shellEnv };
+}
+
+function startChaincodeInWatchMode(
+  fabloRoot: string,
+  args: SingleArg[],
+  envConfigPath: string | undefined
+): void {
+  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName), watchEnv(fabloRoot, envConfigPath));
 }
 
 // Restrict to owner read/write so a copied secret does not pick up a broader mode than its

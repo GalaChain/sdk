@@ -25,6 +25,7 @@ import {
   copyEnvFile,
   createConfigtxProfiles,
   customValidation,
+  watchEnv,
   watchModeCommand
 } from "./index";
 
@@ -355,6 +356,68 @@ describe("watchModeCommand", () => {
 
     // Then
     expect(command).toContain(`./chaincode-dev-start.sh "watch" "product" "${fabloRoot}"`);
+  });
+});
+
+describe("watchEnv", () => {
+  it("replaces a preloaded stale value with the selected file's value", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      USE_RBAC: "false",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "USE_RBAC"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.USE_RBAC).toBe("true");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps a real shell override instead of the selected file's value", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      USE_RBAC: "false",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: ""
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.USE_RBAC).toBe("false");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("drops a preloaded key the selected file no longer sets", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      DEV_ADMIN_KEY: "stale-key",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "DEV_ADMIN_KEY"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.DEV_ADMIN_KEY).toBeUndefined();
+
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 
