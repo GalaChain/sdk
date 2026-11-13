@@ -379,6 +379,30 @@ test("calculateAmounts() assigns a zero burn for a zero-burn formula", () => {
   expect(transfer.transferQuantity.toFixed()).toBe("10");
 });
 
+test("calculateAmounts() normalizes a near-unit percentage sum so allocated amounts conserve the fee", () => {
+  // Given
+  const transferPercentage = plainToInstance(FeeCodeTransferPercentage, {
+    transferToUser: "client|test-user",
+    transferPercentage: 0.500000009
+  });
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0.5,
+    transferPercentages: [transferPercentage]
+  });
+
+  const fee = new BigNumber("2000000000");
+
+  // When
+  const [burnQuantity, [transferQuantity]] = splitFormula.calculateAmounts(fee, 0);
+
+  // Then
+  expect(burnQuantity.plus(transferQuantity.transferQuantity).toFixed()).toBe(fee.toFixed());
+  expect(burnQuantity.toFixed()).toBe("999999991");
+  expect(transferQuantity.transferQuantity.toFixed()).toBe("1000000009");
+});
+
 test("validatePercentages() accepts shares that sum to 1 within binary floating-point error", async () => {
   // Given
   const transferPercentages = Array.from({ length: 10 }, (_, index) =>

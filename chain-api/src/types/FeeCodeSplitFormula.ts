@@ -167,13 +167,19 @@ export class FeeCodeSplitFormula extends ChainObject {
     const smallestUnit = new BigNumber(10).pow(-tokenDecimals);
     const totalUnits = totalFeeQuantity.decimalPlaces(tokenDecimals).dividedBy(smallestUnit);
 
-    const shares = [burnPercentage, ...transferPercentages.map((t) => t.transferPercentage)].map(
-      (percentage) => {
-        const exactUnits = totalUnits.times(percentage);
-        const flooredUnits = exactUnits.decimalPlaces(0, BigNumber.ROUND_DOWN);
-        return { units: flooredUnits, remainder: exactUnits.minus(flooredUnits) };
-      }
-    );
+    // The declared percentages are only required to sum to 1 within PERCENTAGE_TOLERANCE, so
+    // scale them to an exact unit sum here. Without this, a declared total that is merely close
+    // to 1 would carry its residual drift into every recipient's share instead of just absorbing
+    // it as floating-point noise.
+    const declaredPercentages = [burnPercentage, ...transferPercentages.map((t) => t.transferPercentage)];
+    const totalDeclaredPercentage = declaredPercentages.reduce((sum, percentage) => sum + percentage, 0);
+
+    const shares = declaredPercentages.map((percentage) => {
+      const normalizedPercentage = percentage / totalDeclaredPercentage;
+      const exactUnits = totalUnits.times(normalizedPercentage);
+      const flooredUnits = exactUnits.decimalPlaces(0, BigNumber.ROUND_DOWN);
+      return { units: flooredUnits, remainder: exactUnits.minus(flooredUnits) };
+    });
 
     let leftoverUnits = totalUnits.minus(
       shares.reduce((sum, share) => sum.plus(share.units), new BigNumber(0))
