@@ -146,6 +146,40 @@ describe("tracing", () => {
     expect(output).toContain("otel.example.com:4318");
   });
 
+  it("should bound body reading and cancel the rest during the startup check", async () => {
+    // Given — a probe response whose body never ends; reading it in full would hang
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const endlessBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode("x".repeat(1024)));
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    // 401 short-circuits before the SDK export so only the HTTP probe runs.
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(endlessBody, { status: 401 }));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then — verification completes without consuming the whole body
+    expect(ok).toBe(false);
+    expect(cancelled).toBe(true);
+
+    fetchSpy.mockRestore();
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
   it("should start and end a span when endpoint is configured", async () => {
     // Given
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";

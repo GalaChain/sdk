@@ -450,17 +450,44 @@ function describeAuthHeaders(headers: Record<string, string>): string {
   return `headers=[${parts.join(", ")}]`;
 }
 
+/**
+ * Reads at most `maxLen` characters of the response body for a log preview, then
+ * cancels the rest. Bounding the read keeps a stalled or oversized body from
+ * holding startup verification open or buffering unbounded memory; the active
+ * fetch deadline still aborts a body that stalls before the first chunk arrives.
+ */
 async function readBodyPreview(response: Response, maxLen = 300): Promise<string> {
+  const body = response.body;
+  if (!body) {
+    return "(empty body)";
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let preview = "";
   try {
-    const text = await response.text();
-    if (!text) {
-      return "(empty body)";
+    while (preview.length <= maxLen) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        preview += decoder.decode(value, { stream: true });
+      }
     }
-    const compact = text.replace(/\s+/g, " ").trim();
-    return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact;
+    preview += decoder.decode();
   } catch {
     return "(unreadable body)";
+  } finally {
+    // Discard any body we did not read so a large or stalled response is not buffered.
+    await reader.cancel().catch(() => undefined);
   }
+
+  const compact = preview.replace(/\s+/g, " ").trim();
+  if (!compact) {
+    return "(empty body)";
+  }
+  return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact;
 }
 
 /**
@@ -502,9 +529,11 @@ export async function verifyOtelConnection(): Promise<boolean> {
   }
 
   // 1) HTTP reachability (clearer errors than the exporter alone)
+  const controller = new AbortController();
+  // Keep the deadline active through body reading so a stalled body cannot hold
+  // verification open past the timeout; clear it in finally.
+  const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -515,7 +544,6 @@ export async function verifyOtelConnection(): Promise<boolean> {
       body: new Uint8Array(),
       signal: controller.signal
     });
-    clearTimeout(timeout);
     const bodyPreview = await readBodyPreview(response);
     const wwwAuth = response.headers.get("www-authenticate");
     console.log(
@@ -534,6 +562,8 @@ export async function verifyOtelConnection(): Promise<boolean> {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${LOG_PREFIX} Startup check FAILED (HTTP reachability): ${message}`);
     return false;
+  } finally {
+    clearTimeout(timeout);
   }
 
   // 2) Real OTLP export via the SDK
