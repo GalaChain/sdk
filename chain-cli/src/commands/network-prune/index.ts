@@ -45,25 +45,42 @@ export default class NetworkPrune extends BaseCommand<typeof NetworkPrune> {
       this.exit();
     }
 
+    let shutdownErrors: unknown[] = [];
+
     await Fablo.directory(fabloRoot)
-      .then(() => downNetworkServices(fabloRoot))
+      .then(() => {
+        shutdownErrors = downNetworkServices(fabloRoot);
+      })
       .execute("prune");
+
+    if (shutdownErrors.length > 0) {
+      this.error(
+        `Network pruned, but ${shutdownErrors.length} shutdown step(s) failed. See warnings above for details.`,
+        { exit: 1 }
+      );
+    }
   }
 }
 
-function downNetworkServices(fabloRoot: string): void {
+export function downNetworkServices(fabloRoot: string): unknown[] {
+  const errors: unknown[] = [];
+
   try {
     // Down ops-api
     execSyncStdio(`cd "${fabloRoot}/ops-api" && ./ops-api.sh down`);
   } catch (e) {
     console.warn(e);
+    errors.push(e);
   }
   try {
     // Down browser-api
     execSyncStdio(`cd "${fabloRoot}/browser-api" && ./browser-api-compose.sh down`);
   } catch (e) {
     console.warn(e);
+    errors.push(e);
   }
+
+  return errors;
 }
 
 function getFabloRoot(fabloDir: string): string | undefined {
