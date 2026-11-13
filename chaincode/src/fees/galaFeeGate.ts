@@ -285,6 +285,10 @@ function calculateFeeAmountBasedOnAccelerationRateType(
 
   feeAmount = feeAmount.decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
 
+  if (positiveCap !== undefined) {
+    feeAmount = BigNumber.minimum(feeAmount, positiveCap);
+  }
+
   return { feeAmount, selectedDefinition };
 }
 

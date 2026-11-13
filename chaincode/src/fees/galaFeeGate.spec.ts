@@ -966,6 +966,31 @@ describe("feeGate", () => {
     expect(result.feeAmount.isEqualTo(6)).toBe(true);
   });
 
+  it("keeps the fee at or below maxQuantity when the cap has sub-precision decimals", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0.000000019"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("10"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isLessThanOrEqualTo(definition.maxQuantity)).toBe(true);
+  });
+
   it("caps a non-finite fee at maxQuantity", () => {
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,
