@@ -161,6 +161,48 @@ describe("requestTokenBridgeOutFeeGate", () => {
     expect(getWrites()).toEqual({});
   });
 
+  it("rejects an assertion dated too far in the future", async () => {
+    // Given an assertion timestamped well beyond the allowed clock-skew window
+    const { ctx, getWrites } = setup([oracle.identityKey]);
+    const assertion = await feeAssertion(
+      oracle.identityKey,
+      oracle.privateKey,
+      ctx.txUnixTime + 60 * 60 * 1000
+    );
+
+    // When
+    const runGate = requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+
+    // Then
+    await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("accepts an assertion dated slightly ahead within the skew allowance", async () => {
+    // Given an assertion a few seconds ahead of transaction time
+    const { ctx, getWrites } = setup([oracle.identityKey]);
+    const assertion = await feeAssertion(oracle.identityKey, oracle.privateKey, ctx.txUnixTime + 5 * 1000);
+
+    // When
+    await requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+    await ctx.stub.flushWrites();
+
+    // Then the assertion is saved
+    expect(storedFeeAssertions(getWrites())).toEqual([
+      expect.objectContaining({ signingIdentity: oracle.identityKey })
+    ]);
+  });
+
   it("does not meter or charge an exempt caller when the oracle is defined", async () => {
     // Given a defined bridge oracle and an exemption for the calling user
     const oracleDefinition = new OracleDefinition();

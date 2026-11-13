@@ -63,11 +63,20 @@ import { galaFeeGate, isFeeExempt, writeUsageAndCalculateFeeAmount } from "./gal
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
-const assertionExpirationLimit: number = process?.env?.ORACLE_ASSERTION_EXPIRATION
-  ? isFinite(parseInt(process?.env?.ORACLE_ASSERTION_EXPIRATION, 10))
-    ? parseInt(process?.env?.ORACLE_ASSERTION_EXPIRATION)
-    : 15 * 60 * 1000
-  : 15 * 60 * 1000;
+const defaultAssertionExpirationLimit = 15 * 60 * 1000;
+
+const parsedAssertionExpirationLimit: number = parseInt(process?.env?.ORACLE_ASSERTION_EXPIRATION ?? "", 10);
+
+// Fall back to the default when the configured expiration limit is missing,
+// non-numeric, or not a positive duration, so the freshness window stays sane.
+const assertionExpirationLimit: number =
+  isFinite(parsedAssertionExpirationLimit) && parsedAssertionExpirationLimit > 0
+    ? parsedAssertionExpirationLimit
+    : defaultAssertionExpirationLimit;
+
+// Reject assertions dated further ahead than this small clock-skew allowance, so a
+// mistaken future-dated quote cannot stay fresh past the intended expiration window.
+const assertionFutureSkewLimit = 60 * 1000;
 
 export async function batchFillTokenSwapFeeGate(ctx: GalaChainContext, dto: BatchFillTokenSwapDto) {
   return galaFeeGate(ctx, { feeCode: FeeGateCodes.BatchFillTokenSwap });
@@ -237,6 +246,18 @@ export async function requestTokenBridgeOutFeeGate(
         `Received expired assertion with timestamp: ${assertionTimestamp}. ` +
         `Conifigured ORACLE_ASSERTION_EXPIRATION: ${assertionExpirationLimit}, ` +
         `Calculated expiration time: ${assertionExpirationTime}. `
+    );
+  }
+
+  const assertionFutureLimit: number = ctx.txUnixTime + assertionFutureSkewLimit;
+
+  if (assertionTimestamp > assertionFutureLimit) {
+    throw new ValidationFailedError(
+      `BridgeTokenOut to destination chain ${destinationChainId} requires ` +
+        `an Oracle assertion that is not dated in the future. ` +
+        `Received assertion with timestamp: ${assertionTimestamp}, ` +
+        `transaction time: ${ctx.txUnixTime}, ` +
+        `allowed future skew: ${assertionFutureSkewLimit}. `
     );
   }
 
