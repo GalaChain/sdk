@@ -69,6 +69,39 @@ describe("chain REST client", () => {
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
   });
 
+  it("keeps one builder's discovery failure from rejecting another builder at the same endpoint", async () => {
+    // Given two builders at one endpoint with different credentials and routes
+    const url = "https://shared-discovery.example";
+    const credsA = { adminKey: "admin", adminSecret: "a" };
+    const credsB = { adminKey: "admin", adminSecret: "b" };
+    const channelFor = (fragment: string) => ({
+      channelName: "product",
+      pathFragment: fragment,
+      contracts: [{ chaincodeName: "assets", contractName: "GalaChainToken", pathFragment: "tokens" }]
+    });
+    jest.spyOn(axios, "post").mockImplementation((requestUrl: unknown) => {
+      if (String(requestUrl).includes("route-a")) {
+        return Promise.reject(new Error("route-a down"));
+      }
+      return Promise.resolve({
+        data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+      });
+    });
+
+    const builderA = new RestApiClientBuilder(url, "Org1", credsA, { channels: [channelFor("route-a")] });
+    const builderB = new RestApiClientBuilder(url, "Org1", credsB, { channels: [channelFor("route-b")] });
+
+    // When one builder's own discovery fails while the other is concurrently initializing
+    const clientA = builderA.forContract(contract);
+    const clientB = builderB.forContract(contract);
+    const resultA = clientA.evaluateTransaction("Ping");
+    const resultB = clientB.evaluateTransaction("Ping");
+
+    // Then the other builder's own valid configuration still initializes and succeeds
+    await expect(resultA).rejects.toThrow("route-a down");
+    await expect(resultB).resolves.toBeDefined();
+  });
+
   it("recovers on a later call after the same client's initialization fails", async () => {
     // Given the first discovery attempt fails, then the gateway recovers
     const url = "https://recover-same-client.example";

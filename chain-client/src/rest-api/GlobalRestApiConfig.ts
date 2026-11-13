@@ -119,9 +119,14 @@ export class GlobalRestApiConfig {
     return RestApiStatus.NONE;
   }
 
-  public initialize(apiUrl: string, load: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    const current = this.initialization[apiUrl];
-    if (Object.prototype.hasOwnProperty.call(this.initialization, apiUrl)) {
+  public initialize(
+    apiUrl: string,
+    scope: string,
+    load: (signal: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    const key = initializationKey(apiUrl, scope);
+    const current = this.initialization[key];
+    if (Object.prototype.hasOwnProperty.call(this.initialization, key)) {
       return current.promise;
     }
 
@@ -141,17 +146,17 @@ export class GlobalRestApiConfig {
         throw error;
       })
       .finally(() => {
-        if (this.initialization[apiUrl]?.promise === pending) {
-          delete this.initialization[apiUrl];
+        if (this.initialization[key]?.promise === pending) {
+          delete this.initialization[key];
         }
       });
 
-    this.initialization[apiUrl] = { promise: pending, controller };
+    this.initialization[key] = { promise: pending, controller };
     return pending;
   }
 
-  public abortInitialization(apiUrl: string): void {
-    this.initialization[apiUrl]?.controller.abort();
+  public abortInitialization(apiUrl: string, scope: string): void {
+    this.initialization[initializationKey(apiUrl, scope)]?.controller.abort();
   }
 
   public markInitialized(apiUrl: string) {
@@ -277,6 +282,10 @@ export function requireSecureRestApiUrl(apiUrl: string): void {
   }
 
   throw new Error("REST API URL must use https. http is allowed only for localhost.");
+}
+
+function initializationKey(apiUrl: string, scope: string): string {
+  return JSON.stringify([normalizeRestApiUrl(apiUrl), scope]);
 }
 
 function contractApiKey(

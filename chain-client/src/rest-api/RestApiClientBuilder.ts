@@ -47,14 +47,17 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   private ensureInitializedRestApi(): Promise<void> {
-    const initialization = globalRestApiConfig.initialize(this.restApiUrl, (signal) =>
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const initialization = globalRestApiConfig.initialize(this.restApiUrl, scope, (signal) =>
       this.loadContractApis(signal)
     );
-    return waitForInitialization(initialization, this.restApiUrl, REST_API_INIT_WAIT_MS).then(async () => {
-      if (globalRestApiConfig.getStatus(this.restApiUrl) === RestApiStatus.INITIALIZED) {
-        await this.publishBuilderApis();
+    return waitForInitialization(initialization, this.restApiUrl, scope, REST_API_INIT_WAIT_MS).then(
+      async () => {
+        if (globalRestApiConfig.getStatus(this.restApiUrl) === RestApiStatus.INITIALIZED) {
+          await this.publishBuilderApis();
+        }
       }
-    });
+    );
   }
 
   private async loadContractApis(signal: AbortSignal): Promise<void> {
@@ -264,10 +267,15 @@ async function awaitClientWithDeadline(
   return { client, options: { ...options, timeoutMs: remainingMs } };
 }
 
-function waitForInitialization(initialization: Promise<void>, apiUrl: string, waitMs: number): Promise<void> {
+function waitForInitialization(
+  initialization: Promise<void>,
+  apiUrl: string,
+  scope: string,
+  waitMs: number
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      globalRestApiConfig.abortInitialization(apiUrl);
+      globalRestApiConfig.abortInitialization(apiUrl, scope);
       reject(new Error(`Failed to initialize Rest API at ${apiUrl} after 50 retries`));
     }, waitMs);
 
