@@ -15,7 +15,7 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
-import { RefreshAllowancesDto } from "./allowance";
+import { FetchAllowancesDto, RefreshAllowancesDto } from "./allowance";
 
 const allowanceKey = {
   grantedTo: "client|user1",
@@ -59,5 +59,49 @@ describe("RefreshAllowancesDto", () => {
 
     // Then
     expect(errors.some((e) => e.property === "allowances")).toBe(false);
+  });
+});
+
+describe("FetchAllowancesDto", () => {
+  it("rejects an empty string category even when collection is missing", async () => {
+    // Given
+    const dto = plainToInstance(FetchAllowancesDto, {
+      grantedTo: "client|user1",
+      category: ""
+    });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "category")).toBe(true);
+  });
+
+  it("rejects collection missing when category is an empty string", async () => {
+    // Given
+    const dto = plainToInstance(FetchAllowancesDto, {
+      grantedTo: "client|user1",
+      category: ""
+    });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "collection")).toBe(true);
+  });
+
+  it("accepts a valid collection-only prefix", async () => {
+    // Given
+    const dto = plainToInstance(FetchAllowancesDto, {
+      grantedTo: "client|user1",
+      collection: "CC"
+    });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors).toEqual([]);
   });
 });
