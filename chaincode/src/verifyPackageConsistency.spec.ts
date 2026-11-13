@@ -76,6 +76,28 @@ describe("verifyPackageConsistency", () => {
     log.mockRestore();
   });
 
+  it("does not report a clean result when the file carries version ranges instead of resolved versions", () => {
+    // Given a package.json-style file (dependency ranges as strings) copied in place of the lockfile
+    jest.mocked(fs.existsSync).mockReturnValue(true);
+    jest.mocked(fs.readFileSync).mockReturnValue(
+      JSON.stringify({
+        dependencies: { "@grpc/grpc-js": "^1.10.10" }
+      })
+    );
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+
+    // When
+    verifyPackageConsistency();
+
+    // Then
+    expect(log.mock.calls.join("\n")).not.toContain("No conflicting versions of @grpc/grpc-js detected.");
+    expect(warn.mock.calls.join("\n")).toContain("inconclusive");
+
+    warn.mockRestore();
+    log.mockRestore();
+  });
+
   it("reports a clean result only after a readable lockfile has one version", () => {
     jest.mocked(fs.existsSync).mockReturnValue(true);
     jest.mocked(fs.readFileSync).mockReturnValue(

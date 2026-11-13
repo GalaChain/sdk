@@ -48,8 +48,14 @@ function checkGrpcVersionConflicts() {
         "Please ensure that all dependencies are using the same version of @grpc/grpc-js.\n" +
         "You can try running `npm dedupe` to resolve the issue or manually update the version in your package.json.\n"
     );
-  } else {
+  } else if (uniqueVersions.length === 1) {
     console.log("No conflicting versions of @grpc/grpc-js detected.");
+  } else {
+    console.warn(
+      "No installed @grpc/grpc-js version found in package-lock.json.\n" +
+        "The file may be incomplete or not a resolved lockfile (for example a copy of package.json),\n" +
+        "so the gRPC version check is inconclusive and was skipped.\n"
+    );
   }
 }
 
