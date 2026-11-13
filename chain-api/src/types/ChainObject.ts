@@ -57,6 +57,8 @@ export class NestedCompositeKeyPart {
 export abstract class ChainObject {
   public static MIN_UNICODE_RUNE_VALUE = "\u0000";
 
+  public static MAX_UNICODE_RUNE_VALUE = "\u{10FFFF}";
+
   public static COMPOSITEKEY_NS = "\x00";
 
   // Example Composite is Org$User|TokenKey1$TokenKey2$TokenKey3|SomeOtherKey
@@ -169,6 +171,9 @@ export abstract class ChainObject {
   public static rejectEmbeddedNul(text: string, label: string): string {
     if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
       throw new InvalidCompositeKeyError(`${label} contains a NUL character`);
+    }
+    if (text.includes(ChainObject.MAX_UNICODE_RUNE_VALUE)) {
+      throw new InvalidCompositeKeyError(`${label} contains a reserved Fabric range sentinel character`);
     }
     return text;
   }

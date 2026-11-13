@@ -181,6 +181,18 @@ it("rejects a NUL character inside a composite key part", () => {
   expect(() => ChainObject.getCompositeKeyFromParts("outer", [nested])).toThrow(/NUL/);
 });
 
+it("rejects the Fabric range sentinel character inside a composite key part", () => {
+  // Given
+  const sentinel = ChainObject.MAX_UNICODE_RUNE_VALUE;
+
+  // When & Then
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [`a${sentinel}b`, "c"])).toThrow(
+    InvalidCompositeKeyError
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [`a${sentinel}b`, "c"])).toThrow(/sentinel/);
+  expect(() => ChainObject.getCompositeKeyFromParts(`id${sentinel}x`, ["a"])).toThrow(/sentinel/);
+});
+
 it("rejects composite key parts that only look like nested composite keys", () => {
   // Given
   const nul = "\u0000";
