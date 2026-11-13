@@ -600,6 +600,17 @@ describe("response normalization", () => {
     // Then
     expect(response).toEqual(transactionSuccess(null));
   });
+
+  it("should return a normal error response when a handler throws a non-Error value", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ThrowNull");
+
+    // Then
+    expect(response).toEqual(transactionError());
+  });
 });
 
 describe("GalaContract.Batch", () => {

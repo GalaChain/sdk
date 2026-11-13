@@ -478,4 +478,12 @@ export default class TestGalaContract extends GalaContract {
   public async ReturnNull(ctx: GalaChainContext): Promise<unknown> {
     return null;
   }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
+  public async ThrowNull(ctx: GalaChainContext): Promise<unknown> {
+    // Handler throws a non-Error value to exercise error normalization.
+    throw null;
+  }
 }

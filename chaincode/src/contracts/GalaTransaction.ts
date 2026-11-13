@@ -318,9 +318,9 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
 
           if (ctx.logger) {
             chainError.logWarn(ctx.logger);
-            ctx.logger.logTimeline("Failed Transaction", loggingContext, [dtoPlain], err);
-            ctx.logger.debug(err.message);
-            ctx.logger.debug(err.stack);
+            ctx.logger.logTimeline("Failed Transaction", loggingContext, [dtoPlain], chainError);
+            ctx.logger.debug(chainError.message);
+            ctx.logger.debug(chainError.stack ?? "");
           }
 
           // if external chaincode call succeeded, but the remaining part of the
