@@ -55,8 +55,8 @@ verifyOpsInstance() {
     # Store the curl response and http code in variables
     local response
     local http_code
-    # Add --connect-timeout to avoid hanging
-    response=$(curl -s --connect-timeout 1 -w "\n%{http_code}" "$endpoint" 2>/dev/null || echo -e "\n000")
+    # Add --connect-timeout and --max-time to avoid hanging on a slow or stalled response
+    response=$(curl -s --connect-timeout 1 --max-time 5 -w "\n%{http_code}" "$endpoint" 2>/dev/null || echo -e "\n000")
     http_code=$(echo "$response" | tail -n1)  # Get last line (status code)
     response=$(echo "$response" | sed \$d)     # Get all but last line (response body)
     

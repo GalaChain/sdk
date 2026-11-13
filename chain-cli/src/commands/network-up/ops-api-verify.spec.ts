@@ -24,11 +24,15 @@ function writeStub(binDir: string, name: string, body: string): void {
   fs.writeFileSync(stubPath, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
 }
 
-function runVerify(binDir: string, counterFile: string): Promise<{ code: number | null; stdout: string }> {
+function runVerify(
+  binDir: string,
+  counterFile: string,
+  extraEnv: Record<string, string> = {}
+): Promise<{ code: number | null; stdout: string }> {
   return new Promise((resolve, reject) => {
     let stdout = "";
     const child = spawn("bash", [scriptPath, "verify"], {
-      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, COUNTER_FILE: counterFile }
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, COUNTER_FILE: counterFile, ...extraEnv }
     });
     child.stdout.on("data", (chunk) => (stdout += chunk.toString()));
     child.on("error", reject);
@@ -98,5 +102,30 @@ printf '{"contractVersion":"1.0.0","contracts": []}\\n200'`
     expect(code).not.toBe(0);
     expect(stdout).toContain("failed");
     expect(stdout).not.toContain("success");
+  }, 20000);
+
+  it("should bound each readiness request with a total deadline, not just a connect timeout", async () => {
+    // Given a curl stub that records its arguments and reports readiness immediately
+    const binDir = path.join(tmpRoot, "bin");
+    const counterFile = path.join(tmpRoot, "counter");
+    const argsFile = path.join(tmpRoot, "args");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(counterFile, "0");
+    fs.writeFileSync(argsFile, "");
+
+    writeStub(
+      binDir,
+      "curl",
+      `echo "$@" >> "$ARGS_FILE"
+printf '{"contractVersion":"1.0.0","contracts":[{"name":"x"}]}\\n200'`
+    );
+
+    // When ops-api.sh verify is run against the stub
+    const { code } = await runVerify(binDir, counterFile, { ARGS_FILE: argsFile });
+
+    // Then curl is given a total per-attempt deadline in addition to the connect timeout
+    expect(code).toBe(0);
+    const recordedArgs = fs.readFileSync(argsFile, "utf-8").trim().split("\n")[0];
+    expect(recordedArgs).toContain("--max-time");
   }, 20000);
 });
