@@ -263,4 +263,35 @@ describe("applySavedRequests repeated sweeps", () => {
     expect(applyCount).toEqual(1);
     expect(second).toHaveLength(0);
   });
+
+  it("rejects a request whose method key names an inherited object property", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    // No handler is registered, so the table only carries the inherited Object.prototype members.
+    const handlers: Record<string, RequestMethodHandler> = {};
+
+    // "toString" resolves to an inherited callable on a plain object and must not be dispatched.
+    await saveRequest(
+      ctx,
+      contractName,
+      "toString",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const applied = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(applied).toHaveLength(1);
+    expect(applied[0].result.Status).toEqual(GalaChainResponseType.Error);
+    expect(applied[0].result.Message).toContain("No request handler for request method key 'toString'");
+  });
 });

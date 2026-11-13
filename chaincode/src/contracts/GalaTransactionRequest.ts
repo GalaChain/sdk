@@ -107,9 +107,14 @@ async function applySavedRequest(
   request: SavedRequest,
   requestMethodHandlers: Record<string, RequestMethodHandler>
 ): Promise<GalaChainResponse<unknown>> {
-  const handler = requestMethodHandlers[request.requestMethodKey];
+  // Look up only own registered handlers. A plain object inherits callable properties such as
+  // toString or constructor from Object.prototype, so an unregistered key must not resolve to one
+  // of those; require an own, callable registration and reject anything else as unregistered.
+  const handler = Object.prototype.hasOwnProperty.call(requestMethodHandlers, request.requestMethodKey)
+    ? requestMethodHandlers[request.requestMethodKey]
+    : undefined;
 
-  if (!handler) {
+  if (typeof handler !== "function") {
     throw new NotImplementedError(`No request handler for request method key '${request.requestMethodKey}'`);
   }
 
