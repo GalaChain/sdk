@@ -171,6 +171,27 @@ export class UniqueTransactionService {
   }
 
   /**
+   * List the uniqueKey values recorded by the writes that are kept across a
+   * rollback, so a caller can tell which replay reservations are retained.
+   * Returns a sorted, de-duplicated list for deterministic reconciliation.
+   */
+  public static retainedUniqueKeys(writes: Record<string, Uint8Array>): string[] {
+    const picked = UniqueTransactionService.pickUniqueTransactionWrites(writes);
+    const keys = new Set<string>();
+    for (const value of Object.values(picked)) {
+      try {
+        const parsed = JSON.parse(Buffer.from(value).toString("utf8")) as { uniqueKey?: string };
+        if (typeof parsed?.uniqueKey === "string" && parsed.uniqueKey.length > 0) {
+          keys.add(parsed.uniqueKey);
+        }
+      } catch {
+        // Skip a record we cannot parse.
+      }
+    }
+    return [...keys].sort();
+  }
+
+  /**
    * Copy UNTX writes from a sandbox onto the parent context so a failed inner
    * operation still consumes its uniqueKey. Proofs flagged to roll back with
    * their effect are skipped, so they only persist when the effect merges.

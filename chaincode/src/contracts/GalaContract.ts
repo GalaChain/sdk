@@ -57,9 +57,18 @@ export class BatchWriteLimitExceededError extends ValidationFailedError {
 export class BatchPartialSuccessRequiredError extends ChainError {
   public readonly code: ErrorCode;
 
-  constructor(index: number, error: GalaChainErrorResponse<unknown>) {
-    const message = `Batch operation with index ${index} failed with error: ${error.ErrorKey}: ${error.Message}`;
-    super(message, { index, error });
+  constructor(index: number, error: GalaChainErrorResponse<unknown>, retainedUniqueKeys: string[] = []) {
+    // The batch rolls back its business writes, but replay reservations consumed
+    // before the failure are kept. List them so a caller can reconcile a retry
+    // and knows which unique keys can no longer be reused.
+    const retained =
+      retainedUniqueKeys.length > 0
+        ? ` Rolled back, but these replay reservations are kept: ${retainedUniqueKeys.join(", ")}.`
+        : "";
+    const message =
+      `Batch operation with index ${index} failed with error: ${error.ErrorKey}: ${error.Message}.` +
+      retained;
+    super(message, { index, error, retainedUniqueKeys });
     this.code = error.ErrorCode;
   }
 }
@@ -369,7 +378,8 @@ export abstract class GalaContract extends Contract {
 
       // Store the first error if it's the first error we encounter.
       if (batchDto.noPartialSuccess === true && GalaChainResponse.isError(response)) {
-        throw new BatchPartialSuccessRequiredError(index, response);
+        const retainedUniqueKeys = UniqueTransactionService.retainedUniqueKeys(ctx.stub.getWrites());
+        throw new BatchPartialSuccessRequiredError(index, response, retainedUniqueKeys);
       }
     }
 

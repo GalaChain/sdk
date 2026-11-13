@@ -769,6 +769,32 @@ describe("GalaContract.Batch", () => {
     );
   });
 
+  it("should disclose retained replay reservations when an atomic batch aborts", async () => {
+    // Given a no-partial-success batch whose first op succeeds and reserves a key,
+    // and whose second op fails on a duplicate key
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ],
+      noPartialSuccess: true
+    });
+
+    // When the batch aborts
+    const response = await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    // Then the error lists the replay reservations kept across the rollback
+    expect(response).toEqual(transactionErrorKey("BATCH_PARTIAL_SUCCESS_REQUIRED"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(
+        "Rolled back, but these replay reservations are kept: unique-key-1, unique-key-batch."
+      )
+    );
+  });
+
   it("should fail on writes limit exceeded", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
