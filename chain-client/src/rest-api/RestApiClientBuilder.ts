@@ -154,8 +154,8 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.getClient();
-    return await client.evaluateTransaction(method, dtoOrResp, resp, options);
+    const { client, options: remaining } = await awaitClientWithDeadline(this.getClient(), options);
+    return await client.evaluateTransaction(method, dtoOrResp, resp, remaining);
   }
 
   public async submitTransaction<T>(
@@ -164,8 +164,8 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.getClient();
-    return await client.submitTransaction(method, dtoOrResp, resp, options);
+    const { client, options: remaining } = await awaitClientWithDeadline(this.getClient(), options);
+    return await client.submitTransaction(method, dtoOrResp, resp, remaining);
   }
 }
 
@@ -182,6 +182,86 @@ function builderScopeKey(
     credentials.adminSecret,
     restApiConfig
   ]);
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error(typeof reason === "string" ? reason : "The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+// Bounds the caller's wait on the shared client readiness promise by the caller's own
+// timeout and abort signal, without cancelling that shared readiness for other callers
+// still waiting on it. The timeout budget already spent waiting on readiness is deducted
+// before the remaining options are forwarded to the transport call.
+async function awaitClientWithDeadline(
+  clientPromise: Promise<ChainClient>,
+  options?: ChainClientRequestOptions
+): Promise<{ client: ChainClient; options?: ChainClientRequestOptions }> {
+  const { signal, timeoutMs } = options ?? {};
+
+  if (signal?.aborted) {
+    throw abortError(signal);
+  }
+
+  if (timeoutMs === undefined && signal === undefined) {
+    return { client: await clientPromise, options };
+  }
+
+  const start = Date.now();
+
+  const client = await new Promise<ChainClient>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (settle: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (signal !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+      }
+      settle();
+    };
+
+    function onAbort() {
+      finish(() => reject(abortError(signal as AbortSignal)));
+    }
+
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(
+        () => finish(() => reject(new Error(`Request timed out after ${timeoutMs} ms`))),
+        timeoutMs
+      );
+    }
+    if (signal !== undefined) {
+      signal.addEventListener("abort", onAbort);
+    }
+
+    clientPromise.then(
+      (result) => finish(() => resolve(result)),
+      (error: unknown) => finish(() => reject(error))
+    );
+  });
+
+  if (timeoutMs === undefined) {
+    return { client, options };
+  }
+
+  const remainingMs = timeoutMs - (Date.now() - start);
+  if (remainingMs <= 0) {
+    throw new Error(`Request timed out after ${timeoutMs} ms`);
+  }
+
+  return { client, options: { ...options, timeoutMs: remainingMs } };
 }
 
 function waitForInitialization(initialization: Promise<void>, apiUrl: string, waitMs: number): Promise<void> {

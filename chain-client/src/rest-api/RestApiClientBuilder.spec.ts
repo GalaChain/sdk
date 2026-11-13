@@ -142,4 +142,42 @@ describe("chain REST client", () => {
     await Promise.resolve();
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.NONE);
   });
+
+  it("rejects a caller's own timeout without waiting for shared readiness, and keeps that readiness running for other callers", async () => {
+    // Given client readiness is still being discovered when the caller's deadline is short
+    jest.useFakeTimers();
+    const url = "https://short-deadline.example";
+    jest.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(
+            () =>
+              resolve({
+                data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+              }),
+            50
+          );
+        })
+    );
+
+    const builder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+    const client = builder.forContract(contract);
+
+    // When a call is made with a timeout shorter than the readiness delay
+    const timedOut = client.evaluateTransaction("Ping", undefined, undefined, { timeoutMs: 5 });
+    const assertion = expect(timedOut).rejects.toThrow("Request timed out after 5 ms");
+    await jest.advanceTimersByTimeAsync(5);
+    await assertion;
+
+    // Then that caller's deadline does not cancel the shared readiness
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.PENDING);
+
+    // When another caller keeps waiting without a short deadline
+    const ready = client.evaluateTransaction("Ping");
+    await jest.advanceTimersByTimeAsync(100);
+
+    // Then it still resolves against the readiness that kept running in the background
+    await expect(ready).resolves.toBeDefined();
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
+  });
 });
