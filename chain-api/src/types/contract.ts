@@ -85,8 +85,8 @@ export abstract class GalaChainResponse<T> {
     } else {
       // nested objects might be not deserialized properly for generics, that's why we deserialize `Data` again
       const data =
-        typeof json.Data === "object"
-          ? deserialize(constructor, (json.Data ?? {}) as Record<string, unknown>)
+        json.Data !== null && typeof json.Data === "object"
+          ? deserialize(constructor, json.Data as Record<string, unknown>)
           : json.Data;
       return new GalaChainSuccessResponse<T>(data);
     }
