@@ -25,7 +25,7 @@ import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
 import { objectExists, putChainObject } from "../utils";
-import { NftDecimalError } from "./TokenError";
+import { InvalidDecimalError, NftDecimalError } from "./TokenError";
 import { TokenAlreadyExistsError } from "./TokenError";
 
 export interface CreateTokenClassParams {
@@ -55,6 +55,13 @@ export async function createTokenClass(
 ): Promise<TokenClassKey> {
   if (params.isNonFungible && params.decimals !== 0) {
     throw new NftDecimalError(params.decimals);
+  }
+
+  for (const quantity of [params.totalMintAllowance, params.totalSupply, params.totalBurned]) {
+    const decimalPlaces = quantity.decimalPlaces() ?? 0;
+    if (decimalPlaces > params.decimals) {
+      throw new InvalidDecimalError(quantity, params.decimals);
+    }
   }
 
   // String keys of a token class allow "$" only as the first character of a key field.

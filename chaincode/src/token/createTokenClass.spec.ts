@@ -177,6 +177,44 @@ it("should reject totalBurned greater than totalSupply", async () => {
   expect(getWrites()).toEqual({});
 });
 
+it("should reject an initial totalSupply with more decimal places than the class allows", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("1000000000"),
+    maxSupply: new BigNumber("1000000000"),
+    totalSupply: new BigNumber("1.2345"),
+    name: "TESTCURRENCY",
+    description: "A mock currency for automated tests.",
+    decimals: 2,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTCOIN",
+    isNonFungible: false,
+    authorities: [users.admin.identityKey]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    expect.objectContaining({
+      Status: 0,
+      Message: expect.stringContaining("has more than 2 decimal places")
+    })
+  );
+  expect(getWrites()).toEqual({});
+});
+
 it.each([
   ["at the start of", "$Currency", "Success"],
   ["inside", "Curr$ency", "Error"]
