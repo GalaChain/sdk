@@ -35,7 +35,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { TotalSupplyExceededError } from "../allowances/AllowanceError";
+import { MintCapacityExceededError, TotalSupplyExceededError } from "../allowances/AllowanceError";
 import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError } from "../token";
 import { inverseEpoch, inverseTime } from "../utils";
@@ -527,6 +527,47 @@ describe("MintToken", () => {
       )
     );
     expect(getWrites()).toEqual({});
+  });
+
+  test("does not mint when cumulative supply would exceed max capacity", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    // unlimited supply so only the max capacity backstop can reject the mint
+    currencyClass.maxSupply = new BigNumber("0");
+    currencyClass.maxCapacity = new BigNumber("100");
+    const mintQty = new BigNumber("60");
+
+    // an allowance large enough to redeem twice, representing grants that already exceed capacity
+    const tokenAllowance = currency.tokenAllowance();
+    tokenAllowance.quantity = new BigNumber("200");
+    tokenAllowance.uses = new BigNumber("2");
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, tokenAllowance)
+      .savedRangeState([]);
+
+    const mintDto = () =>
+      createValidSubmitDTO(MintTokenDto, {
+        tokenClass: currency.tokenClassKey(),
+        owner: users.admin.identityKey,
+        quantity: mintQty
+      })
+        .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+        .signed(users.admin.privateKey);
+
+    // When
+    const firstResponse = await contract.MintToken(ctx, await mintDto());
+    const secondResponse = await contract.MintToken(ctx, await mintDto());
+
+    // Then
+    expect(firstResponse).toEqual(GalaChainResponse.Success([currency.tokenInstanceKey()]));
+    expect(secondResponse).toEqual(
+      GalaChainResponse.Error(
+        new MintCapacityExceededError(currencyClass.getCompositeKey(), currencyClass.maxCapacity, mintQty)
+      )
+    );
   });
 
   it("mints NFTs with an explicitly specified admin allowance", async () => {

@@ -132,8 +132,10 @@ export async function mintToken(
   // Start from the larger of the class total and the request records, then add this mint.
   tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
 
-  // check that mint is valid based on max supply, max capacity, etc
-  ensureQuantityCanBeMinted(tokenClass, quantity);
+  // check that mint is valid based on max supply, max capacity, etc.
+  // Pass the known minted supply so the max capacity check reconciles the cumulative
+  // issuance as a backstop, instead of comparing only this single mint quantity.
+  ensureQuantityCanBeMinted(tokenClass, quantity, tokenClass.totalSupply);
 
   // if possible, spend allowances
   const allowancesUsed: boolean = await useAllowances(
