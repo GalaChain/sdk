@@ -131,6 +131,9 @@ export abstract class ChainObject {
   }
 
   public static getCompositeKeyFromParts(indexKey: string, parts: unknown[]): string {
+    if (indexKey.length === 0) {
+      throw new InvalidCompositeKeyError("index key must not be empty");
+    }
     const index = ChainObject.rejectEmbeddedNul(indexKey, "index key");
     let compositeKey = ChainObject.COMPOSITEKEY_NS + index + ChainObject.MIN_UNICODE_RUNE_VALUE;
 

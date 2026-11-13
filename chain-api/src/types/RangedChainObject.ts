@@ -91,6 +91,9 @@ export abstract class RangedChainObject {
   }
 
   public static getRangedKeyFromParts(indexKey: string, parts: unknown[]): string {
+    if (indexKey.length === 0) {
+      throw new InvalidRangedKeyError("index key must not be empty");
+    }
     const index = ChainObject.rejectEmbeddedNul(indexKey, "index key");
     const texts = parts.map((part) => ChainObject.keyPartToString(part));
 

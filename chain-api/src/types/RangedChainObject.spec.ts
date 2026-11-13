@@ -15,7 +15,7 @@
 import { Transform } from "class-transformer";
 
 import { ChainKey } from "../utils";
-import { RangedChainObject } from "./RangedChainObject";
+import { InvalidRangedKeyError, RangedChainObject } from "./RangedChainObject";
 
 class TestRangedClass extends RangedChainObject {
   static INDEX_KEY = "ranged-test";
@@ -95,6 +95,12 @@ it("rejects a NUL character inside a ranged key part", () => {
   expect(() => RangedChainObject.getRangedKeyFromParts("idx", ["\u0000a\u0000\u0000\u0000b\u0000"])).toThrow(
     /NUL/
   );
+});
+
+it("rejects an empty index key", () => {
+  // Given / When / Then
+  expect(() => RangedChainObject.getRangedKeyFromParts("", ["a"])).toThrow(InvalidRangedKeyError);
+  expect(() => RangedChainObject.getRangedKeyFromParts("", ["a"])).toThrow(/empty/);
 });
 
 it("should use custom serializers while constructing ranged key", () => {
