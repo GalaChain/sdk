@@ -29,6 +29,20 @@ describe("configuredDtoOperation", () => {
       configuredDtoOperation({ channel: "product-channel", chaincode: "basic-product" }, "GetMyProfile")
     ).toBe(undefined);
   });
+
+  it("rejects a target component that contains a separator character", () => {
+    // Given
+    const withUnderscore = { channel: "ch", chaincode: "basic_product", contract: "PublicKeyContract" };
+    const withColon = { channel: "ch", chaincode: "basic-product", contract: "Public:Contract" };
+
+    // When & Then
+    expect(() => configuredDtoOperation(withUnderscore, "GetMyProfile")).toThrow(
+      'chaincode "basic_product" must not contain "_" or ":"'
+    );
+    expect(() => configuredDtoOperation(withColon, "GetMyProfile")).toThrow(
+      'contract "Public:Contract" must not contain "_" or ":"'
+    );
+  });
 });
 
 describe("withDtoOperation", () => {
