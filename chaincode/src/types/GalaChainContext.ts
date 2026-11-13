@@ -40,6 +40,7 @@ function getTxUnixTime(ctx: Context): number {
 
 export interface GalaChainContextConfig {
   readonly adminPublicKey?: string;
+  readonly adminUserId?: string;
 }
 
 class GalaChainContextConfigImpl implements GalaChainContextConfig {
@@ -47,6 +48,10 @@ class GalaChainContextConfigImpl implements GalaChainContextConfig {
 
   get adminPublicKey(): string | undefined {
     return this.config.adminPublicKey ?? process.env.DEV_ADMIN_PUBLIC_KEY;
+  }
+
+  get adminUserId(): string | undefined {
+    return this.config.adminUserId ?? process.env.DEV_ADMIN_USER_ID;
   }
 }
 

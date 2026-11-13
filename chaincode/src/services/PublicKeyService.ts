@@ -136,23 +136,24 @@ export class PublicKeyService {
     }
 
     // check if we want the profile of the admin
-    if (process.env.DEV_ADMIN_PUBLIC_KEY) {
-      const nonCompactPK = signatures.getNonCompactHexPublicKey(process.env.DEV_ADMIN_PUBLIC_KEY);
+    const adminPublicKey = ctx.config.adminPublicKey;
+    if (adminPublicKey) {
+      const nonCompactPK = signatures.getNonCompactHexPublicKey(adminPublicKey);
       const adminEthAddress = signatures.getEthAddress(nonCompactPK);
 
       if (adminEthAddress === address) {
         const message =
           `User Profile is not saved on chain for user ${adminEthAddress}. ` +
-          `But env variable DEV_ADMIN_PUBLIC_KEY is set for the user. ` +
-          `Thus, the public key from env will be used with signature quorum 1. ` +
+          `But an admin public key is configured for the user. ` +
+          `Thus, the configured public key will be used with signature quorum 1. ` +
           `It is highly recommended to register the admin user with multisig enabled.`;
         ctx.logging.getLogger().warn(message);
 
-        const alias = (process.env.DEV_ADMIN_USER_ID ?? `eth|${adminEthAddress}`) as UserAlias;
+        const alias = (ctx.config.adminUserId ?? `eth|${adminEthAddress}`) as UserAlias;
 
         if (!alias.startsWith("eth|") && !alias.startsWith("client|")) {
-          const message = `Invalid alias for user: ${alias} with public key: ${process.env.DEV_ADMIN_PUBLIC_KEY}`;
-          throw new UnauthorizedError(message, { alias, publicKey: process.env.DEV_ADMIN_PUBLIC_KEY });
+          const message = `Invalid alias for user: ${alias} with public key: ${adminPublicKey}`;
+          throw new UnauthorizedError(message, { alias, publicKey: adminPublicKey });
         }
 
         const adminProfile = new UserProfile();
@@ -194,15 +195,17 @@ export class PublicKeyService {
       return publicKey;
     }
 
-    if (userId === process.env.DEV_ADMIN_USER_ID && process.env.DEV_ADMIN_PUBLIC_KEY !== undefined) {
+    const adminUserId = ctx.config.adminUserId;
+    const adminPublicKey = ctx.config.adminPublicKey;
+    if (adminUserId !== undefined && userId === adminUserId && adminPublicKey !== undefined) {
       const message =
         `Public key is not saved on chain for user ${userId}. ` +
-        `But env variables DEV_ADMIN_USER_ID and DEV_ADMIN_PUBLIC_KEY are set for the user. ` +
-        `Thus, the public key from env will be used.`;
+        `But an admin user id and admin public key are configured for the user. ` +
+        `Thus, the configured public key will be used.`;
       ctx.logging.getLogger().warn(message);
 
       const pk = new PublicKey();
-      pk.publicKey = process.env.DEV_ADMIN_PUBLIC_KEY;
+      pk.publicKey = adminPublicKey;
       return pk;
     }
 
