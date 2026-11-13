@@ -134,9 +134,13 @@ export class FabloRestClient extends ChainClient {
       Authorization: `Bearer ${await this.token}`
     };
 
-    const response = await axios
-      .post(path, payload, withRequestTimeout({ headers }, options))
-      .catch((e) => catchAxiosError(e));
+    const { config, release } = withRequestTimeout({ headers }, options);
+    let response;
+    try {
+      response = await axios.post(path, payload, config).catch((e) => catchAxiosError(e));
+    } finally {
+      release();
+    }
 
     const body = response?.data?.response ?? response?.data;
     return GalaChainResponse.deserialize<T>(responseType, body ?? {});
@@ -161,9 +165,13 @@ export class FabloRestClient extends ChainClient {
         const getApiPath = `${restApiUrl}/query/${contractPath}`;
         const payload = { method: `${contract.contractName}:GetContractAPI`, args: [] };
 
-        const apiResponse = await axios
-          .post(getApiPath, payload, withRequestTimeout({ headers }, options))
-          .catch((e) => catchAxiosError(e));
+        const { config, release } = withRequestTimeout({ headers }, options);
+        let apiResponse;
+        try {
+          apiResponse = await axios.post(getApiPath, payload, config).catch((e) => catchAxiosError(e));
+        } finally {
+          release();
+        }
 
         if (!GalaChainResponse.isSuccess<ContractAPI>(apiResponse.data.response)) {
           throw new Error(

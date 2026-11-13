@@ -16,7 +16,7 @@ import axios, { AxiosError } from "axios";
 
 import { RestApiClient } from "./RestApiClient";
 import { catchAxiosError } from "./catchAxiosError";
-import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_MS } from "./requestTimeout";
+import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT_MS, withRequestTimeout } from "./requestTimeout";
 
 describe("REST request timeout", () => {
   afterEach(() => {
@@ -45,7 +45,7 @@ describe("REST request timeout", () => {
     );
   });
 
-  it("uses caller timeout and cancellation for a contract call", async () => {
+  it("uses caller timeout for a contract call", async () => {
     const post = jest.spyOn(axios, "post").mockResolvedValue({ data: { Status: 1 } });
     const client = new RestApiClient(
       Promise.resolve({} as never),
@@ -63,8 +63,35 @@ describe("REST request timeout", () => {
     expect(post).toHaveBeenCalledWith(
       "http://rest.example/product/GalaChainToken/Ping",
       {},
-      expect.objectContaining({ timeout: 1234, signal: controller.signal })
+      expect.objectContaining({ timeout: 1234 })
     );
+  });
+
+  it("propagates a caller's abort signal through the request deadline", async () => {
+    // Given a transport call that only settles when its forwarded signal aborts
+    jest.spyOn(axios, "post").mockImplementation(
+      (_url, _body, config) =>
+        new Promise((_resolve, reject) => {
+          config?.signal?.addEventListener?.("abort", () => reject(new Error("aborted")));
+        })
+    );
+    const client = new RestApiClient(
+      Promise.resolve({} as never),
+      "https://rest.example",
+      { channel: "product", chaincode: "basic", contract: "GalaChainToken" },
+      "Org1"
+    );
+    const controller = new AbortController();
+
+    // When
+    const pending = client.post("http://rest.example/product/GalaChainToken/Ping", undefined, undefined, {
+      signal: controller.signal,
+      timeoutMs: 1234
+    });
+    controller.abort();
+
+    // Then
+    await expect(pending).rejects.toThrow("aborted");
   });
 
   it("falls back to the default timeout when the caller timeout is not a positive finite number", async () => {
@@ -125,5 +152,58 @@ describe("REST request timeout", () => {
     );
 
     expect(() => catchAxiosError(error)).toThrow(error);
+  });
+});
+
+describe("withRequestTimeout deadline", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("aborts on its own once the timeout elapses, independent of any other activity", () => {
+    // Given
+    jest.useFakeTimers();
+    const { config } = withRequestTimeout(undefined, { timeoutMs: 1_000 });
+
+    // When
+    jest.advanceTimersByTime(999);
+
+    // Then
+    expect(config.signal.aborted).toBe(false);
+
+    // When
+    jest.advanceTimersByTime(1);
+
+    // Then
+    expect(config.signal.aborted).toBe(true);
+  });
+
+  it("forwards a caller's abort to the deadline signal", () => {
+    // Given
+    const controller = new AbortController();
+    const { config, release } = withRequestTimeout(undefined, {
+      signal: controller.signal,
+      timeoutMs: 60_000
+    });
+
+    // When
+    controller.abort(new Error("caller cancelled"));
+
+    // Then
+    expect(config.signal.aborted).toBe(true);
+    release();
+  });
+
+  it("stops the deadline timer once released", () => {
+    // Given
+    jest.useFakeTimers();
+    const { config, release } = withRequestTimeout(undefined, { timeoutMs: 1_000 });
+
+    // When
+    release();
+    jest.advanceTimersByTime(2_000);
+
+    // Then
+    expect(config.signal.aborted).toBe(false);
   });
 });

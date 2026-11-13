@@ -122,9 +122,15 @@ export class RestApiClient extends ChainClient {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = JSON.parse(dto ? serialize(dto) : "{}");
 
-    const response = await axios
-      .post<Record<string, unknown>>(path, serialized, withRequestTimeout(undefined, options))
-      .catch((e) => catchAxiosError(e));
+    const { config, release } = withRequestTimeout(undefined, options);
+    let response;
+    try {
+      response = await axios
+        .post<Record<string, unknown>>(path, serialized, config)
+        .catch((e) => catchAxiosError(e));
+    } finally {
+      release();
+    }
 
     return GalaChainResponse.deserialize<T>(responseType, response.data ?? {});
   }
@@ -142,7 +148,13 @@ export class RestApiClient extends ChainClient {
       for (const contract of channel.contracts) {
         const contractPath = `${channel.pathFragment}/${contract.pathFragment}`;
         const getApiPath = `${restApiUrl}/${contractPath}/GetContractAPI`;
-        const apiResponse = await axios.post(getApiPath, undefined, withRequestTimeout(undefined, options));
+        const { config, release } = withRequestTimeout(undefined, options);
+        let apiResponse;
+        try {
+          apiResponse = await axios.post(getApiPath, undefined, config);
+        } finally {
+          release();
+        }
 
         if (!GalaChainResponse.isSuccess<ContractAPI>(apiResponse.data)) {
           throw new Error(
