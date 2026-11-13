@@ -202,18 +202,20 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
       for await (const res of iterator) {
         const stringResult = Buffer.from(res.value).toString("utf8");
         allResults.push(ChainObject.deserialize(constructor, stringResult));
+
+        // Stop as soon as the limit is reached, so we don't keep iterating
+        // and deserializing results that would be rejected anyway.
+        if (allResults.length >= TOTAL_RESULTS_LIMIT) {
+          const message =
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}). ` +
+            `It means your results would be probably incomplete. ` +
+            `Please narrow your query or use pagination.`;
+
+          throw new ForbiddenError(message, { objectType, attributes });
+        }
       }
 
       span?.setAttribute("gala.state.result_count", allResults.length);
-
-      if (allResults.length >= TOTAL_RESULTS_LIMIT) {
-        const message =
-          `Reached total results limit (${TOTAL_RESULTS_LIMIT}). ` +
-          `It means your results would be probably incomplete. ` +
-          `Please narrow your query or use pagination.`;
-
-        throw new ForbiddenError(message, { objectType, attributes });
-      }
 
       // iterator will be automatically closed on exit from the loop
       // either by reaching the end, or a break or throw terminated the loop
