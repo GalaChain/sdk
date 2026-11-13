@@ -147,10 +147,16 @@ async function grantAllowanceByPartialKey(
       });
   }
 
+  // Only still-useable historical allowances count as existing coverage. An exhausted
+  // row cannot be restored by changing its uses or expiry, so it must not suppress a
+  // fresh grant, and refreshing expired or exhausted rows must not revive their
+  // residual quantity. Recipient/instance pairs without a useable row get a fresh grant.
+  const useableAllowances = tokenAllowances.filter((allowance) => allowanceIsUseable(ctx, allowance));
+
   //refresh existing allowances
   await refreshAllowances(
     ctx,
-    tokenAllowances.map((allowance) => {
+    useableAllowances.map((allowance) => {
       const allowKey = new AllowanceKey();
       allowKey.grantedTo = allowance.grantedTo;
       allowKey.collection = allowance.collection;
@@ -187,7 +193,7 @@ async function grantAllowanceByPartialKey(
       allowanceInstanceKeys.forEach((allowanceKey) => {
         const remaining = quantities.filter(
           (quantity) =>
-            tokenAllowances.findIndex(
+            useableAllowances.findIndex(
               (allowance) =>
                 allowance.grantedTo === quantity.user &&
                 allowance.collection === allowanceKey.collection &&

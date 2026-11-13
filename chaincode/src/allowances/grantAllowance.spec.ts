@@ -633,6 +633,56 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual(writesMap(refreshed, granted));
   });
 
+  it("grants a fresh partial-key allowance when the recipient's existing row is fully spent", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const nftClassKey = nft.tokenClassKey();
+    const nftInstance = await createValidChainObject(TokenInstance, {
+      ...nft.tokenInstance1(),
+      owner: users.testUser2.identityKey
+    });
+    const nftBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...nftClassKey });
+    nftBalance.addInstance(new BigNumber("1"));
+
+    // The recipient already has a historical allowance whose quantity is fully spent, so
+    // refreshing its uses or expiry cannot restore any usable quantity.
+    const spent = nft.tokenAllowance((allowance) => ({
+      ...allowance,
+      created: 1,
+      quantity: new BigNumber("1"),
+      quantitySpent: new BigNumber("1")
+    }));
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser2)
+      .savedState(nftClass, nftBalance, nftInstance, spent);
+
+    const dto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: await createValidDTO(TokenInstanceQueryKey, { collection: "TEST" }),
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("1") }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("5"),
+      expires: 50
+    });
+    dto.dtoOperation = "asset-channel_basic-asset_GalaChainToken:GrantAllowance";
+    dto.sign(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then - a fresh grant is created rather than the spent row being treated as coverage
+    const granted = nft.tokenAllowance((allowance) => ({
+      ...allowance,
+      created: ctx.txUnixTime,
+      quantity: new BigNumber("1"),
+      uses: new BigNumber("5"),
+      expires: 50
+    }));
+
+    expect(response).toEqual(GalaChainResponse.Success([granted]));
+    expect(getWrites()).toEqual(writesMap(granted));
+  });
+
   it("only permits tokenClass.authorities to Mint", async () => {
     // Given
     const nftInstance = await createValidChainObject(TokenInstance, {
