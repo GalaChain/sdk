@@ -82,6 +82,15 @@ export abstract class GalaChainProvider {
     return { name: eip712DomainName(this.options) };
   }
 
+  /**
+   * GalaChain address of the connected account, when the provider tracks one.
+   * Unsigned query wrappers use it to fill identity fields that otherwise
+   * default to the chaincode caller. Returns undefined when no account is known.
+   */
+  public get callingUser(): string | undefined {
+    return undefined;
+  }
+
   /** Channel, chaincode, and contract used to name a signed operation. */
   public operationParts(contractOverride?: string): {
     channel?: string;
@@ -222,6 +231,11 @@ export abstract class CustomClient extends GalaChainProvider {
 
   /** The GalaChain address associated with this client */
   abstract galaChainAddress: string;
+
+  /** GalaChain address of the connected account, or undefined when none is set. */
+  public get callingUser(): string | undefined {
+    return this.galaChainAddress || undefined;
+  }
 
   /**
    * Calculates the personal sign prefix for a given payload.

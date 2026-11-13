@@ -43,7 +43,8 @@ import {
   UnlockTokenDto,
   UnlockTokensDto,
   UpdateBalanceQuantityLimitDto,
-  UpdateTokenClassDto
+  UpdateTokenClassDto,
+  UserRef
 } from "@gala-chain/api";
 
 import { GalaChainProvider } from "../GalaChainClient";
@@ -106,6 +107,29 @@ export class TokenApi extends GalaChainBaseApi {
    */
   constructor(chainCodeUrl: string, connection: GalaChainProvider, contract?: string) {
     super(chainCodeUrl, connection, contract);
+  }
+
+  /**
+   * Fills caller-defaulted identity fields from the connected account so unsigned
+   * queries reach the intended owner instead of the absent chaincode caller.
+   * Fields the caller already set, and connections without a known account, are
+   * left unchanged.
+   */
+  private withCallerDefaults<T extends { owner?: UserRef; grantedTo?: UserRef }>(
+    dto: T,
+    ...fields: Array<"owner" | "grantedTo">
+  ): T {
+    const caller = this.connection.callingUser as UserRef | undefined;
+    if (caller === undefined) {
+      return dto;
+    }
+    const filled: T = { ...dto };
+    for (const field of fields) {
+      if (filled[field] === undefined) {
+        filled[field] = caller;
+      }
+    }
+    return filled;
   }
 
   // Token Chaincode Calls:
@@ -230,7 +254,7 @@ export class TokenApi extends GalaChainBaseApi {
   public FullAllowanceCheck(dto: FullAllowanceCheckRequest) {
     return this.submit({
       method: "FullAllowanceCheck",
-      payload: dto,
+      payload: this.withCallerDefaults(dto, "owner", "grantedTo"),
       sign: false,
       url: this.chainCodeUrl,
       requestConstructor: FullAllowanceCheckDto,
@@ -262,7 +286,7 @@ export class TokenApi extends GalaChainBaseApi {
   public FetchBalances(dto: FetchBalancesRequest) {
     return this.submit<TokenBalance[], FetchBalancesDto>({
       method: "FetchBalances",
-      payload: dto,
+      payload: this.withCallerDefaults(dto, "owner"),
       url: this.chainCodeUrl,
       requestConstructor: FetchBalancesDto,
       responseConstructor: TokenBalance
@@ -272,7 +296,7 @@ export class TokenApi extends GalaChainBaseApi {
   public FetchBalancesWithTokenMetadata(dto: FetchBalancesWithPaginationRequest) {
     return this.submit({
       method: "FetchBalancesWithTokenMetadata",
-      payload: dto,
+      payload: this.withCallerDefaults(dto, "owner"),
       url: this.chainCodeUrl,
       requestConstructor: FetchBalancesWithPaginationDto,
       responseConstructor: FetchBalancesWithTokenMetadataResponse
