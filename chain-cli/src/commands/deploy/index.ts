@@ -26,6 +26,8 @@ import {
 
 const DEFAULT_DEPLOYMENT_DEADLINE_MS = 5 * 60 * 1000;
 
+class TerminalDeploymentError extends Error {}
+
 export default class Deploy extends BaseCommand<typeof Deploy> {
   static override description =
     "Schedules deployment of published chaincode Docker image to GalaChain TNT network.";
@@ -158,7 +160,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         this.log(`\nDeployment verification timeout. Final status:`);
         this.log(`${JSON.stringify(lastInfo, null, 2)}`);
       }
-      this.error(`Deployment status was not verified.`);
+      this.error(new TerminalDeploymentError("Deployment status was not verified."));
       return;
     }
 
@@ -183,7 +185,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         if (!matchesRequest) {
           this.log(`\nDeployment did not report the signed image.`);
           this.log(`${JSON.stringify(chainCodeInfo, null, 2)}`);
-          this.error(`Deployment did not report the signed image digest.`);
+          this.error(new TerminalDeploymentError("Deployment did not report the signed image digest."));
           return;
         }
 
@@ -195,7 +197,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
       if (chainCodeInfo.status === "CC_DEPLOY_FAILED" && chainCodeInfo.operationId === operationId) {
         this.log(`\nDeployment failed!`);
         this.log(`${JSON.stringify(chainCodeInfo, null, 2)}`);
-        this.error(`Deployment failed with status: CC_DEPLOY_FAILED`);
+        this.error(new TerminalDeploymentError("Deployment failed with status: CC_DEPLOY_FAILED"));
         return;
       }
 
@@ -215,15 +217,11 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
       if (signal.aborted) {
         throw new Error("Deployment command deadline exceeded.");
       }
-      const errorMessage = error instanceof Error ? error.message : String(error);
-
-      if (
-        errorMessage.includes("Deployment failed with status: CC_DEPLOY_FAILED") ||
-        errorMessage.includes("Deployment status was not verified.") ||
-        errorMessage.includes("Deployment did not report the signed image digest.")
-      ) {
+      if (error instanceof TerminalDeploymentError) {
         throw error;
       }
+
+      const errorMessage = error instanceof Error ? error.message : String(error);
 
       this.warn(`Error verifying deployment: ${errorMessage}`);
 

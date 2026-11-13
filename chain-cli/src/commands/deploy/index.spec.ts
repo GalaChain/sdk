@@ -209,6 +209,36 @@ describe("Deploy Command", () => {
     expect(stdOut.join("\n")).not.toContain("Deployment successful!");
   });
 
+  it("retries a request error whose message resembles a terminal failure phrase", async () => {
+    // Given
+    let getCalls = 0;
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      const submittedOperationId = body.operationId;
+      mockedAxios.get = jest.fn().mockImplementation(() => {
+        getCalls += 1;
+        if (getCalls === 1) {
+          return Promise.reject(new Error("Deployment status was not verified. (gateway error)"));
+        }
+        return Promise.resolve({
+          data: {
+            ...axiosGetResponse.data,
+            status: "CC_DEPLOYED",
+            operationId: submittedOperationId,
+            imageDigest: consts.imageDigest
+          }
+        });
+      });
+      return Promise.resolve(axiosPostResponse);
+    });
+
+    // When
+    await Deploy.run(["--no-prompt", "some/image-name:1d"]);
+
+    // Then
+    expect(getCalls).toBeGreaterThan(1);
+    expect(stdOut.join("\n")).toContain("Deployment successful!");
+  });
+
   it("aborts a stalled deployment when the command deadline expires", async () => {
     process.env.DEPLOYMENT_DEADLINE_MS = "10";
     mockedAxios.post = jest.fn().mockImplementation((_url, _body, config) => {
