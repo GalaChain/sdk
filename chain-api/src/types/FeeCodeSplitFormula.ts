@@ -71,33 +71,34 @@ function sumsToOne(burnPercentage: number, transferPercentages: FeeCodeTransferP
 
 // Validates burnPercentage and transferPercentages together as part of ordinary class-validator
 // validation, so the aggregate-percentage rule holds for any caller that validates the object
-// generically instead of separately calling validatePercentages().
-function PercentagesAddUpToOne(burnPercentageProperty: string, validationOptions?: ValidationOptions) {
+// generically instead of separately calling validatePercentages(). Registered on the scalar
+// burnPercentage field so it does not add a type reference to the generated transferPercentages
+// array schema.
+function PercentagesAddUpToOne(transferPercentagesProperty: string, validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string): void {
     registerDecorator({
       name: "percentagesAddUpToOne",
       target: object.constructor,
       propertyName,
-      constraints: [burnPercentageProperty],
+      constraints: [transferPercentagesProperty],
       options: validationOptions,
       validator: {
         validate(value: unknown, args: ValidationArguments) {
-          if (!Array.isArray(value)) {
+          const [relatedPropertyName] = args.constraints;
+          const transferPercentages = (args.object as Record<string, unknown>)[relatedPropertyName];
+          if (!Array.isArray(transferPercentages)) {
             return true;
           }
-          const [relatedPropertyName] = args.constraints;
-          const burnPercentage = (args.object as Record<string, unknown>)[relatedPropertyName];
-          return sumsToOne(Number(burnPercentage), value as FeeCodeTransferPercentage[]);
+          return sumsToOne(Number(value), transferPercentages as FeeCodeTransferPercentage[]);
         },
         defaultMessage(args: ValidationArguments) {
           const [relatedPropertyName] = args.constraints;
-          const burnPercentage = (args.object as Record<string, unknown>)[relatedPropertyName];
-          const transferPercentages = (args.value as FeeCodeTransferPercentage[])
-            .map((t) => t?.transferPercentage)
-            .join(",");
+          const transferPercentages = ((args.object as Record<string, unknown>)[relatedPropertyName] ??
+            []) as FeeCodeTransferPercentage[];
+          const transferPercentagesStr = transferPercentages.map((t) => t?.transferPercentage).join(",");
           return (
-            `${relatedPropertyName} and ${args.property} must add up to exactly 1.0. ` +
-            `Received ${relatedPropertyName} ${burnPercentage} and ${args.property} ${transferPercentages}`
+            `${args.property} and ${relatedPropertyName} must add up to exactly 1.0. ` +
+            `Received ${args.property} ${args.value} and ${relatedPropertyName} ${transferPercentagesStr}`
           );
         }
       }
@@ -130,12 +131,12 @@ export class FeeCodeSplitFormula extends ChainObject {
   @IsNumber()
   @Min(0)
   @Max(1)
+  @PercentagesAddUpToOne("transferPercentages")
   public burnPercentage: number;
 
   @ArrayMinSize(0)
   @ValidateNested({ each: true })
   @Type(() => FeeCodeTransferPercentage)
-  @PercentagesAddUpToOne("burnPercentage")
   public transferPercentages: FeeCodeTransferPercentage[];
 
   @Exclude()
