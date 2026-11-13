@@ -63,7 +63,7 @@ export async function fetchTokenSwapsOfferedByUser(
 
   if (swapRequestIds.length === 0) {
     return plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-      nextPageBookMark: swapsOfferedByUser.metadata.bookmark,
+      nextPageBookmark: swapsOfferedByUser.metadata.bookmark,
       results: []
     });
   }
@@ -75,7 +75,7 @@ export async function fetchTokenSwapsOfferedByUser(
   }
 
   const response = plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-    nextPageBookMark: swapsOfferedByUser.metadata.bookmark,
+    nextPageBookmark: swapsOfferedByUser.metadata.bookmark,
     results: results
   });
 
@@ -109,7 +109,7 @@ export async function fetchTokenSwapsOfferedToUser(
 
   if (swapRequestIds.length === 0) {
     return plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-      nextPageBookMark: swapsOfferedToUser.metadata.bookmark,
+      nextPageBookmark: swapsOfferedToUser.metadata.bookmark,
       results: []
     });
   }
@@ -121,7 +121,7 @@ export async function fetchTokenSwapsOfferedToUser(
   }
 
   const response = plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-    nextPageBookMark: swapsOfferedToUser.metadata.bookmark,
+    nextPageBookmark: swapsOfferedToUser.metadata.bookmark,
     results: results
   });
 
