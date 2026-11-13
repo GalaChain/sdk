@@ -54,24 +54,30 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
 
   const [burnFeeQuantity, transferQuantities] = splitFormula.calculateAmounts(totalFeeQuantity, decimals);
 
-  const burnQuantity: BurnTokenQuantity = {
-    quantity: burnFeeQuantity,
-    tokenInstanceKey: galaCurrencyKey
-  };
+  // A split that routes the whole fee to transfers calculates a zero burn share. Skipping the
+  // no-op burn keeps a zero-quantity leg from being rejected by destination restrictions the
+  // paying user may have set on their balance, so allow-listing the split recipients is enough
+  // to keep the fee-gated operation available.
+  if (!burnFeeQuantity.isZero()) {
+    const burnQuantity: BurnTokenQuantity = {
+      quantity: burnFeeQuantity,
+      tokenInstanceKey: galaCurrencyKey
+    };
 
-  await burnTokens(ctx, {
-    owner: payingUser,
-    toBurn: [burnQuantity]
-  }).catch((e) => {
-    throw new PaymentRequiredError(
-      `Payment Required. Failed to burnTokens for splitFeeFormula: ` +
-        `for payingUser: ${payingUser} ` +
-        `burnFeeQuantity: ${burnFeeQuantity.toString()}, ` +
-        `totalFeeQuantity: ${totalFeeQuantity.toString()}, ` +
-        `failed with error: ${e.message}`,
-      { paymentQuantity: totalFeeQuantity.toString() }
-    );
-  });
+    await burnTokens(ctx, {
+      owner: payingUser,
+      toBurn: [burnQuantity]
+    }).catch((e) => {
+      throw new PaymentRequiredError(
+        `Payment Required. Failed to burnTokens for splitFeeFormula: ` +
+          `for payingUser: ${payingUser} ` +
+          `burnFeeQuantity: ${burnFeeQuantity.toString()}, ` +
+          `totalFeeQuantity: ${totalFeeQuantity.toString()}, ` +
+          `failed with error: ${e.message}`,
+        { paymentQuantity: totalFeeQuantity.toString() }
+      );
+    });
+  }
 
   for (const transfer of transferQuantities) {
     if (transfer.transferToUser === payingUser) {

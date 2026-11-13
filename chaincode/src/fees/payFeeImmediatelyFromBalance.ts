@@ -78,21 +78,26 @@ export async function payFeeImmediatelyFromBalance(ctx: GalaChainContext, data: 
   // and enable any fee to add support for this burn/transfer split in the future
   // without further code changes.
   if (splitFormula instanceof ChainError && splitFormula.code === ErrorCode.NOT_FOUND) {
-    const burnQuantity: BurnTokenQuantity = {
-      quantity: quantity,
-      tokenInstanceKey: galaCurrencyKey
-    };
+    // A zero fee has nothing to burn. Skipping the no-op burn keeps a zero-quantity
+    // charge from being rejected by destination restrictions the paying user may have
+    // set on their balance.
+    if (!quantity.isZero()) {
+      const burnQuantity: BurnTokenQuantity = {
+        quantity: quantity,
+        tokenInstanceKey: galaCurrencyKey
+      };
 
-    await burnTokens(ctx, {
-      owner: payingUser,
-      toBurn: [burnQuantity]
-    }).catch((e: ChainError) => {
-      throw new PaymentRequiredError(
-        `Payment Requiured. payImmediatelyFromBalance: burnTokens for payingUser: ${payingUser}, ` +
-          `quantity: ${quantity.toString()}, feeCode: ${feeCode}, failed with error: ${e.message}`,
-        { paymentQuantity: quantity.toString() }
-      );
-    });
+      await burnTokens(ctx, {
+        owner: payingUser,
+        toBurn: [burnQuantity]
+      }).catch((e: ChainError) => {
+        throw new PaymentRequiredError(
+          `Payment Requiured. payImmediatelyFromBalance: burnTokens for payingUser: ${payingUser}, ` +
+            `quantity: ${quantity.toString()}, feeCode: ${feeCode}, failed with error: ${e.message}`,
+          { paymentQuantity: quantity.toString() }
+        );
+      });
+    }
   } else if (splitFormula instanceof ChainError) {
     throw splitFormula;
   } else {
