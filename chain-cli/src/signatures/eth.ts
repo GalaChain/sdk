@@ -292,7 +292,34 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
   return sigObject;
 }
 
+// A DER-encoded ECDSA signature is a SEQUENCE (0x30) whose declared content
+// length matches the remaining bytes and starts with an INTEGER (0x02). The
+// length is always short-form because such a signature never reaches 128 bytes.
+// DER integer fields are variable-length, so recognize DER by this structure
+// rather than by a fixed list of overall string lengths.
+function isDerEncodedSignature(hex: string): boolean {
+  if (hex.length < 16 || hex.length % 2 !== 0 || !isValidHex(hex)) {
+    return false;
+  }
+  const buffer = Buffer.from(hex, "hex");
+  return buffer[0] === 0x30 && buffer[1] === buffer.length - 2 && buffer[2] === 0x02;
+}
+
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
+  // DER format, optionally preceded by 0x
+  const derHex = s.startsWith("0x") ? s.slice(2) : s;
+  if (isDerEncodedSignature(derHex)) {
+    return secp256k1signatureFromDERHexString(derHex);
+  }
+
+  // DER format, encoded with base64
+  if (isValidBase64(s)) {
+    const hex = Buffer.from(s, "base64").toString("hex");
+    if (isDerEncodedSignature(hex)) {
+      return secp256k1signatureFromDERHexString(hex);
+    }
+  }
+
   // standard format with recovery parameter
   if (s.length === 130) {
     return secp256k1signatureFrom130HexString(s);
@@ -311,23 +338,9 @@ export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
     }
   }
 
-  // DER format, preceded by 0x
-  if (s.startsWith("0x") && s.length <= 146) {
-    return secp256k1signatureFromDERHexString(s.slice(2));
-  }
-
-  // DER format
-  if (s.length === 136 || s.length === 138 || s.length === 140 || s.length === 142 || s.length === 144) {
-    return secp256k1signatureFromDERHexString(s);
-  }
-
-  // DER format, encoded with base64
-  if (s.length === 96 || s.length === 92) {
-    const hex = Buffer.from(s, "base64").toString("hex");
-    return secp256k1signatureFromDERHexString(hex);
-  }
-
-  const errorMessage = `Unknown signature format. Expected 88, 92, 96, 130, 132, 136, 138, 140, 142, or 144 characters, but got ${s.length}`;
+  const errorMessage =
+    `Unknown signature format. Expected a recoverable signature (130 or 132 hex characters, ` +
+    `or 88 base64 characters) or a DER-encoded signature, but got a string of length ${s.length}`;
   throw new InvalidSignatureFormatError(errorMessage, { signature: s });
 }
 

@@ -38,3 +38,26 @@ describe("private key", () => {
     expect(normalized.toString("hex")).toEqual(hexKey);
   });
 });
+
+describe("signature", () => {
+  it("should parse short DER signatures recognized by structure", () => {
+    // Given
+    // A DER signature with a 31-byte r and a 30-byte s, i.e. 134 hex characters -
+    // a valid length outside the previously recognized hex length list.
+    const shortDerHex =
+      "3041021f30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f" +
+      "021e14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65";
+
+    // When
+    const fromHex = signatures.parseSecp256k1Signature(shortDerHex);
+    const fromBase64 = signatures.parseSecp256k1Signature(Buffer.from(shortDerHex, "hex").toString("base64"));
+
+    // Then
+    expect(fromHex.r.toString("hex")).toEqual(
+      "30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f"
+    );
+    expect(fromHex.s.toString("hex")).toEqual("14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65");
+    expect(fromHex.recoveryParam).toBeUndefined();
+    expect(fromBase64).toEqual(fromHex);
+  });
+});

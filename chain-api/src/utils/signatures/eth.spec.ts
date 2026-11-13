@@ -395,6 +395,30 @@ describe("signatures", () => {
     });
   });
 
+  it("should parse short DER signatures recognized by structure", async () => {
+    // Given
+    // A DER signature with a 31-byte r and a 30-byte s, i.e. 134 hex characters -
+    // a valid length outside the previously recognized hex length list.
+    const shortDerHex =
+      "3041021f30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f" +
+      "021e14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65";
+    const expected = {
+      r: new BN("30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f", "hex"),
+      s: new BN("14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65", "hex"),
+      recoveryParam: undefined
+    };
+
+    // When
+    const fromHex = signatures.parseSecp256k1Signature(shortDerHex);
+    const fromPrefixedHex = signatures.parseSecp256k1Signature(`0x${shortDerHex}`);
+    const fromBase64 = signatures.parseSecp256k1Signature(Buffer.from(shortDerHex, "hex").toString("base64"));
+
+    // Then
+    expect(fromHex).toEqual(expected);
+    expect(fromPrefixedHex).toEqual(expected);
+    expect(fromBase64).toEqual(expected);
+  });
+
   it("test metamask signatures vs galachain signatures", async () => {
     // Given
     // Note: uniqueKey will be different for each payload
