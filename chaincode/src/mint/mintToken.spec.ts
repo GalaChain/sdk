@@ -491,6 +491,34 @@ describe("MintToken", () => {
     expect(getWrites()).toEqual({});
   });
 
+  test("does not mint a fractional quantity for an NFT class, even if its decimals are non-zero", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    nftClass.decimals = 1; // legacy/custom state bypassing current model validation
+    const tokenAllowance = nft.tokenMintAllowance();
+    const fractionalQuantity = new BigNumber("0.5");
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const dto = await createValidSubmitDTO(MintTokenDto, {
+      tokenClass: nft.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: fractionalQuantity
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.MintToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Error(new InvalidDecimalError(fractionalQuantity, 0)));
+    expect(getWrites()).toEqual({});
+  });
+
   test("does not mint if quantity exceeds maxSupply", async () => {
     // Given
     const currencyInstance = currency.tokenInstance();

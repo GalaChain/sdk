@@ -23,7 +23,9 @@ import {
   IsOptional,
   Max,
   MaxLength,
-  Min
+  Min,
+  ValidationArguments,
+  registerDecorator
 } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
@@ -140,6 +142,7 @@ export class TokenClass extends ChainObject {
   @Min(0)
   @Max(32)
   @IsInt()
+  @RequireZeroDecimalsForNonFungible()
   public decimals: number; // This can only be expanded after creation
 
   @JSONSchema({
@@ -278,6 +281,26 @@ export class TokenClass extends ChainObject {
   public updatedWith(toUpdate: ToUpdate): TokenClass {
     return createUpdated(this, toUpdate);
   }
+}
+
+function RequireZeroDecimalsForNonFungible() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "requireZeroDecimalsForNonFungible",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          const isNonFungible = (args.object as TokenClass).isNonFungible;
+
+          return isNonFungible !== true || value === 0;
+        },
+        defaultMessage() {
+          return "decimals must be 0 for a non-fungible token class";
+        }
+      }
+    });
+  };
 }
 
 interface ToUpdate {

@@ -88,8 +88,9 @@ export async function mintToken(
   );
 
   const decimalPlaces = quantity.decimalPlaces() ?? 0;
-  if (decimalPlaces > tokenClass.decimals) {
-    throw new InvalidDecimalError(quantity, tokenClass.decimals);
+  const allowedDecimals = tokenClass.isNonFungible ? 0 : tokenClass.decimals;
+  if (decimalPlaces > allowedDecimals) {
+    throw new InvalidDecimalError(quantity, allowedDecimals);
   }
 
   // dto is valid, do chain code specific validation
