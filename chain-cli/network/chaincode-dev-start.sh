@@ -35,6 +35,10 @@ fi
 
 function networkDown() {
   echo "Stopping chaincode $chaincode_id build in watch mode"
+  if [ -n "${build_watch_pid:-}" ]; then
+    kill -- "-$build_watch_pid" 2>/dev/null || true
+    wait "$build_watch_pid" 2>/dev/null || true
+  fi
   galachain network:prune -r "$fablo_root"
 }
 
@@ -45,7 +49,10 @@ function networkDown() {
     trap "networkDown" EXIT
 
     echo "Starting chaincode $chaincode_id build in watch mode"
+    set -m
     (npm run build:watch) &
+    build_watch_pid=$!
+    set +m
     sleep 5 # wait a bit until compilation ends
 
     echo "Starting chaincode $chaincode_id processes in watch mode"
