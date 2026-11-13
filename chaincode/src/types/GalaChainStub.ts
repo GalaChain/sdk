@@ -195,14 +195,20 @@ class StubCache {
     // deletes map and the reads or writes map is omitted here just as getCachedState
     // reports it empty. Normal putState/deleteState keep the maps reconciled, so this
     // only matters when an overlapping deletes map is imported via the public setters.
+    //
+    // A zero-byte write is Fabric's deletion marker, so it is treated like a delete: its
+    // empty row is dropped here just as getCachedState reports the key empty, and its key
+    // is excluded from the underlying results below so the stale ledger value stays hidden.
     const cached = Object.entries({ ...this.reads, ...this.writes })
-      .filter(
-        ([k, v]) =>
-          k.startsWith(partialCompositeKey) && !(k in this.deletes) && (k in this.writes || v.length > 0)
-      )
+      .filter(([k, v]) => k.startsWith(partialCompositeKey) && !(k in this.deletes) && v.length > 0)
       .map(([k, v]) => ({ key: k, value: copyBytes(v) }));
 
-    const keysToExclude = new Set(cached.map((kv) => kv.key).concat(Object.keys(this.deletes)));
+    const keysToExclude = new Set(
+      cached
+        .map((kv) => kv.key)
+        .concat(Object.keys(this.writes))
+        .concat(Object.keys(this.deletes))
+    );
 
     const state = this.getStateByPartialCompositeKey(objectType, attributes);
     const filteredState = filter(

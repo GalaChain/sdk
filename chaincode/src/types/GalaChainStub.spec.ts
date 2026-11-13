@@ -527,6 +527,22 @@ describe("cached range queries", () => {
     expect(resultCashed).toEqual([expect.objectContaining(scientist2)]);
   });
 
+  it("should skip a zero-byte put, matching Fabric deletion semantics", async () => {
+    // Given - a zero-byte put is Fabric's deletion marker
+    const test = setupTestWithInitialState();
+    await test.gcStub.putState(scientist1.key, new Uint8Array());
+
+    // When
+    const pointRead = await test.gcStub.getCachedState(scientist1.key);
+    const resultRaw = await test.getStateByPartialCompositeKey(people, scientists);
+    const resultCashed = await test.getCachedStateByPartialCompositeKey(people, scientists);
+
+    // Then - the prefix query agrees with the point read and omits the emptied key
+    expect(pointRead.length).toBe(0);
+    expect(resultRaw).toEqual([expect.objectContaining(scientist1), expect.objectContaining(scientist2)]);
+    expect(resultCashed).toEqual([expect.objectContaining(scientist2)]);
+  });
+
   it("should handle delete -> update -> read", async () => {
     // Given
     const test = setupTestWithInitialState();
