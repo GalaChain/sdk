@@ -757,6 +757,45 @@ describe("non-fungible", () => {
   });
 });
 
+describe("vesting hold locked quantity", () => {
+  function vestingHold(quantity: BigNumber, vestingPeriodStart: number, expires: number): TokenHold {
+    return new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(0),
+      quantity,
+      created: 1,
+      expires,
+      vestingPeriodStart
+    });
+  }
+
+  it("should not round the locked quantity below its exact value", () => {
+    // Given
+    // Elapsed 2 of a 3ms vesting period leaves exactly one third of the quantity locked.
+    const hold = vestingHold(new BigNumber(1), 0, 3);
+
+    // When
+    const locked = hold.getLockedVestingQuantity(2);
+
+    // Then
+    expect(locked.times(3).isGreaterThanOrEqualTo(1)).toBe(true);
+  });
+
+  it("should not return a negative locked quantity for small high-precision allocations", () => {
+    // Given
+    // Elapsed 6 of a 7ms vesting period on a tiny allocation rounds the vested share above
+    // the full quantity under naive 20-place division, which would make locked negative.
+    const hold = vestingHold(new BigNumber("0.000000000000000000007"), 0, 7);
+
+    // When
+    const locked = hold.getLockedVestingQuantity(6);
+
+    // Then
+    expect(locked.isNegative()).toBe(false);
+    expect(locked.isEqualTo("0.000000000000000000001")).toBe(true);
+  });
+});
+
 describe("legacy state compatibility", () => {
   it("should pass strict validation for balances with legacy inUseHolds in world state", async () => {
     // Given - balance JSON as written to chain before the use/release feature was removed

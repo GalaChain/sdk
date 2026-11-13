@@ -660,6 +660,14 @@ export class TokenBalance extends ChainObject {
 export class TokenHold {
   public static readonly DEFAULT_EXPIRES = 0;
 
+  // Used only to compute the vested share of a vesting hold at precision well beyond the
+  // 32 decimals a token class can have, always rounding it down so the subtracted locked
+  // remainder never drops below its exact value.
+  private static readonly VESTED_SHARE_PRECISION = BigNumber.clone({
+    DECIMAL_PLACES: 40,
+    ROUNDING_MODE: BigNumber.ROUND_DOWN
+  });
+
   @IsUserAlias()
   public readonly createdBy: UserAlias;
 
@@ -805,9 +813,16 @@ export class TokenHold {
     }
 
     // if the current time is between the vesting vestingPeriodStart and expires, the quantity is partially unlocked
-    // Multiply before divide to preserve precision with large time values
-    const vestedQuantity = this.quantity.times(timeSinceStart).div(vestingDuration);
-    return this.quantity.minus(vestedQuantity);
+    // Multiply before divide to preserve precision with large time values, and round the vested
+    // share down so the locked remainder it's subtracted from never drops below its exact value.
+    const vestedQuantity = new BigNumber(
+      new TokenHold.VESTED_SHARE_PRECISION(this.quantity.toFixed())
+        .times(timeSinceStart)
+        .div(vestingDuration)
+        .toFixed()
+    );
+    const lockedQuantity = this.quantity.minus(vestedQuantity);
+    return BigNumber.maximum(0, BigNumber.minimum(lockedQuantity, this.quantity));
   }
 
   // sort holds in order of ascending expiration, 0 = no expiration date
