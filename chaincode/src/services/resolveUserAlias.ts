@@ -64,6 +64,18 @@ async function resolveAliasFromEthAddress(ctx: GalaChainContext, rawEthAddress: 
   const ethAddress = signatures.normalizeEthAddress(rawEthAddress);
   const userProfile = await PublicKeyService.getUserProfile(ctx, ethAddress);
   const actualAlias = userProfile?.alias ?? asValidUserAlias(`eth|${ethAddress}`);
+
+  if (actualAlias === invalidatedUserAlias) {
+    // A rotated eth| identity keeps eth|<address> as its stable alias even though the
+    // address profile is invalidated. Keep that alias resolvable while a public key is
+    // still registered under it; otherwise reject the invalidated address.
+    const stableAlias = asValidUserAlias(`eth|${ethAddress}`);
+    const publicKey = await PublicKeyService.getPublicKey(ctx, stableAlias);
+    if (publicKey !== undefined) {
+      return stableAlias;
+    }
+  }
+
   rejectInvalidatedAlias(actualAlias);
   return actualAlias;
 }
