@@ -341,9 +341,17 @@ export async function requestTokenBridgeOutFeeGate(
   // Quantize the gas fee conservatively by rounding away from zero, so a small but
   // positive product below half a base unit is charged the minimum base unit rather
   // than being discarded to zero.
-  const paddedGasFeeQuantity = gasFeeQuantity
+  let paddedGasFeeQuantity = gasFeeQuantity
     .times(destinationChainTxFeeMultiplier)
     .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION, BigNumber.ROUND_UP);
+
+  // Keep the multiplied gas fee within the Custom definition's configured maximum, so a
+  // positive maxQuantity bounds the charge the same way it does for the generic tiers.
+  // A maxQuantity of zero means the component has no upper bound.
+  const gasFeeCap = txFeeAccelerationDefinition?.maxQuantity;
+  if (gasFeeCap !== undefined && gasFeeCap.isFinite() && gasFeeCap.isGreaterThan(0)) {
+    paddedGasFeeQuantity = BigNumber.minimum(paddedGasFeeQuantity, gasFeeCap);
+  }
 
   const combinedFeeTotal = paddedGasFeeQuantity.plus(individualUsageFee);
 
