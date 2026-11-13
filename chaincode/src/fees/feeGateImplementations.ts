@@ -315,9 +315,12 @@ export async function requestTokenBridgeOutFeeGate(
       ? txFeeAccelerationDefinition.feeAccelerationRate
       : new BigNumber("1");
 
+  // Quantize the gas fee conservatively by rounding away from zero, so a small but
+  // positive product below half a base unit is charged the minimum base unit rather
+  // than being discarded to zero.
   const paddedGasFeeQuantity = gasFeeQuantity
     .times(destinationChainTxFeeMultiplier)
-    .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
+    .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION, BigNumber.ROUND_UP);
 
   const combinedFeeTotal = paddedGasFeeQuantity.plus(individualUsageFee);
 

@@ -15,7 +15,9 @@
 import {
   ChainId,
   ExpiredError,
+  FeeChannelPaymentReceipt,
   FeeExemption,
+  FeeProperties,
   OracleBridgeFeeAssertion,
   OracleBridgeFeeAssertionDto,
   OracleDefinition,
@@ -228,6 +230,60 @@ describe("requestTokenBridgeOutFeeGate", () => {
 
     // Then no usage, payment, or assertion record is written
     expect(getWrites()).toEqual({});
+  });
+
+  it("charges the minimum base unit for a positive sub-unit gas fee", async () => {
+    // Given a bridge oracle, a fee currency, a funded caller, and a gas fee quote
+    // whose GALA amount is positive but smaller than half a base unit
+    const oracleDefinition = new OracleDefinition();
+    oracleDefinition.name = KnownOracles.Bridge;
+    oracleDefinition.authorities = [oracle.identityKey];
+
+    const feeProperties = await createValidChainObject(FeeProperties, {
+      id: "galachain",
+      ...currency.tokenClassKey(),
+      instance: new BigNumber("0")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(oracle)
+      .registeredUsers(oracle)
+      .savedState(
+        oracleDefinition,
+        feeProperties,
+        currency.tokenClass(),
+        currency.tokenInstance(),
+        currency.tokenBalance()
+      );
+
+    const assertion = await createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+      galaDecimals: 8,
+      bridgeToken: currency.tokenClassKey(),
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0.000000001"),
+      destinationChainId: ChainId.Ethereum,
+      timestamp: ctx.txUnixTime,
+      signingIdentity: oracle.identityKey
+    }).signed(oracle.privateKey);
+
+    // When
+    await requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+    await ctx.stub.flushWrites();
+
+    // Then the positive charge is not discarded; it is rounded up to one base unit
+    const receipts = Object.entries(getWrites())
+      .filter(([key]) => key.includes(FeeChannelPaymentReceipt.INDEX_KEY))
+      .map(([, value]) => JSON.parse(value));
+
+    expect(receipts).toEqual([expect.objectContaining({ quantity: "0.00000001" })]);
   });
 
   it("rejects an assertion past its signed expiration deadline", async () => {
