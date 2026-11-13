@@ -17,6 +17,7 @@ import { Type } from "class-transformer";
 import {
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Validate,
@@ -122,6 +123,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "First currency in the described currency pair. Unit of exchange."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   baseToken?: TokenInstanceKey;
@@ -132,6 +134,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Unit of exchange. Optional, but required if baseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalBaseToken?: ExternalToken;
@@ -142,6 +145,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Optional, but required if externalQuoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   quoteToken?: TokenInstanceKey;
@@ -152,6 +156,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Optional, but required if quoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalQuoteToken?: ExternalToken;

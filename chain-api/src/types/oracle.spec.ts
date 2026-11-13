@@ -279,6 +279,50 @@ describe("oracle.ts", () => {
     ).rejects.toThrow(/exactly one of baseToken/);
   });
 
+  test("price assertion token selectors reject arrays in place of a single object", async () => {
+    // Given
+    const shared = {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      exchangeRate: new BigNumber("1"),
+      timestamp: 0
+    };
+
+    // When & Then
+    await expect(
+      createValidSubmitDTO(OraclePriceAssertionDto, {
+        ...shared,
+        baseToken: [] as unknown as TokenInstanceKey,
+        externalQuoteToken: usdDetails
+      })
+    ).rejects.toThrow(/baseToken/);
+
+    await expect(
+      createValidSubmitDTO(OraclePriceAssertionDto, {
+        ...shared,
+        baseToken: [galaTokenInstanceKey] as unknown as TokenInstanceKey,
+        externalQuoteToken: usdDetails
+      })
+    ).rejects.toThrow(/baseToken/);
+
+    await expect(
+      createValidSubmitDTO(OraclePriceAssertionDto, {
+        ...shared,
+        baseToken: galaTokenInstanceKey,
+        externalQuoteToken: [usdDetails] as unknown as ExternalToken
+      })
+    ).rejects.toThrow(/externalQuoteToken/);
+
+    await expect(
+      createValidChainObject(OraclePriceAssertion, {
+        ...shared,
+        txid: "tx-1",
+        baseToken: [] as unknown as TokenInstanceKey,
+        externalQuoteToken: usdDetails
+      })
+    ).rejects.toThrow(/baseToken/);
+  });
+
   test("price assertion token identifiers must be strings", async () => {
     const shared = {
       oracle: mockOracle,

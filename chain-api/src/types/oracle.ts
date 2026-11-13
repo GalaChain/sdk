@@ -21,6 +21,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -183,6 +184,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Optional, but required if externalBaseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   baseToken?: TokenInstanceKey;
@@ -193,6 +195,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Unit of exchange. Optional, but required if baseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalBaseToken?: ExternalToken;
@@ -203,6 +206,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Optional, but required if externalQuoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   quoteToken?: TokenInstanceKey;
@@ -212,6 +216,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Second token/currency in the pair. Token/Currency in which the baseToken is quoted. Optional, but required if quoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalQuoteToken?: ExternalToken;
@@ -330,6 +335,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
       "not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   crossRateToken?: TokenInstanceKey;
@@ -340,6 +346,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
       "calculate an exchange cross-rate. Optional, but required if crossRateToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalCrossRateToken?: ExternalToken;
