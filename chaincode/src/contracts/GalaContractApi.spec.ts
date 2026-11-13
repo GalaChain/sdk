@@ -99,6 +99,29 @@ describe("GalaContractApi name collisions", () => {
   });
 });
 
+describe("GalaContractApi constructor identity", () => {
+  it("keeps two classes that share a name in separate registry entries", () => {
+    // Given
+    const makeHost = () => {
+      // Each call returns a distinct constructor that reports the same class name.
+      class SameName {}
+      return SameName;
+    };
+    const FirstHost = makeHost();
+    const SecondHost = makeHost();
+    updateApi(FirstHost.prototype, method("FirstMethod"));
+    updateApi(SecondHost.prototype, method("SecondMethod"));
+
+    // When
+    const firstMethods = getApiMethods(new FirstHost());
+    const secondMethods = getApiMethods(new SecondHost());
+
+    // Then
+    expect(firstMethods.map((m) => m.methodName)).toEqual(["FirstMethod"]);
+    expect(secondMethods.map((m) => m.methodName)).toEqual(["SecondMethod"]);
+  });
+});
+
 describe("GalaContractApi inheritance", () => {
   it("resolves inherited methods for a subclass that declares none of its own", () => {
     // Given

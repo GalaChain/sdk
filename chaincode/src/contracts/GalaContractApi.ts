@@ -20,8 +20,12 @@ import { MethodAPI, NotFoundError, RuntimeError } from "@gala-chain/api";
 // that a subclass placed on the prototype under the same name.
 export const DECORATED_TRANSACTION_METHOD = Symbol("galaChainDecoratedTransactionMethod");
 
-// singleton object containing the API
-const api: Record<string, MethodAPI[]> = {};
+// singleton registry of the API, keyed by constructor identity. Keying by the
+// constructor itself rather than its name keeps two classes that happen to share
+// a class name (for example when loaded from different modules) in separate
+// entries, so lookup never mixes one class's methods into another's.
+// eslint-disable-next-line @typescript-eslint/ban-types
+const api = new WeakMap<Function, MethodAPI[]>();
 
 // The names under which an entry can be dispatched: its canonical method name
 // and, when advertised, its alias. A name claimed by two different methods makes
@@ -40,9 +44,10 @@ function dispatchNames(methodApi: MethodAPI): string[] {
 function resolveInheritedApi(start: Object | null): MethodAPI[] {
   let proto = start;
   while (proto !== null) {
-    const className = proto.constructor?.name;
-    if (className !== undefined && api[className]) {
-      return api[className];
+    const ctor = proto.constructor;
+    const methods = ctor !== undefined ? api.get(ctor) : undefined;
+    if (methods !== undefined) {
+      return methods;
     }
     proto = Object.getPrototypeOf(proto);
   }
@@ -51,17 +56,19 @@ function resolveInheritedApi(start: Object | null): MethodAPI[] {
 
 // eslint-disable-next-line @typescript-eslint/ban-types
 export function updateApi(target: Object, methodApi: MethodAPI): void {
-  const className = target.constructor?.name;
+  const ctor = target.constructor;
 
-  if (className === undefined) {
-    throw new RuntimeError(`target.constructor?.name is undefined on ${target}`);
+  if (ctor === undefined || ctor === null) {
+    throw new RuntimeError(`target.constructor is undefined on ${target}`);
   }
 
-  if (!api[className]) {
-    api[className] = [...resolveInheritedApi(Object.getPrototypeOf(target))]; // copy all inherited methods
+  if (!api.has(ctor)) {
+    api.set(ctor, [...resolveInheritedApi(Object.getPrototypeOf(target))]); // copy all inherited methods
   }
 
-  const methods = api[className];
+  const methods = api.get(ctor) as MethodAPI[];
+
+  const className = ctor.name;
 
   // A subclass that overrides and re-decorates an inherited method registers it
   // again under the same canonical name. Replace the inherited copy rather than
