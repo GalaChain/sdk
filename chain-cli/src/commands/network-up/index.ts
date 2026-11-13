@@ -240,7 +240,15 @@ function startChaincodeInWatchMode(fabloRoot: string, args: SingleArg[]): void {
   execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName));
 }
 
-function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chaincodeDirs: string[]): void {
+// Restrict to owner read/write so a copied secret does not pick up a broader mode than its
+// source, either from the umask on creation or from an existing destination's own permissions.
+const envFileMode = 0o600;
+
+export function copyEnvFile(
+  fabloRoot: string,
+  envConfigPath: string | undefined,
+  chaincodeDirs: string[]
+): void {
   if (!envConfigPath) {
     return;
   }
@@ -248,7 +256,8 @@ function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chain
   const envConfig = readFileSync(path.resolve(fabloRoot, "..", envConfigPath)).toString();
   chaincodeDirs.forEach((dir) => {
     const chaincodeEnvPath = path.resolve("./", dir, ".env");
-    writeFileSync(chaincodeEnvPath, envConfig);
+    writeFileSync(chaincodeEnvPath, envConfig, { mode: envFileMode });
+    fs.chmodSync(chaincodeEnvPath, envFileMode);
   });
 }
 

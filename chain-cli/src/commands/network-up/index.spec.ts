@@ -22,6 +22,7 @@ import {
   assertNetworkUpPlatform,
   chaincodeDirsForChannels,
   configtxProfileName,
+  copyEnvFile,
   createConfigtxProfiles,
   customValidation,
   watchModeCommand
@@ -201,6 +202,48 @@ describe("network path checks", () => {
         })
       )
     ).toThrow(networkRoot);
+  });
+});
+
+describe("copyEnvFile", () => {
+  it("writes the destination .env readable only by the owner", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+
+    // When
+    copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+    // Then
+    const mode = fs.statSync(path.join(chaincodeDir, ".env")).mode & 0o777;
+    expect(mode).toBe(0o600);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("tightens an existing destination's permissions instead of keeping them", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+    const envPath = path.join(chaincodeDir, ".env");
+    fs.writeFileSync(envPath, "OLD=1\n", { mode: 0o644 });
+
+    // When
+    copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+    // Then
+    const mode = fs.statSync(envPath).mode & 0o777;
+    expect(mode).toBe(0o600);
+
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 
