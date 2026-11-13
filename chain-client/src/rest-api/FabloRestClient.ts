@@ -30,7 +30,8 @@ import {
   RestApiAdminCredentials,
   SetContractApiParams,
   globalRestApiConfig,
-  requireSecureRestApiUrl
+  requireSecureRestApiUrl,
+  validateContractApi
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
@@ -175,7 +176,7 @@ export class FabloRestClient extends ChainClient {
           chaincodeName: contract.chaincodeName,
           contractName: contract.contractName,
           contractPath: contractPath,
-          api: apiResponse.data.response.Data
+          api: validateContractApi(apiResponse.data.response.Data, contractPath)
         });
       }
     }

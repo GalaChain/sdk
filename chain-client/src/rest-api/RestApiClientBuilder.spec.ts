@@ -118,6 +118,24 @@ describe("chain REST client", () => {
     await expect(refreshed.evaluateTransaction("Ping")).rejects.toThrow(/not read-only/);
   });
 
+  it("rejects malformed discovery metadata instead of publishing it", async () => {
+    // Given discovery returns a method descriptor without an explicit isWrite flag
+    const url = "https://malformed-metadata.example";
+    jest.spyOn(axios, "post").mockResolvedValue({
+      data: { Status: 1, Data: { methods: [{ methodName: "Ping" }] } }
+    });
+
+    const builder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+
+    // When a client is used against that endpoint
+    await expect(builder.forContract(contract).evaluateTransaction("Ping")).rejects.toThrow(
+      /Invalid ContractAPI/
+    );
+
+    // Then the builder scope is not marked as successfully published
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.NONE);
+  });
+
   it("aborts discovery when an initialization waiter times out", async () => {
     jest.useFakeTimers();
     const url = "https://slow-init.example";

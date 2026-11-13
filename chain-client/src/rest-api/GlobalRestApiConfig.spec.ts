@@ -14,7 +14,7 @@
  */
 import axios from "axios";
 
-import { globalRestApiConfig, requireSecureRestApiUrl } from "./GlobalRestApiConfig";
+import { globalRestApiConfig, requireSecureRestApiUrl, validateContractApi } from "./GlobalRestApiConfig";
 import { RestApiClientBuilder } from "./RestApiClientBuilder";
 
 const contract = { channel: "product", chaincode: "assets", contract: "GalaChainToken" };
@@ -146,6 +146,63 @@ describe("getContractApi", () => {
     expect(() => globalRestApiConfig.getContractApi("http://missing.example", params)).toThrow(
       'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown",""]'
     );
+  });
+});
+
+describe("validateContractApi", () => {
+  it("accepts a well-formed methods array", () => {
+    // Given a response with uniquely named, explicitly flagged methods
+    const data = {
+      methods: [
+        { methodName: "Ping", isWrite: false },
+        { methodName: "Save", isWrite: true }
+      ]
+    };
+
+    // When & Then it is returned as-is
+    expect(validateContractApi(data, "product/assets")).toBe(data);
+  });
+
+  it("rejects a response whose methods field is missing or not an array", () => {
+    // Given & When & Then
+    expect(() => validateContractApi({}, "product/assets")).toThrow(/methods must be an array/);
+    expect(() => validateContractApi({ methods: "Ping" }, "product/assets")).toThrow(
+      /methods must be an array/
+    );
+    expect(() => validateContractApi(null, "product/assets")).toThrow(/methods must be an array/);
+  });
+
+  it("rejects a method descriptor missing a non-empty methodName", () => {
+    // Given & When & Then
+    expect(() => validateContractApi({ methods: [{ isWrite: false }] }, "product/assets")).toThrow(
+      /non-empty methodName/
+    );
+    expect(() =>
+      validateContractApi({ methods: [{ methodName: "", isWrite: false }] }, "product/assets")
+    ).toThrow(/non-empty methodName/);
+  });
+
+  it("rejects a method descriptor without an explicit boolean isWrite flag", () => {
+    // Given & When & Then
+    expect(() =>
+      validateContractApi({ methods: [{ methodName: "Ping", isWrite: "false" }] }, "product/assets")
+    ).toThrow(/boolean isWrite/);
+    expect(() => validateContractApi({ methods: [{ methodName: "Ping" }] }, "product/assets")).toThrow(
+      /boolean isWrite/
+    );
+  });
+
+  it("rejects duplicate method names", () => {
+    // Given two descriptors sharing one method name
+    const data = {
+      methods: [
+        { methodName: "Ping", isWrite: false },
+        { methodName: "Ping", isWrite: true }
+      ]
+    };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/duplicate method name Ping/);
   });
 });
 

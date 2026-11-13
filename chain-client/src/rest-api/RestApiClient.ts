@@ -30,7 +30,8 @@ import {
   RestApiAdminCredentials,
   SetContractApiParams,
   globalRestApiConfig,
-  requireSecureRestApiUrl
+  requireSecureRestApiUrl,
+  validateContractApi
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
@@ -154,7 +155,7 @@ export class RestApiClient extends ChainClient {
           chaincodeName: contract.chaincodeName,
           contractName: contract.contractName,
           contractPath: contractPath,
-          api: apiResponse.data.Data
+          api: validateContractApi(apiResponse.data.Data, contractPath)
         });
       }
     }

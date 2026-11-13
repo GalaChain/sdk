@@ -18,6 +18,40 @@ export interface ContractAPI {
   methods: Array<{ methodName: string; isWrite: boolean; apiMethodName?: string }>;
 }
 
+export function validateContractApi(data: unknown, contractPath: string): ContractAPI {
+  const reject = (reason: string): never => {
+    throw new Error(`Invalid ContractAPI for ${contractPath}: ${reason}`);
+  };
+
+  if (typeof data !== "object" || data === null || !Array.isArray((data as { methods?: unknown }).methods)) {
+    return reject("methods must be an array");
+  }
+
+  const seenNames = new Set<string>();
+
+  for (const method of (data as { methods: unknown[] }).methods) {
+    if (
+      typeof method !== "object" ||
+      method === null ||
+      typeof (method as { methodName?: unknown }).methodName !== "string" ||
+      (method as { methodName: string }).methodName.length === 0 ||
+      typeof (method as { isWrite?: unknown }).isWrite !== "boolean" ||
+      ((method as { apiMethodName?: unknown }).apiMethodName !== undefined &&
+        typeof (method as { apiMethodName?: unknown }).apiMethodName !== "string")
+    ) {
+      return reject("each method needs a non-empty methodName and a boolean isWrite flag");
+    }
+
+    const methodName = (method as { methodName: string }).methodName;
+    if (seenNames.has(methodName)) {
+      return reject(`duplicate method name ${methodName}`);
+    }
+    seenNames.add(methodName);
+  }
+
+  return data as ContractAPI;
+}
+
 export interface RestApiAdminCredentials {
   adminKey: string;
   adminSecret: string;
