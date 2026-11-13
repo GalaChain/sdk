@@ -15,6 +15,7 @@
 import {
   ApplyRequestsDto,
   GalaChainResponseType,
+  RangedChainObject,
   UpdateUserRolesDto,
   createValidSubmitDTO
 } from "@gala-chain/api";
@@ -22,7 +23,12 @@ import { TestChaincode, fixture, transactionSuccess, users } from "@gala-chain/t
 import { plainToInstance } from "class-transformer";
 
 import TestGalaContract, { KVDto } from "../__test__/TestGalaContract";
-import { RequestMethodHandler, applySavedRequests, saveRequest } from "./GalaTransactionRequest";
+import {
+  REQUEST_QUEUE_INDEX_KEY,
+  RequestMethodHandler,
+  applySavedRequests,
+  saveRequest
+} from "./GalaTransactionRequest";
 import { PublicKeyContract } from "./PublicKeyContract";
 import { createRegisteredUser } from "./authenticate.testutils.spec";
 
@@ -154,5 +160,54 @@ describe("applySavedRequests repeated sweeps", () => {
     expect(first[0].uniqueKey).toEqual("request-uk-1");
     expect(second).toHaveLength(0);
     expect(applyCount).toEqual(1);
+  });
+
+  it("removes a malformed row and still applies later eligible requests", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    let applyCount = 0;
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ApplyPutKv"]: async (sandboxCtx, params) => {
+        applyCount += 1;
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      }
+    };
+
+    // A malformed row with an earlier time key is scanned before the valid request, so the
+    // old behavior would abort the sweep on it and never reach the valid request.
+    const malformedKey = RangedChainObject.getRangedKeyFromParts(REQUEST_QUEUE_INDEX_KEY, [
+      contractName,
+      "0000000000000001",
+      "TestGalaContract:ApplyPutKv",
+      "malformed-tx"
+    ]);
+    await ctx.stub.putState(malformedKey, Buffer.from("{not valid json"));
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const first = await applySavedRequests(ctx, contractName, dto, handlers);
+    const second = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(first).toHaveLength(2);
+    expect(first[0].result.Status).toEqual(GalaChainResponseType.Error);
+    expect(first[1].uniqueKey).toEqual("request-uk-1");
+    expect(first[1].result.Status).toEqual(GalaChainResponseType.Success);
+    expect(applyCount).toEqual(1);
+    expect(second).toHaveLength(0);
   });
 });

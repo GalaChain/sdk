@@ -170,7 +170,19 @@ export async function applySavedRequests(
     if (requestKey in stagedDeletes) {
       continue;
     }
-    const request = JSON.parse(Buffer.from(kv.value).toString("utf8")) as SavedRequest;
+
+    let request: SavedRequest;
+    try {
+      request = JSON.parse(Buffer.from(kv.value).toString("utf8")) as SavedRequest;
+    } catch (error) {
+      // A row that cannot be parsed can never be applied. Remove it and record a per-row
+      // error so one malformed row does not abort the sweep and block later eligible requests.
+      await ctx.stub.deleteState(requestKey);
+      ctx.logger.warn(`Removed malformed queued request ${requestKey}: ${(error as Error).message}`);
+      responses.push({ result: GalaChainResponse.Error(error as Error) });
+      continue;
+    }
+
     const sandboxCtx = ctx.createReadOnlyContext(responses.length);
     sandboxCtx.stub.setWrites(ctx.stub.getWrites());
     sandboxCtx.stub.setDeletes(ctx.stub.getDeletes());
