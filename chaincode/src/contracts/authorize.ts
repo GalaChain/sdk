@@ -76,7 +76,9 @@ export function ensureCorrectMethodIsUsed(ctx: GalaChainContext, dto: ChainCallD
 
   const { fullOperationId } = ctx.operationCtx;
 
-  if ((ctx.isMultisig || signed) && !dto?.dtoOperation) {
+  // A dry run is unsigned by construction, so there is no signed operation to bind. Keep the
+  // simulated multisig metadata without requiring an operation name a real signed call would carry.
+  if ((ctx.isMultisig || signed) && !dto?.dtoOperation && !ctx.isDryRun) {
     const msg = ctx.isMultisig
       ? `DTO operation is not provided. Please provide the operation name that is used for multisig. Expected: ${fullOperationId}`
       : `DTO operation is not provided. Signed requests must include dtoOperation. Expected: ${fullOperationId}`;

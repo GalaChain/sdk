@@ -465,6 +465,21 @@ export default class TestGalaContract extends GalaContract {
 
   @GalaTransaction({
     type: EVALUATE,
+    in: ChainCallDTO,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async GetAuthCtxData(ctx: GalaChainContext, dto: ChainCallDTO): Promise<unknown> {
+    return {
+      callingUser: ctx.callingUser,
+      roles: ctx.callingUserRoles,
+      isMultisig: ctx.isMultisig,
+      signatureQuorum: ctx.callingUserSignatureQuorum,
+      allowedSigners: ctx.callingUserAllowedSigners
+    };
+  }
+
+  @GalaTransaction({
+    type: EVALUATE,
     out: "object"
   })
   public async ReturnStatusLikePayload(ctx: GalaChainContext): Promise<unknown> {

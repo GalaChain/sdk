@@ -563,6 +563,44 @@ describe("GalaContract.DryRun", () => {
       )
     );
   });
+
+  it("keeps the multisig profile metadata when simulating on behalf of a caller", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const signers = ["client|signer-a", "client|signer-b"] as UserAlias[];
+    const profile = await createValidChainObject(UserProfile, {
+      alias: user.identityKey as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort(),
+      signers,
+      signatureQuorum: 2
+    });
+    const profileKey = `\u0000GCUP\u0000${user.ethAddress}\u0000`;
+    const chaincode = new TestChaincode([TestGalaContract], { [profileKey]: profile.serialize() });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      callerPublicKey: user.publicKey,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort(),
+            isMultisig: true,
+            signatureQuorum: 2,
+            allowedSigners: signers
+          })
+        })
+      )
+    );
+  });
 });
 
 describe("unique keys", () => {

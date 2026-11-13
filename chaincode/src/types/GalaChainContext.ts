@@ -333,14 +333,26 @@ export class GalaChainContext extends Context {
     };
   }
 
-  public setDryRunOnBehalfOf(d: { alias: UserAlias; ethAddress?: string; roles: string[] }): void {
+  public setDryRunOnBehalfOf(d: {
+    alias: UserAlias;
+    ethAddress?: string;
+    roles: string[];
+    signers?: UserAlias[];
+    signatureQuorum?: number;
+  }): void {
     this.callingUserValue = d.alias;
     this.callingUserRolesValue = d.roles ?? [];
     this.callingUserEthAddressValue = d.ethAddress;
-    this.callingUserSignedByValue = [];
-    this.callingUserSignatureQuorumValue = 0;
-    this.callingUserAllowedSignersValue = [];
-    this.isMultisigValue = false;
+    // A preview carries no signatures, so the actual signer set is unknown. Keep the
+    // known profile metadata (signers and quorum) and present the allowed signers as
+    // the simulated signers so a handler inspecting multisig, quorum or allowed signers
+    // takes the same branch it would for a real authenticated call. A profile with
+    // defined signers is multisig; otherwise the single caller stands in as the signer.
+    const allowedSigners = d.signers ?? [d.alias];
+    this.callingUserSignedByValue = allowedSigners;
+    this.callingUserSignatureQuorumValue = d.signatureQuorum ?? 0;
+    this.callingUserAllowedSignersValue = allowedSigners;
+    this.isMultisigValue = d.signers !== undefined;
     this.isDryRun = true;
     // The stub was created before dry run was known. Mark it as a simulation now so a
     // simulated handler cannot join same-channel external writes to the transaction.
