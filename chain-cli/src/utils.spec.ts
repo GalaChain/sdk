@@ -84,6 +84,17 @@ describe("parseJsonFromStringOrFile", () => {
 
     await fs.unlink(filePath);
   });
+
+  it("should return a valid falsy JSON value without reading a file", async () => {
+    // Given
+    const jsonString = "false";
+
+    // When
+    const parsed = await parseJsonFromStringOrFile(jsonString);
+
+    // Then
+    expect(parsed).toEqual(false);
+  });
 });
 
 describe("readPublicKeyFromFile", () => {

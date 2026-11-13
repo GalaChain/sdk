@@ -79,17 +79,19 @@ export async function parseStringOrFileKey(stringOrPath: string): Promise<string
 
 export async function parseJsonFromStringOrFile(jsonOrPath: string): Promise<unknown> {
   let data;
+  let parsed = false;
 
   const errorMessages: string[] = [];
   try {
     data = JSON.parse(jsonOrPath);
+    parsed = true;
   } catch (e) {
     errorMessages.push(
       `string passed to --data flag failed to parse as valid JSON. Assuming file path to JSON data: ${jsonOrPath}`
     );
   }
 
-  if (!data) {
+  if (!parsed) {
     try {
       data = await readFile(jsonOrPath, { encoding: "utf-8" });
       data = JSON.parse(data);
