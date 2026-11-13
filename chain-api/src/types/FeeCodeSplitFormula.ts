@@ -14,7 +14,18 @@
  */
 import { BigNumber } from "bignumber.js";
 import { Exclude, Type, plainToInstance } from "class-transformer";
-import { ArrayMinSize, IsNotEmpty, IsNumber, IsString, Max, Min, ValidateNested } from "class-validator";
+import {
+  ArrayMinSize,
+  IsNotEmpty,
+  IsNumber,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+  ValidationArguments,
+  ValidationOptions,
+  registerDecorator
+} from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ChainKey } from "../utils";
@@ -47,6 +58,53 @@ export class FeeCodeTransferPercentage extends ChainObject {
   transferPercentage: number;
 }
 
+// Sums of binary fractions such as ten shares of 0.1 are not exactly 1.
+const PERCENTAGE_TOLERANCE = 1e-8;
+
+function sumsToOne(burnPercentage: number, transferPercentages: FeeCodeTransferPercentage[]): boolean {
+  const total = transferPercentages.reduce(
+    (sum, t) => sum + Number(t?.transferPercentage),
+    Number(burnPercentage)
+  );
+  return Math.abs(total - 1) <= PERCENTAGE_TOLERANCE;
+}
+
+// Validates burnPercentage and transferPercentages together as part of ordinary class-validator
+// validation, so the aggregate-percentage rule holds for any caller that validates the object
+// generically instead of separately calling validatePercentages().
+function PercentagesAddUpToOne(burnPercentageProperty: string, validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string): void {
+    registerDecorator({
+      name: "percentagesAddUpToOne",
+      target: object.constructor,
+      propertyName,
+      constraints: [burnPercentageProperty],
+      options: validationOptions,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (!Array.isArray(value)) {
+            return true;
+          }
+          const [relatedPropertyName] = args.constraints;
+          const burnPercentage = (args.object as Record<string, unknown>)[relatedPropertyName];
+          return sumsToOne(Number(burnPercentage), value as FeeCodeTransferPercentage[]);
+        },
+        defaultMessage(args: ValidationArguments) {
+          const [relatedPropertyName] = args.constraints;
+          const burnPercentage = (args.object as Record<string, unknown>)[relatedPropertyName];
+          const transferPercentages = (args.value as FeeCodeTransferPercentage[])
+            .map((t) => t?.transferPercentage)
+            .join(",");
+          return (
+            `${relatedPropertyName} and ${args.property} must add up to exactly 1.0. ` +
+            `Received ${relatedPropertyName} ${burnPercentage} and ${args.property} ${transferPercentages}`
+          );
+        }
+      }
+    });
+  };
+}
+
 export class FeeCodeTransferQuantity extends ChainObject {
   @IsNotEmpty()
   transferToUser: UserAlias;
@@ -77,6 +135,7 @@ export class FeeCodeSplitFormula extends ChainObject {
   @ArrayMinSize(0)
   @ValidateNested({ each: true })
   @Type(() => FeeCodeTransferPercentage)
+  @PercentagesAddUpToOne("burnPercentage")
   public transferPercentages: FeeCodeTransferPercentage[];
 
   @Exclude()
@@ -160,16 +219,9 @@ export class FeeCodeSplitFormula extends ChainObject {
 
   @Exclude()
   public async validatePercentages(): Promise<FeeCodeSplitFormula> {
-    let percentageTotal = this.burnPercentage;
-    const transferPercentages: number[] = [];
-    for (const t of this.transferPercentages) {
-      percentageTotal = percentageTotal + t.transferPercentage;
-      transferPercentages.push(t.transferPercentage);
-    }
-
-    // Sums of binary fractions such as ten shares of 0.1 are not exactly 1.
-    const percentageTolerance = 1e-8;
-    if (Math.abs(percentageTotal - 1) > percentageTolerance) {
+    if (!sumsToOne(this.burnPercentage, this.transferPercentages)) {
+      const transferPercentages = this.transferPercentages.map((t) => t.transferPercentage);
+      const percentageTotal = transferPercentages.reduce((sum, p) => sum + p, this.burnPercentage);
       throw new ValidationFailedError(
         `FeeCodeSplitFormula's burnPercentage and transferPercentages must add up to exactly 1.0. ` +
           `Calculated ${percentageTotal} from burnPercentage ${this.burnPercentage} and ` +

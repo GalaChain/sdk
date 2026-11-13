@@ -186,6 +186,47 @@ test("validatePercentages() method succeeds if percentages do add up to 1.0", as
   expect(validationResult).toBe(splitFormula);
 });
 
+test("validate() rejects a formula whose percentages don't add up to 1.0 without calling validatePercentages()", async () => {
+  // Given
+  const transferPercentage = plainToInstance(FeeCodeTransferPercentage, {
+    transferToUser: "client|test-user",
+    transferPercentage: 0.1
+  });
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0.5,
+    transferPercentages: [transferPercentage]
+  });
+
+  // When
+  const validationErrors = await splitFormula.validate();
+
+  // Then
+  expect(validationErrors).not.toHaveLength(0);
+  expect(JSON.stringify(validationErrors)).toContain("must add up to exactly 1.0");
+});
+
+test("validate() accepts a formula whose percentages add up to 1.0", async () => {
+  // Given
+  const transferPercentage = plainToInstance(FeeCodeTransferPercentage, {
+    transferToUser: "client|test-user",
+    transferPercentage: 0.1
+  });
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0.9,
+    transferPercentages: [transferPercentage]
+  });
+
+  // When
+  const validationErrors = await splitFormula.validate();
+
+  // Then
+  expect(validationErrors).toHaveLength(0);
+});
+
 test("calculateAmounts() does not assign a negative burn when rounded transfers exceed the fee", () => {
   // Given
   const transferPercentages = [0.26, 0.26, 0.26].map((transferPercentage, index) =>
