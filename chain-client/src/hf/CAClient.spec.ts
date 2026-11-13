@@ -344,3 +344,34 @@ describe("pending enrollment ids", () => {
     expect(identity.mspId).toBe("Org1MSP");
   });
 });
+
+describe("cached identity reuse", () => {
+  it("returns the wallet identity without checking a later enrollment secret", async () => {
+    // Given
+    const cachedIdentity = {
+      credentials: { certificate: "cached-cert", privateKey: "cached-key" },
+      mspId: "Org1MSP",
+      type: "X.509"
+    };
+    const caClient = { enroll: jest.fn() };
+    const wallet = {
+      get: jest.fn().mockResolvedValue(cachedIdentity),
+      put: jest.fn()
+    };
+
+    // When
+    const identity = await enrollUser(
+      caClient as never,
+      wallet as never,
+      "Org1MSP",
+      "alice",
+      "a-different-secret",
+      "scope"
+    );
+
+    // Then
+    expect(identity).toBe(cachedIdentity);
+    expect(caClient.enroll).not.toHaveBeenCalled();
+    expect(wallet.put).not.toHaveBeenCalled();
+  });
+});

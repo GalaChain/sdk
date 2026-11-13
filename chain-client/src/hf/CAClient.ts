@@ -17,6 +17,15 @@ import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
 import fs from "fs";
 
+/**
+ * Enrolls and registers Fabric identities against a CA, caching the results in a wallet
+ * keyed by CA/wallet scope and user id. Within that scope, identities are reused by user id:
+ * once an identity for a user id exists in the wallet, later calls return it as-is and do not
+ * contact the CA, so any enrollment secret passed afterward for that same user id is not
+ * checked. Callers that need separate credential contexts for the same user id must use a
+ * separate connection profile (a different CA/wallet scope) rather than relying on this
+ * client to isolate them.
+ */
 export class CAClient {
   public readonly orgMsp: string;
   public readonly caHostName: string;
@@ -74,6 +83,11 @@ export class CAClient {
     return true;
   }
 
+  /**
+   * Returns the identity for `userId` in this CA/wallet scope, registering and enrolling it
+   * first if none exists yet. If an identity for `userId` is already in the wallet, it is
+   * returned directly; this call does not re-enroll or re-validate it against the CA.
+   */
   async getIdentityOrRegisterUser(userId: string): Promise<Identity> {
     const key = onboardingKey(this.provisioningScope, userId);
     const current = userProvisioning.get(key);
@@ -164,6 +178,12 @@ function buildCAClient(ccp: Record<string, unknown>, caHostName: string): Fabric
 
 const pendingEnrollments = new Map<string, Promise<Identity>>();
 
+/**
+ * Enrolls `userId` with the CA using `userSecret` and stores the resulting identity in
+ * `wallet`, unless `wallet` already holds an identity for `userId`. In that case the existing
+ * identity is reused and returned without contacting the CA, so `userSecret` is ignored and
+ * not checked against the CA for this call.
+ */
 export async function enrollUser(
   caClient: FabricCAServices,
   wallet: Wallet,
