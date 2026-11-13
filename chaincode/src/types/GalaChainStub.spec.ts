@@ -778,6 +778,19 @@ describe("invokeChaincode", () => {
     // Then
     expect(gcStub.externalChaincodeWasInvoked).toBe(true);
   });
+
+  it("should record external chaincode invocation for a DryRun method", async () => {
+    // Given
+    const { gcStub } = setupTest();
+    const dryRunArgs = ["Contract:DryRun", "{}"];
+    expect(gcStub.externalChaincodeWasInvoked).toBe(false);
+
+    // When
+    await gcStub.invokeChaincode("chaincode-1", dryRunArgs, "channel-A");
+
+    // Then
+    expect(gcStub.externalChaincodeWasInvoked).toBe(true);
+  });
 });
 
 describe("unsupported state-changing methods", () => {

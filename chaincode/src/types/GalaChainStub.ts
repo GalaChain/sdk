@@ -74,6 +74,12 @@ class StubCache {
 
   private invokeChaincodeCalls: Record<string, string[]> = Object.create(null);
 
+  // True once any external chaincode has actually been dispatched. Tracked apart from
+  // invokeChaincodeCalls, which drives duplicate detection and exempts a `:DryRun`
+  // method, because the failure guard must not trust that naming convention to mean a
+  // read-only call: a target is free to mutate committed state under any method name.
+  private externalInvocationDispatched = false;
+
   private isEntryInvocation: boolean | undefined = undefined;
 
   /** Fallback parent when AsyncLocalStorage is missing (Fabric lifecycle). */
@@ -280,6 +286,11 @@ class StubCache {
           this.invokeChaincodeCalls[key] = args;
         }
 
+        // Record the dispatch regardless of the method name, so the failure guard knows
+        // an external chaincode may have mutated state even when a `:DryRun` method was
+        // called. Discarding the local write cache cannot undo an external effect.
+        this.externalInvocationDispatched = true;
+
         return await this.stub.invokeChaincode(chaincodeName, args, channel);
       },
       this.activeOtelSpan
@@ -315,7 +326,7 @@ class StubCache {
   }
 
   get externalChaincodeWasInvoked(): boolean {
-    return Object.keys(this.invokeChaincodeCalls).length > 0;
+    return this.externalInvocationDispatched;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
