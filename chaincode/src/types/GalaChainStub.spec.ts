@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject } from "@gala-chain/api";
+import { ChainObject, NotImplementedError } from "@gala-chain/api";
 import { TestChaincodeStub } from "@gala-chain/test";
 import { Buffer } from "buffer";
 
@@ -749,6 +749,23 @@ describe("invokeChaincode", () => {
 
     // Then
     expect(gcStub.externalChaincodeWasInvoked).toBe(true);
+  });
+});
+
+describe("unsupported state-changing methods", () => {
+  it("should reject purgePrivateData instead of forwarding it to the stub", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    internalStub.purgePrivateData = jest.fn(internalStub.purgePrivateData);
+
+    // When
+    const result = await Promise.resolve()
+      .then(() => gcStub.purgePrivateData("collection", "key"))
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new NotImplementedError("purgePrivateData is not supported"));
+    expect(internalStub.purgePrivateData).not.toHaveBeenCalled();
   });
 });
 

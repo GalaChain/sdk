@@ -323,6 +323,11 @@ class StubCache {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  purgePrivateData(collection: string, key: string): Promise<void> {
+    throw new NotImplementedError("purgePrivateData is not supported");
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   setPrivateDataValidationParameter(collection: string, key: string, ep: Uint8Array): Promise<void> {
     throw new NotImplementedError("setPrivateDataValidationParameter is not supported");
   }
