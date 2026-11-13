@@ -219,45 +219,53 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
     metaData?: unknown[],
     error: Error | null = null
   ): void {
-    const args: ITimeLogData = {
-      description: timelineActionDescription,
-      requestId: this.uniqueId,
-      elapsed: `${this.timeElapsed}`,
-      method: [this.ctx?.stub?.getChannelID(), this.ctx?.stub?.getFunctionAndParameters?.().fcn].join(":")
-    };
+    // Timeline logging is best-effort diagnostics. Serializing the metadata or
+    // writing to the transport can fail synchronously (for example a value that
+    // JSON.stringify rejects, or a transport error). Keep any such failure here
+    // so it cannot change the transaction outcome by escaping to the caller.
+    try {
+      const args: ITimeLogData = {
+        description: timelineActionDescription,
+        requestId: this.uniqueId,
+        elapsed: `${this.timeElapsed}`,
+        method: [this.ctx?.stub?.getChannelID(), this.ctx?.stub?.getFunctionAndParameters?.().fcn].join(":")
+      };
 
-    // special case for cron call to prevent bloated logs
-    const isContractAPIRequest = this.ctx?.stub?.getFunctionAndParameters()?.fcn.endsWith("GetContractAPI");
-    if (!isContractAPIRequest) {
-      args.metaData = metaData;
-      args.info = this.commonMeta;
+      // special case for cron call to prevent bloated logs
+      const isContractAPIRequest = this.ctx?.stub?.getFunctionAndParameters()?.fcn.endsWith("GetContractAPI");
+      if (!isContractAPIRequest) {
+        args.metaData = metaData;
+        args.info = this.commonMeta;
+      }
+
+      if (this.ctx.otel.trace) {
+        args.trace = this.ctx.otel.trace;
+      }
+
+      // Begin/End timelines are debug; failures stay error for alerting.
+      const level = error ? "error" : "debug";
+
+      const logData: Record<string, unknown> & { message: string } = {
+        timestamp: Date.now(),
+        context,
+        message: JSON.stringify(args),
+        stack: error?.stack
+      };
+
+      // Top-level OTEL fields for log↔trace correlation in collectors.
+      // Prefer the active chaincode span; fall back to the caller's dto.trace.
+      const activeSpanCtx = this.ctx.otel.current?.spanContext();
+      if (activeSpanCtx?.traceId) {
+        logData.trace_id = activeSpanCtx.traceId;
+        logData.span_id = activeSpanCtx.spanId;
+      } else if (this.ctx.otel.trace) {
+        logData.trace_id = this.ctx.otel.trace.traceId;
+        logData.span_id = this.ctx.otel.trace.spanId;
+      }
+
+      this.log(level, logData);
+    } catch {
+      // Intentionally ignored: diagnostic logging must not affect the result.
     }
-
-    if (this.ctx.otel.trace) {
-      args.trace = this.ctx.otel.trace;
-    }
-
-    // Begin/End timelines are debug; failures stay error for alerting.
-    const level = error ? "error" : "debug";
-
-    const logData: Record<string, unknown> & { message: string } = {
-      timestamp: Date.now(),
-      context,
-      message: JSON.stringify(args),
-      stack: error?.stack
-    };
-
-    // Top-level OTEL fields for log↔trace correlation in collectors.
-    // Prefer the active chaincode span; fall back to the caller's dto.trace.
-    const activeSpanCtx = this.ctx.otel.current?.spanContext();
-    if (activeSpanCtx?.traceId) {
-      logData.trace_id = activeSpanCtx.traceId;
-      logData.span_id = activeSpanCtx.spanId;
-    } else if (this.ctx.otel.trace) {
-      logData.trace_id = this.ctx.otel.trace.traceId;
-      logData.span_id = this.ctx.otel.trace.spanId;
-    }
-
-    this.log(level, logData);
   }
 }
