@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ConflictError,
   FeeAuthorization,
   FeeAuthorizationDto,
   FeeAuthorizationResDto,
@@ -32,6 +33,7 @@ import { randomUUID } from "crypto";
 import { GalaChainFeeContract } from "../__test__/GalaChainFeeContract";
 import { currency } from "../testdata/index";
 import { txUnixTimeToDateIndexKeys } from "../utils";
+import { authorizeFee } from "./authorizeFee";
 
 describe("authorizeFee", () => {
   it("should allow users to authorize fee exenditures in $GALA", async () => {
@@ -150,5 +152,47 @@ describe("authorizeFee", () => {
     });
 
     expect(response).toEqual(GalaChainResponse.Success(resDto));
+  });
+
+  it("should reject a second authorization for the same authority within one context", async () => {
+    // Given
+    const currencyInstance: TokenInstance = currency.tokenInstance();
+    const currencyClass: TokenClass = currency.tokenClass();
+    const userBalance: TokenBalance = currency.tokenBalance();
+    const authorizedFeeQuantity = new BigNumber("100");
+
+    const { collection, category, type, additionalKey, instance } = currencyInstance;
+    const feeProperties: FeeProperties = plainToInstance(FeeProperties, {
+      id: "galachain",
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx } = fixture(GalaChainFeeContract)
+      .registeredUsers(users.testUser1)
+      .callingUser(users.testUser1)
+      .savedState(feeProperties, currencyInstance, currencyClass, userBalance);
+
+    const firstDto = await createValidDTO(FeeAuthorizationDto, {
+      authority: users.testUser1.identityKey,
+      quantity: authorizedFeeQuantity,
+      uniqueKey: randomUUID()
+    });
+
+    const secondDto = await createValidDTO(FeeAuthorizationDto, {
+      authority: users.testUser1.identityKey,
+      quantity: authorizedFeeQuantity,
+      uniqueKey: randomUUID()
+    });
+
+    // When
+    await authorizeFee(ctx, firstDto);
+    const secondAuthorization = authorizeFee(ctx, secondDto);
+
+    // Then
+    await expect(secondAuthorization).rejects.toThrow(ConflictError);
   });
 });

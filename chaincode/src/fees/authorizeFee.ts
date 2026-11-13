@@ -15,6 +15,7 @@
 import {
   BurnTokenQuantity,
   ChainError,
+  ConflictError,
   ErrorCode,
   FeeAuthorization,
   FeeAuthorizationDto,
@@ -29,7 +30,7 @@ import { plainToClass as plainToInstance } from "class-transformer";
 import { burnTokens } from "../burns";
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
-import { putChainObject } from "../utils";
+import { getObjectByKey, putChainObject } from "../utils";
 import { txUnixTimeToDateIndexKeys } from "../utils";
 import { fetchGalaFeeProperties } from "./galaFeeProperties";
 
@@ -86,17 +87,38 @@ export async function authorizeFee(
     tokenInstanceKey: galaCurrencyKey
   };
 
-  await burnTokens(ctx, {
-    owner: authorizingUser,
-    toBurn: [burnQuantity]
-  });
-
   const authority = authorizingUser;
   const { quantity } = dto;
   const created = ctx.txUnixTime;
   const txId = ctx.stub.getTxID();
 
   const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+
+  const feeAuthorizationKey = FeeAuthorization.getStringKeyFromParts([authority, year, month, day, txId]);
+
+  const authorizationCompositeKey = FeeAuthorization.getCompositeKeyFromParts(FeeAuthorization.INDEX_KEY, [
+    authority,
+    year,
+    month,
+    day,
+    txId
+  ]);
+
+  const existingAuthorization = await getObjectByKey(ctx, FeeAuthorization, authorizationCompositeKey).catch(
+    () => undefined
+  );
+
+  if (existingAuthorization !== undefined) {
+    throw new ConflictError(
+      `FeeAuthorization already recorded for authority ${authority} in transaction ${txId}. ` +
+        `Repeated fee authorizations within the same transaction are not permitted.`
+    );
+  }
+
+  await burnTokens(ctx, {
+    owner: authorizingUser,
+    toBurn: [burnQuantity]
+  });
 
   const authorizationRecord: FeeAuthorization = plainToInstance(FeeAuthorization, {
     authority,
@@ -108,8 +130,6 @@ export async function authorizeFee(
   });
 
   await putChainObject(ctx, authorizationRecord);
-
-  const feeAuthorizationKey = FeeAuthorization.getStringKeyFromParts([authority, year, month, day, txId]);
 
   const authorization = dto.serialize();
 
