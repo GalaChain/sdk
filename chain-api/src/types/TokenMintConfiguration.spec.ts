@@ -62,3 +62,33 @@ describe("validatePostProcessingTotals", () => {
     expect(() => config.validatePostProcessingTotals()).not.toThrow();
   });
 });
+
+describe("null preMintBurn and postMintBurn", () => {
+  it("normalizes a saved null preMintBurn to undefined", () => {
+    // Given
+    const config = plainToInstance(TokenMintConfiguration, {
+      collection: "CC",
+      category: "Currency",
+      type: "TEST",
+      additionalKey: "none",
+      preMintBurn: null
+    });
+
+    // When & Then
+    expect(config.preMintBurn).toBeUndefined();
+  });
+
+  it("normalizes a saved null postMintBurn to undefined", () => {
+    // Given
+    const config = plainToInstance(TokenMintConfiguration, {
+      collection: "CC",
+      category: "Currency",
+      type: "TEST",
+      additionalKey: "none",
+      postMintBurn: null
+    });
+
+    // When & Then
+    expect(config.postMintBurn).toBeUndefined();
+  });
+});

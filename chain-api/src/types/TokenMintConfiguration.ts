@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import BigNumber from "bignumber.js";
-import { Exclude, Type } from "class-transformer";
+import { Exclude, Transform, Type } from "class-transformer";
 import {
   IsDefined,
   IsInt,
@@ -199,6 +199,7 @@ export class TokenMintConfiguration extends ChainObject {
    */
   @IsOptional()
   @ValidateNested()
+  @Transform(({ value }) => (value === null ? undefined : value))
   @Type(() => BurnToMintConfiguration)
   public preMintBurn?: BurnToMintConfiguration;
 
@@ -212,6 +213,7 @@ export class TokenMintConfiguration extends ChainObject {
    */
   @IsOptional()
   @ValidateNested()
+  @Transform(({ value }) => (value === null ? undefined : value))
   @Type(() => BurnToMintConfiguration)
   public postMintBurn?: BurnToMintConfiguration;
 
