@@ -18,6 +18,14 @@ export interface ContractAPI {
   methods: Array<{ methodName: string; isWrite: boolean; apiMethodName?: string }>;
 }
 
+// A route is built by joining path segments with "/", so each segment must not contain
+// characters that could introduce extra segments, dot-segments, or query/fragment text.
+export const SAFE_PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+export function isSafeRoutePathSegment(value: string): boolean {
+  return SAFE_PATH_SEGMENT.test(value);
+}
+
 export function validateContractApi(data: unknown, contractPath: string): ContractAPI {
   const reject = (reason: string): never => {
     throw new Error(`Invalid ContractAPI for ${contractPath}: ${reason}`);
@@ -43,6 +51,14 @@ export function validateContractApi(data: unknown, contractPath: string): Contra
     }
 
     const methodName = (method as { methodName: string }).methodName;
+    const apiMethodName = (method as { apiMethodName?: string }).apiMethodName;
+    if (
+      !isSafeRoutePathSegment(methodName) ||
+      (apiMethodName !== undefined && !isSafeRoutePathSegment(apiMethodName))
+    ) {
+      return reject(`methodName and apiMethodName must be a single path segment, found ${methodName}`);
+    }
+
     if (seenNames.has(methodName)) {
       return reject(`duplicate method name ${methodName}`);
     }
@@ -245,6 +261,10 @@ export function requireSecureRestApiUrl(apiUrl: string): void {
     url = new URL(apiUrl);
   } catch {
     throw new Error(`Invalid REST API URL: ${apiUrl}`);
+  }
+
+  if (url.search !== "" || url.hash !== "") {
+    throw new Error(`REST API URL must not include a query string or fragment: ${apiUrl}`);
   }
 
   if (url.protocol === "https:") {

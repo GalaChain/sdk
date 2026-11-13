@@ -204,6 +204,22 @@ describe("validateContractApi", () => {
     // When & Then
     expect(() => validateContractApi(data, "product/assets")).toThrow(/duplicate method name Ping/);
   });
+
+  it("rejects a methodName that is not a single path segment", () => {
+    // Given a methodName carrying route-changing characters
+    const data = { methods: [{ methodName: "Ping/../other", isWrite: false }] };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/single path segment/);
+  });
+
+  it("rejects an apiMethodName that is not a single path segment", () => {
+    // Given an apiMethodName carrying a query string
+    const data = { methods: [{ methodName: "Ping", apiMethodName: "Ping?x=1", isWrite: false }] };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/single path segment/);
+  });
 });
 
 describe("requireSecureRestApiUrl", () => {
@@ -216,5 +232,16 @@ describe("requireSecureRestApiUrl", () => {
 
   it("rejects a remote http URL", () => {
     expect(() => requireSecureRestApiUrl("http://remote.example")).toThrow(/https/);
+  });
+
+  it("rejects a base URL carrying a query string or fragment", () => {
+    // Given a base URL whose query/fragment would otherwise be appended to as route text
+    // When & Then
+    expect(() => requireSecureRestApiUrl("https://host.example/api?tenant=1")).toThrow(
+      /query string or fragment/
+    );
+    expect(() => requireSecureRestApiUrl("https://host.example/api#tenant")).toThrow(
+      /query string or fragment/
+    );
   });
 });

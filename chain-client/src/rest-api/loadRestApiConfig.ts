@@ -15,6 +15,8 @@
 import fs from "fs";
 import { Schema, ValidationError, Validator } from "jsonschema";
 
+import { SAFE_PATH_SEGMENT } from "./GlobalRestApiConfig";
+
 export interface ContractConfig {
   pathFragment: string;
   chaincodeName: string;
@@ -50,7 +52,8 @@ export const restApiJsonSchema: Schema = {
         },
         pathFragment: {
           type: "string",
-          minLength: 1
+          minLength: 1,
+          pattern: SAFE_PATH_SEGMENT
         },
         asLocalHost: {
           type: "boolean"
@@ -73,7 +76,8 @@ export const restApiJsonSchema: Schema = {
         },
         pathFragment: {
           type: "string",
-          minLength: 1
+          minLength: 1,
+          pattern: SAFE_PATH_SEGMENT
         }
       },
       required: ["chaincodeName", "contractName", "pathFragment"] as [
