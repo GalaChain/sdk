@@ -19,6 +19,7 @@ import { GalaChainContext } from "../types";
 import { CachedKV, FabricIterable, fabricIterable } from "../types/FabricIterable";
 import {
   getObjectByKey,
+  getObjectHistory,
   getObjectsByPartialCompositeKey,
   getPlainObjectByKey,
   getRangedObjectByKey
@@ -120,6 +121,72 @@ describe("getObjectsByPartialCompositeKey", () => {
 
     // Then
     expect(results).toHaveLength(3);
+    expect(counter.consumed).toBe(3);
+  });
+});
+
+// Lazily yields `total` history revisions and records how many were pulled, so
+// a test can tell whether iteration stopped once the limit was reached.
+function countingHistoryIterator(
+  total: number,
+  counter: { consumed: number }
+): { next: () => Promise<IteratorResult<unknown>>; close: () => Promise<void> } {
+  const value = Buffer.from(JSON.stringify({ id: "x" }));
+  let index = 0;
+
+  return {
+    next: async () => {
+      if (index < total) {
+        index += 1;
+        counter.consumed += 1;
+        return {
+          value: { isDelete: false, value, timestamp: { seconds: 0, nanos: 0 }, txId: `tx${index}` },
+          done: false
+        };
+      }
+      return { value: undefined, done: true };
+    },
+    close: async () => undefined
+  };
+}
+
+function ctxReturningHistory(iterator: ReturnType<typeof countingHistoryIterator>): GalaChainContext {
+  const ctx = new GalaChainContext({});
+  ctx.stub = {
+    getHistoryForKey: async () => iterator,
+    setActiveOtelSpan: () => undefined
+  } as unknown as GalaChainContext["stub"];
+  return ctx;
+}
+
+describe("getObjectHistory", () => {
+  it("should stop iterating once the limit is reached", async () => {
+    // Given
+    const counter = { consumed: 0 };
+    const iterator = countingHistoryIterator(10, counter);
+    const ctx = ctxReturningHistory(iterator);
+
+    // When
+    const result = await getObjectHistory(ctx, "some-key", 3);
+
+    // Then
+    expect(result.history).toHaveLength(3);
+    expect(result.truncated).toBe(true);
+    expect(counter.consumed).toBe(3);
+  });
+
+  it("should return all results and report no truncation when under the limit", async () => {
+    // Given
+    const counter = { consumed: 0 };
+    const iterator = countingHistoryIterator(3, counter);
+    const ctx = ctxReturningHistory(iterator);
+
+    // When
+    const result = await getObjectHistory(ctx, "some-key", 10);
+
+    // Then
+    expect(result.history).toHaveLength(3);
+    expect(result.truncated).toBe(false);
     expect(counter.consumed).toBe(3);
   });
 });

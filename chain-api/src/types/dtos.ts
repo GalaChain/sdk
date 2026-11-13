@@ -554,8 +554,22 @@ export class GetObjectDto extends ChainCallDTO {
  * Input for the `GetObjectByHistory` chaincode method defined on the GalaContract class.
  */
 export class GetObjectHistoryDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @IsNotEmpty()
   public readonly objectId: string;
+
+  @JSONSchema({
+    description:
+      "Maximum number of history records to return. " +
+      `Defaults to ${GetObjectHistoryDto.DEFAULT_LIMIT}, max possible value ${GetObjectHistoryDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(GetObjectHistoryDto.MAX_LIMIT)
+  public readonly limit?: number;
 }
 
 /**

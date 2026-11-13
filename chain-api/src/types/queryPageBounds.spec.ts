@@ -17,6 +17,7 @@ import { validate } from "class-validator";
 
 import { TokenInstanceQueryKey } from "./TokenInstance";
 import { FetchBurnsDto } from "./burn";
+import { GetObjectHistoryDto } from "./dtos";
 import { FetchFeeAuthorizationsDto } from "./fee";
 import { FetchNftCollectionAuthorizationsWithPaginationDto } from "./nftCollection";
 import { FetchOracleAssertionsDto, FetchOracleDefinitionsDto } from "./oracle";
@@ -74,6 +75,20 @@ it("should reject a page size outside 1 to 10000", async () => {
     expect(tooLarge.map((error) => error.property)).toContain("limit");
     expect(allowed.map((error) => error.property)).not.toContain("limit");
   }
+});
+
+it("should reject an object history limit outside 1 to 10000", async () => {
+  const zero = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", limit: 0 }));
+  const fraction = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", limit: 1.5 }));
+  const tooLarge = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", limit: 10001 }));
+  const allowed = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", limit: 100 }));
+  const omitted = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1" }));
+
+  expect(zero.map((error) => error.property)).toContain("limit");
+  expect(fraction.map((error) => error.property)).toContain("limit");
+  expect(tooLarge.map((error) => error.property)).toContain("limit");
+  expect(allowed).toEqual([]);
+  expect(omitted).toEqual([]);
 });
 
 it("should apply the DTO's own default limit when the limit is omitted", async () => {

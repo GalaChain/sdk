@@ -425,8 +425,9 @@ export async function getPlainObjectByKey(
 
 export async function getObjectHistory(
   ctx: GalaChainContext,
-  objectId: string
-): Promise<{ history: unknown[] }> {
+  objectId: string,
+  limit: number
+): Promise<{ history: unknown[]; truncated: boolean }> {
   return withStateSpan(
     ctx,
     "state.getObjectHistory",
@@ -437,6 +438,7 @@ export async function getObjectHistory(
     async (span) => {
       const iterator = await ctx.stub.getHistoryForKey(objectId);
       const history: unknown[] = [];
+      let truncated = false;
       let res = await iterator.next();
 
       while (!res.done) {
@@ -452,13 +454,21 @@ export async function getObjectHistory(
             txId,
             value: stringValue
           });
+
+          // Stop as soon as the limit is reached, so we don't keep iterating
+          // and materializing revisions that would be dropped anyway.
+          if (history.length >= limit) {
+            truncated = true;
+            break;
+          }
         }
         res = await iterator.next();
       }
       await iterator.close();
 
       span?.setAttribute("gala.state.result_count", history.length);
-      return { history };
+      span?.setAttribute("gala.state.truncated", truncated);
+      return { history, truncated };
     }
   );
 }
