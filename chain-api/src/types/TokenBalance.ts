@@ -252,6 +252,9 @@ export class TokenBalance extends ChainObject {
 
     // update quantity
     this.quantity = new BigNumber(this.instanceIds.length);
+
+    // an instance no longer in this balance keeps no holds of its own
+    this.clearHolds(instanceId, currentTime);
   }
 
   public lockInstance(hold: TokenHold, currentTime: number): void {

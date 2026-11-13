@@ -554,6 +554,28 @@ describe("non-fungible", () => {
     expect(balance.getNftInstanceIds()).toEqual([]);
   });
 
+  it("should drop an unexpired vesting hold once its instance is removed from the balance", () => {
+    // Given
+    const vestingStart = 1_000_000;
+    const vestingHold = new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(1),
+      quantity: new BigNumber(1),
+      created: 1,
+      expires: vestingStart + 1_000,
+      vestingPeriodStart: vestingStart
+    });
+    const balance = emptyBalance();
+    balance.addInstance(new BigNumber(1));
+    balance.lockInstance(vestingHold, 1);
+
+    // When
+    balance.removeInstance(new BigNumber(1), vestingStart, undefined, to);
+
+    // Then
+    expect(balance.getUnexpiredLockedHolds(vestingStart)).toEqual([]);
+  });
+
   it("should lock instance", () => {
     // Given
     const unexpiredHold = createHold(new BigNumber(1), 0);
