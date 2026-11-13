@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { RegisterUserDto, configuredDtoOperation } from "@gala-chain/api";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -23,7 +24,7 @@ import {
   publicKeyContractAPI
 } from "../api";
 import { ChainClient, ChainUser, ContractConfig } from "../generic";
-import { GalaChainResponseType, randomUniqueKey, signPlain } from "../wire";
+import { GalaChainResponseType, randomUniqueKey } from "../wire";
 import { networkRoot } from "./ContractTestClient";
 import { createChainClient } from "./createChainClient";
 
@@ -294,7 +295,7 @@ async function createForAdmin<T extends ChainClientOptions>(opts?: T): Promise<A
 
   return {
     ...clients,
-    createRegisteredUser: async (userAlias: string) => createRegisteredUser(pk, adminKey, userAlias)
+    createRegisteredUser: async (userAlias: string) => createRegisteredUser(pk, userAlias)
   };
 }
 
@@ -347,26 +348,28 @@ function getAdminPrivateKey() {
 /**
  * Creates and registers a new user on the blockchain.
  *
- * @param client - Chain client with public key contract API for user registration
- * @param adminKey - Private key of the admin that registers the user
- * @param userAlias - Optional alias for the user. If provided, registers with identity; if not, registers as ETH user
+ * @param client - Chain client with public key contract API for user registration, signing as the registrar
+ * @param userAlias - Optional alias for the user. If not provided, a random client alias is generated
  * @returns Promise resolving to the created and registered ChainUser
  * @throws Error if user registration fails
  * @internal
  */
 async function createRegisteredUser(
   client: TestChainClient & PublicKeyContractAPI,
-  adminKey: string,
   userAlias?: string
 ): Promise<ChainUser> {
-  const user = ChainUser.withRandomKeys(userAlias);
+  const user = ChainUser.withRandomKeys(userAlias ?? randomize("user-"));
 
-  const dto = signPlain(
-    { user: user.identityKey, publicKey: user.publicKey, uniqueKey: randomUniqueKey() },
-    adminKey
-  );
+  const dto = new RegisterUserDto();
+  dto.user = user.identityKey;
+  dto.publicKey = user.publicKey;
+  dto.uniqueKey = randomUniqueKey();
 
-  const response = await client.RegisterUser(dto);
+  const operation = configuredDtoOperation(client.contractConfig, "RegisterUser");
+  const dtoWithOperation = operation ? dto.withOperation(operation) : dto;
+  const signedDto = client.signFor("RegisterUser", user.signPublicKey(dtoWithOperation));
+
+  const response = await client.RegisterUser(signedDto);
   if (response.Status !== GalaChainResponseType.Success) {
     throw new Error(`Failed to register user: ${response.Message}`);
   }
