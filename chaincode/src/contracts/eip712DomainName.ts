@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, UnauthorizedError } from "@gala-chain/api";
+import { ChainCallDTO, RuntimeError, UnauthorizedError } from "@gala-chain/api";
 
 const MAINNET_DOMAIN_NAME = "GalaChain";
 const STAGING_DOMAIN_NAME = "GalaChainStage";
@@ -26,7 +26,13 @@ export function expectedEip712DomainName(): string {
   if (network === "STG") {
     return STAGING_DOMAIN_NAME;
   }
-  return DEV_DOMAIN_NAME;
+  if (network === undefined || network === "" || network === "DEV") {
+    return DEV_DOMAIN_NAME;
+  }
+  throw new RuntimeError(
+    `Unsupported GC_NETWORK value ${network}. Expected one of MNT, STG, DEV, or leave it unset for development.`,
+    { network }
+  );
 }
 
 function isEip712(dto: ChainCallDTO): boolean {

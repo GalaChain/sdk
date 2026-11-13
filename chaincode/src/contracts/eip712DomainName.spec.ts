@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, UnauthorizedError } from "@gala-chain/api";
+import { ChainCallDTO, RuntimeError, UnauthorizedError } from "@gala-chain/api";
 
 import { assertEip712DomainName, expectedEip712DomainName } from "./eip712DomainName";
 
@@ -27,8 +27,10 @@ describe("expectedEip712DomainName", () => {
     }
   });
 
-  it("uses GalaChainDev unless the network is mainnet or stage", () => {
+  it("maps each supported network to its domain name", () => {
     delete process.env.GC_NETWORK;
+    expect(expectedEip712DomainName()).toBe("GalaChainDev");
+    process.env.GC_NETWORK = "";
     expect(expectedEip712DomainName()).toBe("GalaChainDev");
     process.env.GC_NETWORK = "DEV";
     expect(expectedEip712DomainName()).toBe("GalaChainDev");
@@ -36,6 +38,17 @@ describe("expectedEip712DomainName", () => {
     expect(expectedEip712DomainName()).toBe("GalaChain");
     process.env.GC_NETWORK = "STG";
     expect(expectedEip712DomainName()).toBe("GalaChainStage");
+  });
+
+  it("rejects an unrecognized network value", () => {
+    // Given
+    process.env.GC_NETWORK = "MNET";
+
+    // When & Then
+    expect(() => expectedEip712DomainName()).toThrow(RuntimeError);
+    expect(() => expectedEip712DomainName()).toThrow(
+      "Unsupported GC_NETWORK value MNET. Expected one of MNT, STG, DEV, or leave it unset for development."
+    );
   });
 });
 
