@@ -46,8 +46,8 @@ export class SigningClient extends CustomClient {
     signingType: SigningType = this.options?.signingType ?? SigningType.SIGN_TYPED_DATA
   ): Promise<U & { signature?: string; multisig?: string[]; prefix?: string }> {
     try {
-      const message = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
-      const record = message as U & Record<string, unknown>;
+      const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const record = stamped as U & Record<string, unknown>;
       const existing = existingSignatures(record);
 
       if (existing.length > 0) {
@@ -59,32 +59,35 @@ export class SigningClient extends CustomClient {
         };
       }
 
-      const prefix = calculatePersonalSignPrefix(message);
-      const prefixedPayload = { ...message, prefix };
+      const message = omitVerificationMetadata(record);
 
       if (signingType === SigningType.SIGN_TYPED_DATA) {
+        const body = omitTypedData(message);
         const domain = this.eip712Domain();
-        const types = generateEIP712Types(method, message);
+        const types = generateEIP712Types(method, body);
+        const prefix = calculatePersonalSignPrefix(body);
+        const prefixedPayload = { ...body, prefix };
 
         const signature = await this.wallet.signTypedData(
           domain,
           types,
           valueForTypedDataSigning(types, method, prefixedPayload)
         );
-        return { ...prefixedPayload, signature, types, domain };
-      } else if (signingType === SigningType.PERSONAL_SIGN) {
-        const {
-          domain: _domain,
-          types: _types,
-          ...body
-        } = message as U & {
-          domain?: unknown;
-          types?: unknown;
+        return { ...prefixedPayload, signature, types, domain } as U & {
+          signature?: string;
+          multisig?: string[];
+          prefix?: string;
         };
+      } else if (signingType === SigningType.PERSONAL_SIGN) {
+        const body = omitTypedData(message);
         const personalMessage = signatures.personalSignMessage(body);
         const personalPrefix = calculatePersonalSignPrefix(body);
         const signature = await this.wallet.signMessage(personalMessage);
-        return { ...body, prefix: personalPrefix, signature } as U & { signature: string; prefix?: string };
+        return { ...body, prefix: personalPrefix, signature } as U & {
+          signature?: string;
+          multisig?: string[];
+          prefix?: string;
+        };
       } else {
         throw new Error("Unsupported signing type");
       }

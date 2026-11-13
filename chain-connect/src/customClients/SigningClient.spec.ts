@@ -118,6 +118,29 @@ describe("SigningClient personal sign", () => {
   });
 });
 
+describe("SigningClient typed data", () => {
+  it("drops carried domain and types and returns data matching the signature", async () => {
+    // Given
+    const client = new SigningClient(secondKey, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+
+    // When
+    const signed = await client.sign("TransferToken", {
+      quantity: "1",
+      uniqueKey: "typed-1",
+      domain: { name: "PreviousContext" },
+      types: { TransferToken: [{ name: "quantity", type: "string" }] }
+    });
+
+    // Then
+    expect((signed as { domain?: { name?: string } }).domain?.name).toBe("GalaChainDev");
+    expect(recoveredAddress(signed.signature as string, signed)).toBe(new Wallet(secondKey).address);
+  });
+});
+
 describe("SigningClient multisig", () => {
   it("adds a typed-data signature into the existing multisig set", async () => {
     // Given
