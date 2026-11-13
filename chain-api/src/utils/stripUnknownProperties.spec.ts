@@ -26,6 +26,15 @@ class ModelWithRows {
   }
 }
 
+class ModelWithStrictConstructor {
+  value: string;
+
+  constructor(value: string) {
+    // Zero-argument construction throws because value is required.
+    this.value = value.trim();
+  }
+}
+
 describe("stripUnknownProperties", () => {
   it("should keep plain records inside a one-level array property", () => {
     // Given
@@ -61,5 +70,16 @@ describe("stripUnknownProperties", () => {
     // Then
     expect(nested.unknownField).toBeUndefined();
     expect(nested.rows).toEqual("inner");
+  });
+
+  it("should keep declared fields when the zero-argument constructor throws", () => {
+    // Given
+    const instance = new ModelWithStrictConstructor("keep");
+
+    // When
+    stripUnknownProperties(instance);
+
+    // Then
+    expect(instance.value).toEqual("keep");
   });
 });

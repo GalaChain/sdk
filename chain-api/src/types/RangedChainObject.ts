@@ -53,6 +53,13 @@ export abstract class RangedChainObject {
     return instanceToPlain(this);
   }
 
+  /**
+   * Deserializes a stored value into a class instance, removing properties that are
+   * not declared on the class. A persisted field is kept only when it has validator
+   * metadata (for example an `@Allow` or `@IsOptional` decorator), `@ChainKey`
+   * metadata, or is assigned by the zero-argument constructor; a bare TypeScript
+   * field declaration alone may not retain its value.
+   */
   public static deserialize<T>(
     constructor: ClassConstructor<Inferred<T, RangedChainObject>>,
     object: string | Record<string, unknown> | Record<string, unknown>[]

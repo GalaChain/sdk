@@ -19,11 +19,23 @@ import { ChainKeyMetadata } from "./chain-decorators";
 
 type ClassLike = { new (...args: unknown[]): unknown };
 
-const knownPropertyCache = new WeakMap<ClassLike, Set<string>>();
+const knownPropertyCache = new WeakMap<ClassLike, Set<string> | null>();
 
-function getKnownPropertyNames(constructor: ClassLike): Set<string> {
+/**
+ * Returns the set of property names declared on the class, or null when that set
+ * cannot be determined. A property is admitted when it has validator metadata
+ * (for example an `@Allow` or `@IsOptional` decorator), `@ChainKey` metadata, or
+ * is assigned by a zero-argument constructor. A bare TypeScript field
+ * declaration without any of these may not create a runtime property and is not
+ * admitted.
+ *
+ * When the zero-argument constructor throws, the fields it would assign cannot be
+ * discovered, so null is returned and callers keep every property instead of
+ * stripping based on an incomplete set.
+ */
+function getKnownPropertyNames(constructor: ClassLike): Set<string> | null {
   const cached = knownPropertyCache.get(constructor);
-  if (cached) {
+  if (cached !== undefined) {
     return cached;
   }
 
@@ -53,7 +65,11 @@ function getKnownPropertyNames(constructor: ClassLike): Set<string> {
       }
     }
   } catch {
-    // constructor requires arguments
+    // The declared field set cannot be determined without a successful
+    // zero-argument construction. Keep the gap so callers preserve every
+    // property instead of stripping based on an incomplete set.
+    knownPropertyCache.set(constructor, null);
+    return null;
   }
 
   knownPropertyCache.set(constructor, names);
@@ -71,10 +87,15 @@ function shouldRecurse(value: unknown): value is object {
 }
 
 /**
- * Removes properties that are not declared on the class (no validator, no @ChainKey,
- * and not assigned in the constructor).
+ * Removes properties that are not declared on the class. A property is kept when it
+ * has validator metadata (for example an `@Allow` or `@IsOptional` decorator),
+ * `@ChainKey` metadata, or is assigned by a zero-argument constructor; any other
+ * property is removed. A persisted field that should survive deserialization must
+ * therefore carry one of these, since a bare TypeScript field declaration may not
+ * create a runtime property.
  * Used when reading ChainObject / RangedChainObject values that may still carry fields
- * removed from the class definition.
+ * removed from the class definition. When the declared field set cannot be determined
+ * (the zero-argument constructor throws), every property on the instance is kept.
  */
 export function stripUnknownProperties(instance: object, visited = new WeakSet<object>()): void {
   if (visited.has(instance)) {
@@ -93,7 +114,7 @@ export function stripUnknownProperties(instance: object, visited = new WeakSet<o
 
   const known = getKnownPropertyNames(instance.constructor as ClassLike);
   for (const key of Object.keys(instance)) {
-    if (!known.has(key)) {
+    if (known !== null && !known.has(key)) {
       delete instance[key];
       continue;
     }
