@@ -862,7 +862,9 @@ export async function streamLogs(
 
     await new Promise<void>((resolve, reject) => {
       const fail = (error: unknown) => {
+        controller.signal.removeEventListener("abort", abortStream);
         stream.removeAllListeners();
+        stream.destroy();
         reject(error instanceof Error ? error : new Error(String(error)));
       };
 
@@ -893,6 +895,7 @@ export async function streamLogs(
     });
   } catch (error) {
     clearTimeout(timer);
+    destroyErrorResponseStream(error);
     if (
       error instanceof UnauthorizedError ||
       error instanceof BadRequestError ||
@@ -908,6 +911,18 @@ export async function streamLogs(
   } finally {
     clearTimeout(timer);
     params.signal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+// A rejected streamed request can carry an unconsumed response body. Destroy it so the
+// underlying connection is released instead of being left open.
+function destroyErrorResponseStream(error: unknown): void {
+  if (!axios.isAxiosError(error)) {
+    return;
+  }
+  const data = error.response?.data as Partial<Readable> | undefined;
+  if (data && typeof data.destroy === "function") {
+    data.destroy();
   }
 }
 
