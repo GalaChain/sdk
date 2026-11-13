@@ -197,6 +197,100 @@ describe("VestingToken", () => {
     );
   });
 
+  test("Create Vesting Token resolves allocation beneficiaries to their aliases", async () => {
+    // Given
+    const createTokenClassDto = new CreateTokenClassDto();
+    const tokenClassKey = new TokenClassKey();
+    tokenClassKey.collection = randomize("TEST");
+    tokenClassKey.category = "Unit";
+    tokenClassKey.type = "none";
+    tokenClassKey.additionalKey = "none";
+
+    createTokenClassDto.network = currency.tokenClass().network;
+    createTokenClassDto.decimals = currency.tokenClass().decimals;
+    createTokenClassDto.maxCapacity = new BigNumber(1000);
+    createTokenClassDto.maxSupply = new BigNumber(1000);
+    createTokenClassDto.tokenClass = tokenClassKey;
+    createTokenClassDto.name = currency.tokenClass().name;
+    createTokenClassDto.symbol = currency.tokenClass().symbol;
+    createTokenClassDto.description = currency.tokenClass().description;
+    createTokenClassDto.totalMintAllowance = currency.tokenClass().totalMintAllowance;
+    createTokenClassDto.totalBurned = currency.tokenClass().totalBurned;
+    createTokenClassDto.contractAddress = currency.tokenClass().contractAddress;
+    createTokenClassDto.metadataAddress = currency.tokenClass().metadataAddress;
+    createTokenClassDto.rarity = currency.tokenClass().rarity;
+    createTokenClassDto.image = currency.tokenClass().image;
+    createTokenClassDto.isNonFungible = currency.tokenClass().isNonFungible;
+    createTokenClassDto.authorities = currency.tokenClass().authorities;
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(users.admin, users.testUser1);
+
+    // The beneficiary is supplied by an equivalent eth| reference, while the
+    // user is registered under a client| alias.
+    const vestingTokenDto: CreateVestingTokenDto = await createValidSubmitDTO(CreateVestingTokenDto, {
+      tokenClass: createTokenClassDto,
+      startDate: ctx.txUnixTime + 1000 * 60,
+      vestingName: "SuperTokenTGE",
+      allocations: [
+        {
+          name: "allocation1",
+          owner: asValidUserAlias(`eth|${users.testUser1.ethAddress}`),
+          quantity: new BigNumber(1000),
+          cliff: 0,
+          vestingDays: 10
+        }
+      ]
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreateVestingToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.CreateVestingToken(ctx, vestingTokenDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+
+    // The balance, hold and persisted allocation use the resolved client alias.
+    expect(getWrites()).toMatchObject(
+      writesMap(
+        plainToInstance(TokenBalance, {
+          ...currency.tokenBalance(),
+          ...tokenClassKey,
+          owner: users.testUser1.identityKey,
+          quantity: new BigNumber(1000),
+          lockedHolds: [
+            plainToInstance(TokenHold, {
+              created: ctx.txUnixTime,
+              createdBy: users.testUser1.identityKey,
+              expires: vestingTokenDto.startDate + 1000 * 24 * 60 * 60 * 10,
+              instanceId: 0,
+              lockAuthority: users.admin.identityKey,
+              name: "SuperTokenTGE-allocation1",
+              quantity: new BigNumber(1000),
+              vestingPeriodStart: vestingTokenDto.startDate
+            })
+          ]
+        }),
+        plainToInstance(VestingToken, {
+          ...tokenClassKey,
+          vestingName: vestingTokenDto.vestingName,
+          startDate: vestingTokenDto.startDate,
+          allocations: [
+            {
+              name: "allocation1",
+              owner: users.testUser1.identityKey,
+              quantity: new BigNumber(1000),
+              cliff: 0,
+              vestingDays: 10
+            }
+          ]
+        })
+      )
+    );
+  });
+
   test("Fetch Vesting Token Info", async () => {
     // Given
     const vestingTokenClassKey = new TokenClassKey();

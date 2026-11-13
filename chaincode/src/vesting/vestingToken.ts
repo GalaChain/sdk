@@ -30,6 +30,7 @@ import { plainToInstance } from "class-transformer";
 import { fetchBalances } from "../balances";
 import { lockToken } from "../locks";
 import { MintTokenWithAllowanceParams, mintTokenWithAllowance } from "../mint";
+import { resolveUserAlias } from "../services";
 import { CreateTokenClassParams, createTokenClass } from "../token";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
@@ -131,15 +132,20 @@ export async function createVestingToken(
     instance: TokenInstance.FUNGIBLE_TOKEN_INSTANCE
   });
 
+  // Resolve each allocation beneficiary to its canonical alias so minting,
+  // locking and the persisted record all use the same key as later
+  // beneficiary operations.
+  const resolvedAllocations: Allocation[] = [];
   const allocationCount = params.allocations.length;
   for (let i = 0; i < allocationCount; i++) {
     const allocation: Allocation = params.allocations[i];
+    const owner = await resolveUserAlias(ctx, allocation.owner);
 
     // Mint entire quantity to owner
     const mintParams: MintTokenWithAllowanceParams = {
       tokenClassKey: params.tokenClass,
       tokenInstance: new BigNumber(0),
-      owner: allocation.owner,
+      owner,
       quantity: allocation.quantity
     };
     const mintResponse = await mintTokenWithAllowance(ctx, mintParams);
@@ -152,13 +158,13 @@ export async function createVestingToken(
 
     const verifyAuthorizedOnBehalf = async () => {
       return {
-        callingOnBehalf: allocation.owner,
+        callingOnBehalf: owner,
         callingUser: ctx.callingUser
       };
     };
 
     const lockResponse = await lockToken(ctx, {
-      owner: allocation.owner,
+      owner,
       lockAuthority: ctx.callingUser,
       tokenInstanceKey,
       quantity: allocation.quantity,
@@ -167,6 +173,8 @@ export async function createVestingToken(
       verifyAuthorizedOnBehalf,
       vestingPeriodStart
     });
+
+    resolvedAllocations.push(Object.assign(new Allocation(), allocation, { owner }));
   }
 
   // construct and save VestingToken object
@@ -177,7 +185,7 @@ export async function createVestingToken(
   vestingToken.additionalKey = params.tokenClass.additionalKey;
   vestingToken.vestingName = params.vestingName;
   vestingToken.startDate = params.startDate;
-  vestingToken.allocations = params.allocations;
+  vestingToken.allocations = resolvedAllocations;
 
   await putChainObject(ctx, vestingToken);
 
