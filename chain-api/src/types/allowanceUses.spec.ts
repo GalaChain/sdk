@@ -48,6 +48,18 @@ it("should reject a grant expiration that is not a non-negative integer", async 
   }
 });
 
+it("should reject a grant with a fractional finite use count", async () => {
+  // Given
+  const fractional = await validate(plainToInstance(GrantAllowanceDto, { ...grant, uses: "1.5" }));
+  const integer = await validate(plainToInstance(GrantAllowanceDto, { ...grant, uses: "2" }));
+  const infinite = await validate(plainToInstance(GrantAllowanceDto, { ...grant, uses: "Infinity" }));
+
+  // Then
+  expect(fractional.map((error) => error.property)).toContain("uses");
+  expect(integer.map((error) => error.property)).not.toContain("uses");
+  expect(infinite.map((error) => error.property)).not.toContain("uses");
+});
+
 it("should allow a refresh that sets uses to zero", async () => {
   const zero = await validate(plainToInstance(RefreshAllowanceDto, { uses: "0", expires: 0 }));
   const negative = await validate(plainToInstance(RefreshAllowanceDto, { uses: "-1", expires: 0 }));

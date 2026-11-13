@@ -33,6 +33,7 @@ import { JSONSchema } from "class-validator-jsonschema";
 import {
   ArrayUniqueObjects,
   BigNumberIsInteger,
+  BigNumberIsIntegerOrInfinity,
   BigNumberIsNotNegative,
   BigNumberIsPositive,
   BigNumberProperty,
@@ -318,6 +319,7 @@ export class GrantAllowanceDto extends SubmitCallDTO {
     description: "How many times each allowance can be used."
   })
   @BigNumberIsPositive()
+  @BigNumberIsIntegerOrInfinity()
   @BigNumberProperty({ allowInfinity: true })
   uses: BigNumber;
 

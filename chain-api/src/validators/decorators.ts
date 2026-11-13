@@ -291,6 +291,28 @@ export function BigNumberIsInteger(validationOptions?: ValidationOptions) {
   };
 }
 
+export function BigNumberIsIntegerOrInfinity(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    IsBigNumber(validationOptions)(object, propertyName);
+    registerDecorator({
+      name: "BigNumberIsIntegerOrInfinity",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate(value: unknown) {
+          return validateBigNumberOrIgnore(value, (b) => b.isInteger() || !b.isFinite());
+        },
+        defaultMessage(args: ValidationArguments) {
+          return `${args.property} must be an integer BigNumber or Infinity but is ${
+            args.value?.toString() ?? args.value
+          }`;
+        }
+      }
+    });
+  };
+}
+
 export function IsStringOrNumber(maxStringLength?: number, validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string) {
     registerDecorator({
