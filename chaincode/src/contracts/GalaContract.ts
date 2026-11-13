@@ -37,6 +37,7 @@ import {
 import { Contract } from "fabric-contract-api";
 
 import { PublicKeyService, UniqueTransactionService } from "../services";
+import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
 import { getApiMethod, getApiMethods } from "./GalaContractApi";
@@ -134,8 +135,16 @@ export abstract class GalaContract extends Contract {
     // Fallback when beforeTransaction did not run (direct/unit calls, nested batch).
     this.ensureOtelTransactionSpan(ctx, methodName, params[0]);
 
-    // note: Fabric uses Promise<void> type, but actually it returns transaction result
-    return ctx.otel.run(() => super.aroundTransaction(ctx, fn, parameters));
+    try {
+      // note: Fabric uses Promise<void> type, but actually it returns transaction result
+      return await ctx.otel.run(() => super.aroundTransaction(ctx, fn, parameters));
+    } catch (err) {
+      // Fabric skips afterTransaction when the transaction throws (for example a rethrow
+      // after an external chaincode call), so finalize the SERVER span here as failed
+      // instead of leaving it unended.
+      await ctx.otel.end(true);
+      throw err;
+    }
   }
 
   public async afterTransaction(ctx: GalaChainContext, result: unknown): Promise<void> {
@@ -357,6 +366,9 @@ export abstract class GalaContract extends Contract {
           // Do not flush — outer afterTransaction flushes once.
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
+          if (nestedFailed) {
+            setSpanFailed(span, GalaChainResponse.isError(opResponse) ? opResponse.Message : undefined);
+          }
           await sandboxCtx.otel.end(nestedFailed);
 
           // Always keep the inner uniqueKey. Business writes still merge only
@@ -453,6 +465,9 @@ export abstract class GalaContract extends Contract {
 
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
+          if (nestedFailed) {
+            setSpanFailed(span, GalaChainResponse.isError(opResponse) ? opResponse.Message : undefined);
+          }
           await sandboxCtx.otel.end(nestedFailed);
 
           return opResponse;

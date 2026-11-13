@@ -183,6 +183,34 @@ export function recordTransactionSpanError(span: Span | undefined, err: unknown)
 }
 
 /**
+ * Reads the status already set on a span. The writable `Span` type does not
+ * expose it, so read it defensively from the SDK span implementation.
+ */
+function hasErrorStatus(span: Span): boolean {
+  const status = (span as { status?: { code?: SpanStatusCode } }).status;
+  return status?.code === SpanStatusCode.ERROR;
+}
+
+/**
+ * Marks a span as failed from an application response outcome (no thrown error).
+ * Used where a handler reports failure by returning an error response rather than
+ * throwing, so the span status matches the outcome.
+ */
+export function setSpanFailed(span: Span | undefined, message?: string): void {
+  if (!span) {
+    return;
+  }
+
+  try {
+    if (span.isRecording()) {
+      span.setStatus({ code: SpanStatusCode.ERROR, ...(message ? { message } : {}) });
+    }
+  } catch {
+    // Never fail a chaincode transaction because of telemetry.
+  }
+}
+
+/**
  * Runs `fn` with `span` as the active OTEL context so child spans nest under it.
  * Uses ROOT_CONTEXT as the base so a stale ambient span cannot become the parent.
  */
@@ -247,7 +275,8 @@ export function endChildSpan(span: Span | undefined, err?: unknown): void {
   try {
     if (err !== undefined) {
       recordTransactionSpanError(span, err);
-    } else if (span.isRecording()) {
+    } else if (span.isRecording() && !hasErrorStatus(span)) {
+      // Keep an error status already reported by the operation; do not downgrade to OK.
       span.setStatus({ code: SpanStatusCode.OK });
     }
 
@@ -330,8 +359,9 @@ export async function endTransactionSpan(span: Span | undefined, failed = false)
   }
 
   try {
-    if (!failed && span.isRecording()) {
-      span.setStatus({ code: SpanStatusCode.OK });
+    if (span.isRecording() && !hasErrorStatus(span)) {
+      // Set the status from the outcome; keep any error already recorded on the span.
+      span.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
     }
 
     span.end();

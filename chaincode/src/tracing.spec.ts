@@ -12,20 +12,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { DiagLogLevel, diag } from "@opentelemetry/api";
+import { DiagLogLevel, Span, SpanStatusCode, diag } from "@opentelemetry/api";
 
 import {
   _resetTracingForTests,
+  endChildSpan,
   endTransactionSpan,
   formatOtelStateKey,
   isTracingEnabled,
   recordTransactionSpanError,
   runInSpanContext,
+  setSpanFailed,
+  startChildSpan,
   startTransactionSpan,
   verifyOtelConnection,
   withSpan
 } from "./tracing";
 import { GalaChainContext } from "./types";
+
+function spanStatusCode(span: Span | undefined): SpanStatusCode | undefined {
+  return (span as unknown as { status?: { code?: SpanStatusCode } } | undefined)?.status?.code;
+}
+
+function spanStatusMessage(span: Span | undefined): string | undefined {
+  return (span as unknown as { status?: { message?: string } } | undefined)?.status?.message;
+}
 
 describe("tracing", () => {
   const previousEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
@@ -122,6 +133,63 @@ describe("tracing", () => {
     recordTransactionSpanError(span, new Error("boom"));
     await endTransactionSpan(span, true);
     expect(span?.isRecording()).toBe(false);
+  });
+
+  it("should set an error status when ending a failed transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Failed", undefined);
+
+    // When
+    await endTransactionSpan(span, true);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(span?.isRecording()).toBe(false);
+  });
+
+  it("should keep a recorded error when ending a failed transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Failed", undefined);
+    recordTransactionSpanError(span, new Error("boom"));
+
+    // When
+    await endTransactionSpan(span, true);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("boom");
+  });
+
+  it("should set OK when ending a successful transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Ok", undefined);
+
+    // When
+    await endTransactionSpan(span, false);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.OK);
+  });
+
+  it("should keep an error status reported on an operation and not downgrade it to OK", async () => {
+    // Given — an operation reports failure via status without throwing
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startChildSpan("batch.operation", {});
+    setSpanFailed(span, "op failed");
+
+    // When
+    endChildSpan(span);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("op failed");
   });
 
   it("should nest withSpan children under the active transaction span", async () => {
