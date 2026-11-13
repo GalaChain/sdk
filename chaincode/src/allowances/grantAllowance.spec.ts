@@ -41,7 +41,7 @@ import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError, NotATokenAuthorityError } from "../token/TokenError";
 import { inverseEpoch, inverseTime } from "../utils";
 import { DuplicateAllowanceError, DuplicateUserError, MintCapacityExceededError } from "./AllowanceError";
-import { grantAllowance } from "./grantAllowance";
+import { grantAllowance, putMintAllowanceRequestsOnChain, putMintAllowancesOnChain } from "./grantAllowance";
 
 describe("GrantAllowance", () => {
   it("should GrantAllowance", async () => {
@@ -978,6 +978,55 @@ describe("GrantAllowance", () => {
     expect(response).toEqual(GalaChainResponse.Success([allowance]));
 
     expect(getWrites()).toEqual(writesMap(allowance, mintAllowance, mintAllowanceRequest));
+  });
+
+  it("keeps mint allowance requests and grants distinct when a later call uses a changed known-supply baseline", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const { ctx, getWrites } = fixture(GalaChainTokenContract).callingUser(users.admin).savedState(nftClass);
+
+    const quantities = (quantity: BigNumber) => [{ user: users.testUser1.identityKey, quantity }];
+    const uses = new BigNumber("1");
+    const expires = 0;
+
+    // When
+    const firstRequests = await putMintAllowanceRequestsOnChain(
+      ctx,
+      { allowanceType: AllowanceType.Mint, quantities: quantities(new BigNumber("100")), uses, expires },
+      nftClass,
+      new BigNumber("0")
+    );
+    await putMintAllowancesOnChain(
+      ctx,
+      { mintAllowanceRequests: firstRequests },
+      nftClass,
+      new BigNumber("0")
+    );
+
+    // A later call observes a changed known-supply baseline for the same issuer/recipient
+    // in the same time bucket, instead of the one the first call used.
+    const secondRequests = await putMintAllowanceRequestsOnChain(
+      ctx,
+      { allowanceType: AllowanceType.Mint, quantities: quantities(new BigNumber("50")), uses, expires },
+      nftClass,
+      new BigNumber("100")
+    );
+    await putMintAllowancesOnChain(
+      ctx,
+      { mintAllowanceRequests: secondRequests },
+      nftClass,
+      new BigNumber("100")
+    );
+
+    // Then
+    await ctx.stub.flushWrites();
+    const grants = Object.entries(getWrites())
+      .filter(([key]) => key.startsWith(`\u0000${TokenMintAllowance.INDEX_KEY}\u0000`))
+      .map(([, value]) => ChainObject.deserialize(TokenMintAllowance, value));
+
+    expect(grants).toHaveLength(2);
+    expect(new Set(grants.map((g) => g.reqId)).size).toEqual(2);
+    expect(grants.reduce((sum, g) => sum.plus(g.quantity), new BigNumber("0")).toString()).toEqual("150");
   });
 
   it("counts mint allowance grants from two issuers to one user in the same transaction", async () => {

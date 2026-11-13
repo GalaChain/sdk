@@ -54,6 +54,7 @@ export class TokenMintAllowanceRequest extends RangedChainObject {
   @IsUserAlias()
   public grantedBy: UserAlias;
 
+  @ChainKey({ position: 7 })
   @IsNotEmpty()
   @BigNumberProperty()
   public totalKnownMintAllowancesCount: BigNumber;
