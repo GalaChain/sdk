@@ -151,12 +151,20 @@ export async function writeUsageAndCalculateFeeAmount(
     user
   ]);
 
-  const existingUseThreshold = await getObjectByKey(ctx, FeeThresholdUses, useThresholdChainKey).catch(
-    () => undefined
-  );
+  // Only a missing record is a legitimate first use. A read or parse failure is not proof of
+  // absence, so propagate it instead of overwriting existing usage with a fresh zero record.
+  const existingUseThreshold: FeeThresholdUses | ChainError = await getObjectByKey(
+    ctx,
+    FeeThresholdUses,
+    useThresholdChainKey
+  ).catch((e) => ChainError.from(e));
+
+  if (existingUseThreshold instanceof ChainError && existingUseThreshold.code !== ErrorCode.NOT_FOUND) {
+    throw existingUseThreshold;
+  }
 
   const userFeeThresholdUses =
-    existingUseThreshold ??
+    (existingUseThreshold instanceof FeeThresholdUses ? existingUseThreshold : undefined) ??
     plainToInstance(FeeThresholdUses, {
       feeCode,
       user,

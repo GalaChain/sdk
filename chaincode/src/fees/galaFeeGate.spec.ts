@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ChainObject,
   FeeAccelerationRateType,
   FeeChannelPaymentReceipt,
   FeeCodeDefinition,
@@ -670,6 +671,34 @@ describe("feeGate", () => {
     // Then
     expect(result).toEqual(undefined);
     expect(getWrites()).toEqual(writesMap(expectedUsageWrite));
+  });
+
+  it("should propagate a usage read failure instead of resetting usage to a first use", async () => {
+    // Given
+    const useThresholdChainKey = ChainObject.getCompositeKeyFromParts(FeeThresholdUses.INDEX_KEY, [
+      feeCode1,
+      users.testUser1.identityKey
+    ]);
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userPendingBalance)
+      // Store unparseable data under the usage key so the read fails with a non-absence error.
+      .savedKVState({ key: useThresholdChainKey, value: "not-a-valid-chain-object" });
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(Error);
+    expect(getWrites()).toEqual({});
   });
 
   it("should reject a negative fee acceleration rate", async () => {
