@@ -30,9 +30,13 @@ function copyBytes(value: Uint8Array): Uint8Array {
   return Buffer.from(value);
 }
 
-/** Copy a key/value map so each byte buffer is owned independently of its source. */
+/**
+ * Copy a key/value map so each byte buffer is owned independently of its source.
+ * The copy has a null prototype so raw state keys such as `constructor`, `toString`
+ * or `__proto__` are ordinary entries and `key in map` only sees stored keys.
+ */
 function copyBytesMap(map: Record<string, Uint8Array>): Record<string, Uint8Array> {
-  const copy: Record<string, Uint8Array> = {};
+  const copy: Record<string, Uint8Array> = Object.create(null);
   for (const key of Object.keys(map)) {
     copy[key] = copyBytes(map[key]);
   }
@@ -54,18 +58,21 @@ function copyBytesMap(map: Record<string, Uint8Array>): Record<string, Uint8Arra
  * changing the state without flushing. Leaving some methods not supported is intentional.
  */
 class StubCache {
-  private writes: Record<string, Uint8Array> = {};
+  // These key-indexed maps use a null prototype so that raw state keys such as
+  // `constructor`, `toString` or `__proto__` are stored and looked up as ordinary
+  // entries, and `key in map` never reports an inherited property as present.
+  private writes: Record<string, Uint8Array> = Object.create(null);
 
-  private reads: Record<string, Uint8Array> = {};
+  private reads: Record<string, Uint8Array> = Object.create(null);
 
   // Keys read from the ledger and the first value seen for each. Unlike `reads`, which is a
   // value cache evicted whenever the same key is written or deleted, this keeps every key the
   // execution depended on, so the reported read set stays complete even after later writes.
-  private readDependencies: Record<string, Uint8Array> = {};
+  private readDependencies: Record<string, Uint8Array> = Object.create(null);
 
-  private deletes: Record<string, true> = {};
+  private deletes: Record<string, true> = Object.create(null);
 
-  private invokeChaincodeCalls: Record<string, string[]> = {};
+  private invokeChaincodeCalls: Record<string, string[]> = Object.create(null);
 
   private isEntryInvocation: boolean | undefined = undefined;
 
@@ -402,7 +409,7 @@ class StubCache {
   }
 
   getDeletes(): Record<string, true> {
-    return { ...this.deletes };
+    return Object.assign(Object.create(null), this.deletes);
   }
 
   setReads(reads: Record<string, Uint8Array>): void {
@@ -418,7 +425,7 @@ class StubCache {
   }
 
   setDeletes(deletes: Record<string, true>): void {
-    this.deletes = { ...deletes };
+    this.deletes = Object.assign(Object.create(null), deletes);
   }
 }
 

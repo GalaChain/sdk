@@ -336,6 +336,34 @@ describe("buffer isolation", () => {
   });
 });
 
+describe("prototype-named state keys", () => {
+  it("should read a stored key named like an inherited property", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest({ constructor: "Willy Wonka" });
+
+    // When
+    const result = await gcStub.getCachedState("constructor");
+
+    // Then
+    expect(result).toEqual(Buffer.from("Willy Wonka"));
+    expect(internalStub.getState).toBeCalledWith("constructor");
+  });
+
+  it("should stage and flush a write to a key named __proto__", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    const value = Buffer.from("Willy Wonka");
+
+    // When
+    await gcStub.putState("__proto__", value);
+    await gcStub.flushWrites();
+
+    // Then
+    expect(gcStub.getWrites()["__proto__"]).toEqual(value);
+    expect(internalStub.putState).toBeCalledWith("__proto__", value);
+  });
+});
+
 describe("cached range queries", () => {
   const separator = ChainObject.MIN_UNICODE_RUNE_VALUE;
 
