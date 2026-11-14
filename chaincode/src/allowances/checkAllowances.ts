@@ -107,7 +107,11 @@ export interface CheckAllowancesResult {
  * 1. clean up and delete expired / fully used allowances
  * 2. Match the remaining allowances against the `TokenInstanceKey` and `AllowanceType`
  * 3. Sum up the total useable allowance quantity available
- * 4. Return both the remaining allowances and the total
+ * 4. Return both the matching allowances and the total
+ *
+ * Only the allowances matching the provided `TokenInstanceKey` and `AllowanceType`
+ * are returned as `remaining`, so the returned rows stay consistent with the
+ * summed total and cannot debit an unrelated token instance when consumed.
  *
  * @param ctx
  * @param applicableAllowances
@@ -125,9 +129,11 @@ export async function checkAllowances(
 ): Promise<CheckAllowancesResult> {
   let total: BigNumber = new BigNumber(0);
 
-  const remaining = await cleanAllowances(ctx, applicableAllowances, callingOnBehalf);
+  const cleaned = await cleanAllowances(ctx, applicableAllowances, callingOnBehalf);
 
-  remaining.forEach((allowance: TokenAllowance) => {
+  const remaining: TokenAllowance[] = [];
+
+  cleaned.forEach((allowance: TokenAllowance) => {
     // Check if the token instance matches
     // Check if the action matches
     // Check if allowance is expired
@@ -140,6 +146,10 @@ export async function checkAllowances(
       allowance.allowanceType === action &&
       !isAllowanceExpired(ctx, allowance)
     ) {
+      // Keep only the allowances applicable to the checked token / action so the
+      // returned rows stay consistent with the summed total.
+      remaining.push(allowance);
+
       // quantitySpent could be undefined
       const quantitySpent = allowance.quantitySpent ?? new BigNumber("0");
       total = total.plus(allowance.quantity).minus(quantitySpent);
