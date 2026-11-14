@@ -15,12 +15,14 @@
 import {
   Allocation,
   ChainObject,
+  FetchVestingTokenDto,
   TokenBalance,
   TokenClass,
   TokenClassKey,
   TokenInstance,
   TokenInstanceKey,
   UserAlias,
+  ValidationFailedError,
   VestingToken,
   VestingTokenInfo
 } from "@gala-chain/api";
@@ -62,12 +64,22 @@ export interface CreateVestingTokenParams {
 
 export interface FetchVestingTokenParams {
   tokenClass: TokenClassKey;
+  bookmark?: string | undefined;
+  limit?: number | undefined;
 }
 
 export async function fetchVestingToken(
   ctx: GalaChainContext,
   params: FetchVestingTokenParams
 ): Promise<VestingTokenInfo> {
+  if (params.limit !== undefined && params.limit > FetchVestingTokenDto.MAX_LIMIT) {
+    throw new ValidationFailedError(
+      `${FetchVestingTokenDto.MAX_LIMIT} is the maximum number of allocation balances ` +
+        `per page permitted by this contract method, received request for ${params.limit} results.`
+    );
+  }
+  const pageLimit = params.limit ?? FetchVestingTokenDto.DEFAULT_LIMIT;
+
   // Get the VestingToken object
   const vestingTokenKey = ChainObject.getCompositeKeyFromParts(VestingToken.INDEX_KEY, [
     params.tokenClass.collection,
@@ -81,9 +93,13 @@ export async function fetchVestingToken(
   vestingTokenInfo.vestingToken = vestingToken;
   vestingTokenInfo.allocationBalances = new Array<TokenBalance>();
 
-  // Loop through allocations and use them to fetch balances.
+  // A bookmark carries the index of the next allocation to read, so each call
+  // only fetches a bounded page of balances instead of the whole set.
   const allocationCount = vestingToken.allocations.length;
-  for (let i = 0; i < allocationCount; i++) {
+  const startIndex = parseBookmark(params.bookmark, allocationCount);
+  const endIndex = Math.min(startIndex + pageLimit, allocationCount);
+
+  for (let i = startIndex; i < endIndex; i++) {
     const allocation = vestingToken.allocations[i];
 
     const balanceKey = new TokenBalance({
@@ -99,7 +115,23 @@ export async function fetchVestingToken(
     vestingTokenInfo.allocationBalances.push(allocationBalance);
   }
 
+  // An empty bookmark signals that the final page has been returned.
+  vestingTokenInfo.bookmark = endIndex < allocationCount ? endIndex.toString() : "";
+
   return vestingTokenInfo;
+}
+
+function parseBookmark(bookmark: string | undefined, allocationCount: number): number {
+  if (bookmark === undefined || bookmark === "") {
+    return 0;
+  }
+
+  const index = Number(bookmark);
+  if (!Number.isInteger(index) || index < 0 || index >= allocationCount) {
+    throw new ValidationFailedError(`Invalid bookmark: ${bookmark}`);
+  }
+
+  return index;
 }
 
 export async function createVestingToken(

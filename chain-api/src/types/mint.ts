@@ -178,6 +178,9 @@ function EndNotBeforeStart(validationOptions?: ValidationOptions) {
   description: "Fetch MintRequest or MintAllowanceRequest objects off chain."
 })
 export class FetchMintRequestsDto extends ChainCallDTO {
+  public static DEFAULT_LIMIT = 1000;
+  public static MAX_LIMIT = 10000;
+
   @JSONSchema({
     description: "Token collection."
   })
@@ -218,6 +221,16 @@ export class FetchMintRequestsDto extends ChainCallDTO {
   @Min(0)
   @EndNotBeforeStart()
   endTimestamp: number;
+
+  @JSONSchema({
+    description:
+      "Maximum number of mint requests to return, counting from the most recent. " +
+      `Default: ${FetchMintRequestsDto.DEFAULT_LIMIT}. Max: ${FetchMintRequestsDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
 }
 
 @JSONSchema({

@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  Allocation,
   CreateTokenClassDto,
   CreateVestingTokenDto,
   FetchVestingTokenDto,
@@ -31,6 +32,8 @@ import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
+import { GalaChainContext } from "../types";
+import { fetchVestingToken } from "./vestingToken";
 
 describe("VestingToken", () => {
   const tokenClassKey = new TokenClassKey();
@@ -319,6 +322,83 @@ describe("VestingToken", () => {
 
     // Then
     expect(response).toEqual(transactionSuccess());
+  });
+
+  test("Fetch Vesting Token Info returns allocation balances one bounded page at a time", async () => {
+    // Given
+    const vestingTokenClassKey = new TokenClassKey();
+    vestingTokenClassKey.collection = randomize("TEST");
+    vestingTokenClassKey.category = "Unit";
+    vestingTokenClassKey.type = "none";
+    vestingTokenClassKey.additionalKey = "none";
+
+    const owners = [users.testUser1, users.testUser2, users.admin].map((u) => u.identityKey);
+
+    const vestingToken = new VestingToken();
+    vestingToken.collection = vestingTokenClassKey.collection;
+    vestingToken.category = "Unit";
+    vestingToken.type = "none";
+    vestingToken.additionalKey = "none";
+    vestingToken.startDate = 123;
+    vestingToken.vestingName = "SuperTokenTGE";
+    vestingToken.allocations = owners.map((owner, i) =>
+      plainToInstance(Allocation, {
+        name: `allocation${i + 1}`,
+        owner,
+        quantity: new BigNumber(100),
+        cliff: 0,
+        vestingDays: 1
+      })
+    );
+
+    const balances = owners.map(
+      (owner) =>
+        new TokenBalance({
+          collection: vestingTokenClassKey.collection,
+          category: "Unit",
+          type: "none",
+          additionalKey: "none",
+          owner
+        })
+    );
+
+    const { ctx } = fixture(GalaChainTokenContract).savedState(vestingToken, ...balances);
+
+    // When
+    const firstPage = await fetchVestingToken(ctx as GalaChainContext, {
+      tokenClass: vestingTokenClassKey,
+      limit: 2
+    });
+    const secondPage = await fetchVestingToken(ctx as GalaChainContext, {
+      tokenClass: vestingTokenClassKey,
+      limit: 2,
+      bookmark: firstPage.bookmark
+    });
+
+    // Then
+    expect(firstPage.allocationBalances.map((b) => b.owner)).toEqual([owners[0], owners[1]]);
+    expect(firstPage.bookmark).toEqual("2");
+    expect(secondPage.allocationBalances.map((b) => b.owner)).toEqual([owners[2]]);
+    expect(secondPage.bookmark).toEqual("");
+  });
+
+  test("Fetch Vesting Token Info rejects a limit above the permitted maximum", async () => {
+    // Given
+    const vestingTokenClassKey = new TokenClassKey();
+    vestingTokenClassKey.collection = randomize("TEST");
+    vestingTokenClassKey.category = "Unit";
+    vestingTokenClassKey.type = "none";
+    vestingTokenClassKey.additionalKey = "none";
+
+    const { ctx } = fixture(GalaChainTokenContract);
+
+    // When & Then
+    await expect(
+      fetchVestingToken(ctx as GalaChainContext, {
+        tokenClass: vestingTokenClassKey,
+        limit: FetchVestingTokenDto.MAX_LIMIT + 1
+      })
+    ).rejects.toThrow(`${FetchVestingTokenDto.MAX_LIMIT} is the maximum number of allocation balances`);
   });
 });
 

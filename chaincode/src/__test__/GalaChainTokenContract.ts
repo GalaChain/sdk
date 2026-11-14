@@ -462,7 +462,13 @@ export default class GalaChainTokenContract extends GalaContract {
       additionalKey: dto.additionalKey
     });
 
-    return mintRequestsByTimeRange(ctx, mintRequestsClassKey, dto.startTimestamp, dto.endTimestamp);
+    return mintRequestsByTimeRange(
+      ctx,
+      mintRequestsClassKey,
+      dto.startTimestamp,
+      dto.endTimestamp,
+      dto.limit
+    );
   }
 
   /**
@@ -883,7 +889,9 @@ export default class GalaChainTokenContract extends GalaContract {
     dto: FetchVestingTokenDto
   ): Promise<VestingTokenInfo> {
     return fetchVestingToken(ctx, {
-      tokenClass: dto.tokenClasses
+      tokenClass: dto.tokenClasses,
+      bookmark: dto.bookmark,
+      limit: dto.limit
     });
   }
 }

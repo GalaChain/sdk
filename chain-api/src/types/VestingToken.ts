@@ -21,6 +21,7 @@ import {
   IsDefined,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Min,
   ValidateNested
@@ -116,18 +117,47 @@ export class VestingTokenInfo {
   @Type(() => TokenBalance)
   @ArrayNotEmpty()
   allocationBalances: Array<TokenBalance>;
+
+  @JSONSchema({
+    description:
+      "Bookmark to pass to the next query to fetch the following page of allocation balances. " +
+      "Empty when the final page has been returned."
+  })
+  @IsString()
+  bookmark: string;
 }
 
 @JSONSchema({
   description: "Fetch vesting info including balances of allocations"
 })
 export class FetchVestingTokenDto extends ChainCallDTO {
+  public static DEFAULT_LIMIT = 1000;
+  public static MAX_LIMIT = 10000;
+
   @JSONSchema({
     description: "The Vested Token Class to be Fetched."
   })
   @ValidateNested()
   @Type(() => TokenClassKey)
   tokenClasses: TokenClassKey;
+
+  @JSONSchema({
+    description:
+      "Bookmark for paginated allocation balances. Omit or provide the empty string for the first page."
+  })
+  @IsOptional()
+  @IsString()
+  bookmark?: string;
+
+  @JSONSchema({
+    description:
+      "Page size used to limit the allocation balances returned. " +
+      `Default: ${FetchVestingTokenDto.DEFAULT_LIMIT}. Max: ${FetchVestingTokenDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
 }
 
 @JSONSchema({
