@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, ForbiddenError, UnauthorizedError, UserRole } from "@gala-chain/api";
+import { ChainCallDTO, ForbiddenError, RuntimeError, UnauthorizedError, UserRole } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
 
@@ -43,7 +43,24 @@ export class ChaincodeNotAllowedError extends ForbiddenError {
   }
 }
 
-export const useRoleBasedAuth = process.env.USE_RBAC === "true";
+// Parse the role-based access flag strictly so a malformed value fails on load
+// instead of silently selecting organization-based authorization. Peers that
+// read a different value would otherwise authorize the same proposal differently.
+export function parseUseRoleBasedAuth(): boolean {
+  const value = process.env.USE_RBAC?.trim();
+  if (value === undefined || value === "" || value === "false") {
+    return false;
+  }
+  if (value === "true") {
+    return true;
+  }
+  throw new RuntimeError(
+    `Unsupported USE_RBAC value ${value}. Expected true or false, or leave it unset to disable role-based access.`,
+    { useRbac: value }
+  );
+}
+
+export const useRoleBasedAuth = parseUseRoleBasedAuth();
 
 export const curatorOrgMsp = process.env.CURATOR_ORG_MSP?.trim() ?? "CuratorOrg";
 
