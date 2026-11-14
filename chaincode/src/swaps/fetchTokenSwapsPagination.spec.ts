@@ -116,6 +116,71 @@ describe("swap pagination cursor property", () => {
     expect(response).not.toHaveProperty("nextPageBookMark");
   });
 
+  it("deduplicates swapRequestId within a single page of offered-instance rows", async () => {
+    // Given - one swap offers two legs of the same class, producing two index rows on one page
+    const swap = swapOfferingCurrency(1_000);
+    const instanceKey = currency.tokenInstanceKey();
+    const leg1 = plainToInstance(TokenSwapRequestInstanceOffered, {
+      ...instanceKey,
+      instance: "0",
+      swapRequestId: swap.swapRequestId
+    });
+    const leg2 = plainToInstance(TokenSwapRequestInstanceOffered, {
+      ...instanceKey,
+      instance: "1",
+      swapRequestId: swap.swapRequestId
+    });
+    const { ctx } = fixture(GalaChainTokenContract).savedState(currency.tokenClass(), nft.tokenClass(), swap);
+    jest
+      .spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination")
+      .mockReturnValue(pagedResponse([leg1, leg2], "") as never);
+
+    // When
+    const response = await fetchTokenSwapsByInstanceOffered(ctx, {
+      collection: instanceKey.collection,
+      category: instanceKey.category,
+      type: instanceKey.type,
+      additionalKey: instanceKey.additionalKey,
+      limit: 10
+    });
+
+    // Then - the two rows collapse to a single swap result
+    expect(response.results).toHaveLength(1);
+    expect(response.results[0].swapRequestId).toEqual(swap.swapRequestId);
+  });
+
+  it("returns the same swap on consecutive pages when its legs straddle a page boundary", async () => {
+    // Given - the same swap is indexed under separate pages, so each page carries one of its legs
+    const swap = swapOfferingCurrency(1_000);
+    const instanceKey = currency.tokenInstanceKey();
+    const makeLeg = (instance: string) =>
+      plainToInstance(TokenSwapRequestInstanceOffered, {
+        ...instanceKey,
+        instance,
+        swapRequestId: swap.swapRequestId
+      });
+    const { ctx } = fixture(GalaChainTokenContract).savedState(currency.tokenClass(), nft.tokenClass(), swap);
+    const spy = jest.spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination");
+
+    const query = {
+      collection: instanceKey.collection,
+      category: instanceKey.category,
+      type: instanceKey.type,
+      additionalKey: instanceKey.additionalKey,
+      limit: 1
+    };
+
+    // When - two pages are read in sequence
+    spy.mockReturnValueOnce(pagedResponse([makeLeg("0")], "page-2-cursor") as never);
+    const page1 = await fetchTokenSwapsByInstanceOffered(ctx, query);
+    spy.mockReturnValueOnce(pagedResponse([makeLeg("1")], "") as never);
+    const page2 = await fetchTokenSwapsByInstanceOffered(ctx, { ...query, bookmark: page1.nextPageBookmark });
+
+    // Then - the swap appears on both pages, so callers must deduplicate across pages by swapRequestId
+    expect(page1.results.map((r) => r.swapRequestId)).toEqual([swap.swapRequestId]);
+    expect(page2.results.map((r) => r.swapRequestId)).toEqual([swap.swapRequestId]);
+  });
+
   it("returns the continuation cursor on the declared property for swaps offered by a user", async () => {
     // Given - an offered-by-user query reports that more results remain
     const swap = swapOfferingCurrency(1_000);
