@@ -30,6 +30,41 @@ import { instanceToPlain } from "class-transformer";
 import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
 
+/**
+ * A deferred request is accepted in one transaction and applied in a later one.
+ * The two phases have different, intentional semantics; callers and handler
+ * authors must not assume the application phase repeats the admission checks.
+ *
+ * Admission (the decorated Request* method that calls {@link saveRequest}):
+ *  - Runs the full submit pipeline for that method: signature verification, role
+ *    and org checks, DTO validation and transformation, uniqueKey replay
+ *    protection, and any business-method hooks declared on the method.
+ *  - Records durable accepted intent. The authorization proven here is the only
+ *    authorization the request carries; it is not re-evaluated at application.
+ *  - The submit DTO's signature expiry bounds submission, not completion. It is
+ *    not persisted and is not re-checked when the request is applied.
+ *
+ * Application ({@link applySavedRequests} / {@link applySavedRequest}):
+ *  - Invokes the raw handler registered for requestMethodKey with the stored
+ *    params. DTO validation, transformation, and business-method hooks are not
+ *    re-run, so each handler must perform its own current balance, allowance,
+ *    and state checks.
+ *  - Reconstructs the original caller with a synthetic SUBMIT role rather than
+ *    the caller's current profile, signer set, or quorum. The Fabric
+ *    organization and proposal identity remain those of the applier, not the
+ *    requester.
+ *  - Applies no handler-version binding and no maximum request age beyond the
+ *    minimum delay; a request stays eligible until it is applied.
+ *
+ * Failure, ordering, and recovery:
+ *  - A row that fails or cannot be parsed is removed and reported as a per-row
+ *    error; there is no automatic retry. A failure that follows an external
+ *    chaincode call instead fails the whole transaction, because it cannot be
+ *    rolled back locally.
+ *  - Rows are swept in stored-key order (time, then method key and transaction
+ *    id) and each is applied at most once per transaction. This is not a FIFO
+ *    guarantee across requests queued at the same time.
+ */
 export const REQUEST_QUEUE_INDEX_KEY = "GCRQ";
 
 /** Default minimum age (ms) before a queued request may be applied. */
@@ -67,6 +102,11 @@ export interface SavedRequest {
   uniqueKey?: string;
 }
 
+/**
+ * Records accepted intent for a request admitted through a decorated Request*
+ * method. See the file overview for how admission and application semantics
+ * differ; the authorization proven at admission is not re-checked at application.
+ */
 export async function saveRequest(
   ctx: GalaChainContext,
   contractName: string,
@@ -153,6 +193,13 @@ export async function hasPendingApplyRequests(
   return false;
 }
 
+/**
+ * Applies eligible queued requests by invoking their raw handlers. See the file
+ * overview for the application-time semantics: handlers run under a synthetic
+ * SUBMIT caller with the applier's Fabric identity, without re-running DTO
+ * validation or business-method hooks, and each handler must perform its own
+ * current-state checks.
+ */
 export async function applySavedRequests(
   ctx: GalaChainContext,
   contractName: string,
