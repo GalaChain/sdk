@@ -26,7 +26,7 @@ import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
 import { objectExists, putChainObject } from "../utils";
-import { InvalidDecimalError, NftDecimalError } from "./TokenError";
+import { FractionalNftBoundError, InvalidDecimalError, NftDecimalError } from "./TokenError";
 import { TokenAlreadyExistsError } from "./TokenError";
 
 export interface CreateTokenClassParams {
@@ -56,6 +56,18 @@ export async function createTokenClass(
 ): Promise<TokenClassKey> {
   if (params.isNonFungible && params.decimals !== 0) {
     throw new NftDecimalError(params.decimals);
+  }
+
+  // NFT supply and capacity bounds count whole tokens; zero and Infinity stay unlimited.
+  if (params.isNonFungible) {
+    for (const [field, quantity] of [
+      ["maxSupply", params.maxSupply],
+      ["maxCapacity", params.maxCapacity]
+    ] as const) {
+      if (quantity.isFinite() && !quantity.isInteger()) {
+        throw new FractionalNftBoundError(field, quantity);
+      }
+    }
   }
 
   for (const quantity of [params.totalMintAllowance, params.totalSupply, params.totalBurned]) {

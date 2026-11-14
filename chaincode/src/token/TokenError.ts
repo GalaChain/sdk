@@ -60,3 +60,12 @@ export class InvalidDecimalError extends ValidationFailedError {
     super(`Quantity: ${quantity} has more than ${decimals} decimal places.`, { quantity, decimals });
   }
 }
+
+export class FractionalNftBoundError extends ValidationFailedError {
+  constructor(field: string, quantity: BigNumber) {
+    super(`Token class ${field} for an NFT must be a whole number (got ${quantity.toFixed()}).`, {
+      field,
+      quantity
+    });
+  }
+}

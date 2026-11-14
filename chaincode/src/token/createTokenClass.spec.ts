@@ -216,6 +216,78 @@ it("should reject an initial totalSupply with more decimal places than the class
 });
 
 it.each([
+  ["maxSupply", new BigNumber("0.5"), new BigNumber("Infinity")],
+  ["maxCapacity", new BigNumber("10"), new BigNumber("0.5")]
+])("should reject a fractional NFT %s bound", async (field, maxSupply, maxCapacity) => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity,
+    maxSupply,
+    name: "TESTNFT",
+    description: "A mock NFT for automated tests.",
+    decimals: 0,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTNFT",
+    isNonFungible: true,
+    authorities: [users.admin.identityKey]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    expect.objectContaining({
+      Status: 0,
+      Message: expect.stringContaining(`Token class ${field} for an NFT must be a whole number`)
+    })
+  );
+  expect(getWrites()).toEqual({});
+});
+
+it("should allow zero and Infinity NFT supply and capacity bounds", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("0"),
+    maxSupply: new BigNumber("Infinity"),
+    name: "TESTNFT",
+    description: "A mock NFT for automated tests.",
+    decimals: 0,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTNFT",
+    isNonFungible: true,
+    authorities: [users.admin.identityKey]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(GalaChainResponse.Success(tokenClassKey));
+  expect(getWrites()).not.toEqual({});
+});
+
+it.each([
   ["at the start of", "$Currency", "Success"],
   ["inside", "Curr$ency", "Error"]
 ])("should handle $ %s a token class key field", async (_where, category, outcome) => {
