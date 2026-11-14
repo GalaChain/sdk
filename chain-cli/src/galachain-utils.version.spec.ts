@@ -39,6 +39,12 @@ describe("isNewerVersion", () => {
     expect(isNewerVersion("3.10.0-beta.1", "3.10.0-beta")).toBe(true);
     expect(isNewerVersion("3.10.0-alpha", "3.10.0-1")).toBe(true);
   });
+
+  it("orders large numeric prerelease identifiers without losing precision", () => {
+    // When & Then
+    expect(isNewerVersion("3.4.0-beta.9007199254740993", "3.4.0-beta.9007199254740992")).toBe(true);
+    expect(isNewerVersion("3.4.0-beta.9007199254740992", "3.4.0-beta.9007199254740993")).toBe(false);
+  });
 });
 
 describe("checkCliVersion", () => {

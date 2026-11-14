@@ -512,13 +512,25 @@ function comparePrereleaseIdentifiers(a: string, b: string): number {
   const aNumeric = /^\d+$/.test(a);
   const bNumeric = /^\d+$/.test(b);
   if (aNumeric && bNumeric) {
-    return Math.sign(parseInt(a, 10) - parseInt(b, 10));
+    return compareNumericIdentifiers(a, b);
   }
   if (aNumeric !== bNumeric) {
     // numeric identifiers are lower than alphanumeric ones
     return aNumeric ? -1 : 1;
   }
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Compares digit-only identifiers without converting them to Number, so identifiers
+// above Number.MAX_SAFE_INTEGER keep their precision. A longer identifier (after
+// stripping leading zeros) is numerically greater; equal-length identifiers compare lexically.
+function compareNumericIdentifiers(a: string, b: string): number {
+  const aTrimmed = a.replace(/^0+(?=\d)/, "");
+  const bTrimmed = b.replace(/^0+(?=\d)/, "");
+  if (aTrimmed.length !== bTrimmed.length) {
+    return Math.sign(aTrimmed.length - bTrimmed.length);
+  }
+  return aTrimmed < bTrimmed ? -1 : aTrimmed > bTrimmed ? 1 : 0;
 }
 
 function parseVersion(version: string): { release: number[]; prerelease: string[] } {
