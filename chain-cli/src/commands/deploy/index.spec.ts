@@ -180,6 +180,27 @@ describe("Deploy Command", () => {
     expect(stdOut.join("\n")).not.toContain("Deployment successful!");
   });
 
+  it("fails when the deployed chaincode is not the selected chaincode", async () => {
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      mockedAxios.get = jest.fn().mockResolvedValue({
+        data: {
+          ...axiosGetResponse.data,
+          status: "CC_DEPLOYED",
+          operationId: body.operationId,
+          imageDigest: consts.imageDigest,
+          chaincode: "gc-0000000000000000000000000000000000000000"
+        }
+      });
+      return Promise.resolve(axiosPostResponse);
+    });
+
+    await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
+      "Deployment did not report the signed image digest."
+    );
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    expect(stdOut.join("\n")).not.toContain("Deployment successful!");
+  });
+
   it("fails before sending when the image has no registry digest", async () => {
     const saved = dockerInspectResponse[0].RepoDigests;
     dockerInspectResponse[0].RepoDigests = [];

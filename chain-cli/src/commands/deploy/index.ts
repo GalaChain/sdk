@@ -188,6 +188,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
       });
       const matchesRequest =
         chainCodeInfo.operationId === operationId &&
+        chainCodeInfo.chaincode === chaincodeName &&
         chainCodeInfo.imageName === imageTag &&
         chainCodeInfo.imageDigest === imageDigest;
 
