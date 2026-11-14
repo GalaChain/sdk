@@ -232,6 +232,32 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
   });
 
+  it("validation should reject a raw Number instead of rounding it on serialization", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    // eslint-disable-next-line @typescript-eslint/no-loss-of-precision -- precision loss is what this test verifies
+    dto.amount = 9007199254740993 as unknown as BigNumber;
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          IsBigNumber: expect.any(String)
+        })
+      })
+    ]);
+    // the raw Number is left unconverted rather than being silently serialized by Number.toFixed()
+    expect(serialize(dto)).toBe(`{"amount":9007199254740992}`);
+  });
+
   it("does not expand a huge exponent in the validation message", async () => {
     class MockMintTokenDto extends ChainCallDTO {
       @BigNumberProperty()

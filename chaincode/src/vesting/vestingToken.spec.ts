@@ -133,7 +133,7 @@ describe("VestingToken", () => {
               expires:
                 vestingTokenDto.startDate +
                 1000 * 24 * 60 * 60 * (allocation1.cliff + allocation1.vestingDays),
-              instanceId: 0,
+              instanceId: new BigNumber(0),
               lockAuthority: users.admin.identityKey,
               name: "SuperTokenTGE-allocation1",
               quantity: allocation1.quantity,
@@ -153,7 +153,7 @@ describe("VestingToken", () => {
               expires:
                 vestingTokenDto.startDate +
                 1000 * 24 * 60 * 60 * (allocation2.cliff + allocation2.vestingDays),
-              instanceId: 0,
+              instanceId: new BigNumber(0),
               lockAuthority: users.admin.identityKey,
               name: "SuperTokenTGE-allocation2",
               quantity: allocation2.quantity,
@@ -173,7 +173,7 @@ describe("VestingToken", () => {
               expires:
                 vestingTokenDto.startDate +
                 1000 * 24 * 60 * 60 * (allocation3.cliff + allocation3.vestingDays),
-              instanceId: 0,
+              instanceId: new BigNumber(0),
               lockAuthority: users.admin.identityKey,
               name: "SuperTokenTGE-allocation3",
               quantity: allocation3.quantity,
@@ -268,7 +268,7 @@ describe("VestingToken", () => {
               created: ctx.txUnixTime,
               createdBy: users.testUser1.identityKey,
               expires: vestingTokenDto.startDate + 1000 * 24 * 60 * 60 * 10,
-              instanceId: 0,
+              instanceId: new BigNumber(0),
               lockAuthority: users.admin.identityKey,
               name: "SuperTokenTGE-allocation1",
               quantity: new BigNumber(1000),

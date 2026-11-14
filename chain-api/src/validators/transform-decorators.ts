@@ -78,7 +78,10 @@ export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
     toClassOnly: true
   });
 
-  const to = Transform(({ value }) => value.toFixed(), {
+  // Only convert a value that is already a BigNumber, so a raw Number (whose toFixed()
+  // rounds fractional values without a precision argument) is kept as-is and fails
+  // validation instead of being silently serialized as a different value.
+  const to = Transform(({ value }) => (BigNumber.isBigNumber(value) ? value.toFixed() : value), {
     toPlainOnly: true
   });
 
