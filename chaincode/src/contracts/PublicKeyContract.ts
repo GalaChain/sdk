@@ -200,7 +200,9 @@ export class PublicKeyContract extends GalaContract {
   @Evaluate({
     in: ChainCallDTO,
     description:
-      "Verifies signature of the DTO signed with caller's private key to be verified with user's public key saved on chain."
+      "Verifies that the DTO carries a valid signature and authenticates the signer. A valid signature " +
+      "does not require or prove on-chain registration, because a recoverable signature is accepted for " +
+      "an unregistered key. Check registration separately when that guarantee is needed."
   })
   public async VerifySignature(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

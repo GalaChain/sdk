@@ -794,6 +794,21 @@ describe("VerifySignature", () => {
     // Then
     expect(response).toEqual(transactionErrorKey("PK_INVALID_SIGNATURE"));
   });
+
+  it("should verify signature of an unregistered key (success does not prove registration)", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const unregistered = await createEthUser();
+    const signedDto = createSignedDto(new ChainCallDTO().withOperation(operation), unregistered.privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:VerifySignature", signedDto);
+    const publicKeyResponse = await getPublicKey(chaincode, asValidUserRef(unregistered.alias));
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(publicKeyResponse).toEqual(transactionErrorKey("PK_NOT_FOUND"));
+  });
 });
 
 describe("GetMyProfile", () => {
