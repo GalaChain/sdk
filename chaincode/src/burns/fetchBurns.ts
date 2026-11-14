@@ -12,13 +12,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, RangedChainObject, TokenBurn, TokenBurnCounter } from "@gala-chain/api";
+import {
+  ChainObject,
+  FetchBurnsDto,
+  RangedChainObject,
+  TokenBurn,
+  TokenBurnCounter,
+  ValidationFailedError
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
-  getObjectsByPartialCompositeKey,
+  getObjectsByPartialCompositeKeyWithPagination,
   inverseKeyLength,
   inverseTime,
   lookbackTimeOffset,
@@ -34,6 +41,7 @@ export interface FetchBurnParams {
   instance?: string;
   created?: number;
   burnedBy: string;
+  limit?: number;
 }
 
 /**
@@ -44,8 +52,10 @@ export interface FetchBurnParams {
  *
  * Results will be sorted by ascending creation date (oldest first).
  *
- * Non-paginated. Broad queries with many results could exceed the
- * configured maximum and throw an error. Refer to the
+ * Reads at most `limit` entries (counting from the oldest), so a broad query
+ * never materializes the entire matching history in a single call. The limit
+ * defaults to `FetchBurnsDto.DEFAULT_LIMIT` and may not exceed
+ * `FetchBurnsDto.MAX_LIMIT`. Refer to the
  * `TokenBurn` class definition, and use `@ChainKeys` of
  * increasing specificity to limit queries.
  *
@@ -59,6 +69,14 @@ export interface FetchBurnParams {
  * @returns
  */
 export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): Promise<TokenBurn[]> {
+  if (data.limit !== undefined && data.limit > FetchBurnsDto.MAX_LIMIT) {
+    throw new ValidationFailedError(
+      `${FetchBurnsDto.MAX_LIMIT} is the maximum number of results ` +
+        `per page permitted by this contract method, received request for ${data.limit} results.`
+    );
+  }
+  const pageLimit = data.limit ?? FetchBurnsDto.DEFAULT_LIMIT;
+
   // Resolve the owner reference the same way the burn writer does, so queries by
   // an equivalent reference form select the same history that was written.
   const burnedBy = await resolveUserAlias(ctx, data.burnedBy);
@@ -73,10 +91,18 @@ export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): 
     data.created?.toString()
   );
 
-  let results = await getObjectsByPartialCompositeKey(ctx, TokenBurn.INDEX_KEY, queryParams, TokenBurn);
+  // Read a bounded page so a broad query never materializes the entire history.
+  const { results } = await getObjectsByPartialCompositeKeyWithPagination(
+    ctx,
+    TokenBurn.INDEX_KEY,
+    queryParams,
+    TokenBurn,
+    undefined,
+    pageLimit
+  );
 
   // Sort the items ascending by date
-  results = results.sort((a: TokenBurn, b: TokenBurn): number => (a.created < b.created ? -1 : 1));
+  results.sort((a: TokenBurn, b: TokenBurn): number => (a.created < b.created ? -1 : 1));
 
   return results;
 }

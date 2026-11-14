@@ -42,6 +42,9 @@ import { BatchMintTokenDto } from "./mint";
   description: "Contains parameters for fetching burns."
 })
 export class FetchBurnsDto extends ChainCallDTO {
+  public static DEFAULT_LIMIT = 1000;
+  public static MAX_LIMIT = 10000;
+
   @JSONSchema({
     description: "The user who burned the token."
   })
@@ -119,6 +122,16 @@ export class FetchBurnsDto extends ChainCallDTO {
   @IsInt()
   @IsOptional()
   public created?: number;
+
+  @JSONSchema({
+    description:
+      "Maximum number of burns to return, counting from the oldest. " +
+      `Default: ${FetchBurnsDto.DEFAULT_LIMIT}. Max: ${FetchBurnsDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
 }
 
 @JSONSchema({

@@ -27,8 +27,24 @@ import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { nft } from "../testdata/index";
+import { GalaChainContext } from "../types";
 import { inverseTime, lookbackTimeOffset, lookbackTxCount } from "../utils";
-import { fetchKnownBurnCount } from "./fetchBurns";
+import { fetchBurns, fetchKnownBurnCount } from "./fetchBurns";
+
+// Emulates a Fabric paginated query returning a single bounded page of records.
+function pagedResponse(records: TokenBurn[]) {
+  const kvs = records.map((record) => ({ key: "k", value: Buffer.from(record.serialize()) }));
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const kv of kvs) {
+        yield kv;
+      }
+    },
+    then(resolve: (value: { metadata: { bookmark: string; fetchedRecordsCount: number } }) => void) {
+      resolve({ metadata: { bookmark: "", fetchedRecordsCount: kvs.length } });
+    }
+  };
+}
 
 describe("FetchBurns", () => {
   it("should FetchBurns", async () => {
@@ -79,6 +95,54 @@ describe("FetchBurns", () => {
     // Then
     expect(response).toEqual(GalaChainResponse.Success([nftTokenBurn]));
     expect(getWrites()).toEqual({});
+  });
+
+  it("should request a bounded page rather than the entire history", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1);
+    const burns = await Promise.all(
+      [20000, 10000].map((created) => createValidChainObject(TokenBurn, { ...nft.tokenBurn(), created }))
+    );
+    const spy = jest
+      .spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination")
+      .mockReturnValue(pagedResponse(burns) as never);
+
+    // When
+    const results = await fetchBurns(ctx as GalaChainContext, {
+      burnedBy: users.testUser1.identityKey,
+      limit: 2
+    });
+
+    // Then
+    expect(spy.mock.calls[0][2]).toEqual(2);
+    expect(results.map((b) => b.created)).toEqual([10000, 20000]);
+  });
+
+  it("should apply the default limit when none is provided", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1);
+    const spy = jest
+      .spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination")
+      .mockReturnValue(pagedResponse([]) as never);
+
+    // When
+    await fetchBurns(ctx as GalaChainContext, { burnedBy: users.testUser1.identityKey });
+
+    // Then
+    expect(spy.mock.calls[0][2]).toEqual(FetchBurnsDto.DEFAULT_LIMIT);
+  });
+
+  it("should reject a limit above the permitted maximum", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1);
+
+    // When & Then
+    await expect(
+      fetchBurns(ctx as GalaChainContext, {
+        burnedBy: users.testUser1.identityKey,
+        limit: FetchBurnsDto.MAX_LIMIT + 1
+      })
+    ).rejects.toThrow(`${FetchBurnsDto.MAX_LIMIT} is the maximum number of results`);
   });
 });
 
