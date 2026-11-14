@@ -32,9 +32,17 @@ export function IsWholeNumber(property: string, validationOptions?: ValidationOp
         validate(value: Record<string, unknown>, args: ValidationArguments) {
           const [relatedPropertyName] = args.constraints;
           const relatedValue = args.object[relatedPropertyName];
+
+          if (
+            typeof relatedValue !== "number" &&
+            (typeof relatedValue !== "string" || relatedValue.trim() === "")
+          ) {
+            return false;
+          }
+
           const num = Number(relatedValue);
 
-          return num - Math.floor(num) === 0;
+          return Number.isFinite(num) && num - Math.floor(num) === 0;
         }
       }
     });

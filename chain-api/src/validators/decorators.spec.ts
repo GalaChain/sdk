@@ -15,7 +15,7 @@
 import { ArrayNotEmpty, IsOptional } from "class-validator";
 
 import { ChainCallDTO } from "../types";
-import { ArrayUniqueObjects, IsBoundedObject } from "./decorators";
+import { ArrayUniqueObjects, IsBoundedObject, IsWholeNumber } from "./decorators";
 
 describe("ArrayUniqueObject", () => {
   it("validation should give errors when two users have the same id", async () => {
@@ -86,6 +86,58 @@ describe("ArrayUniqueObject", () => {
 
     // Then
     expect(output.length).toEqual(0);
+  });
+});
+
+describe("IsWholeNumber", () => {
+  class MockDto extends ChainCallDTO {
+    @IsOptional()
+    related: unknown;
+
+    @(IsWholeNumber("related") as PropertyDecorator)
+    @IsOptional()
+    value?: unknown;
+  }
+
+  it.each([
+    ["a number", 5],
+    ["a whole numeric string", "5"]
+  ])("should pass when the related property is %s", async (_label, related) => {
+    // Given
+    const dto = new MockDto();
+    dto.value = 1;
+    dto.related = related;
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output.length).toEqual(0);
+  });
+
+  it.each([
+    ["a boolean", true],
+    ["null", null],
+    ["empty text", ""],
+    ["a one-element array", [5]],
+    ["a non-integer numeric string", "5.5"]
+  ])("should reject when the related property is %s", async (_label, related) => {
+    // Given
+    const dto = new MockDto();
+    dto.value = 1;
+    dto.related = related;
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          isWholeNumber: expect.any(String)
+        })
+      })
+    ]);
   });
 });
 
