@@ -239,7 +239,7 @@ export async function applySavedRequests(
       // error so one malformed row does not abort the sweep and block later eligible requests.
       await ctx.stub.deleteState(requestKey);
       ctx.logger.warn(`Removed malformed queued request ${requestKey}: ${(error as Error).message}`);
-      responses.push({ result: GalaChainResponse.Error(error as Error) });
+      responses.push({ requestKey, result: GalaChainResponse.Error(error as Error) });
       continue;
     }
 
@@ -273,7 +273,12 @@ export async function applySavedRequests(
     }
 
     await ctx.stub.deleteState(requestKey);
-    responses.push({ uniqueKey: request.uniqueKey, result: response });
+    responses.push({
+      requestKey,
+      callingUser: request.callingUser,
+      uniqueKey: request.uniqueKey,
+      result: response
+    });
   }
 
   return responses;

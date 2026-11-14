@@ -524,6 +524,20 @@ export class ApplyRequestsDto extends SubmitCallDTO {
 /** One item in ApplyRequests Data: the queued operation and its handler result. */
 export class AppliedRequest<T = unknown> {
   @JSONSchema({
+    description: "Full queue key of the applied request, unique across callers and requests."
+  })
+  @IsNotEmpty()
+  @IsString()
+  requestKey: string;
+
+  @JSONSchema({
+    description: "Caller who queued this request. Absent when the queued row could not be parsed."
+  })
+  @IsOptional()
+  @IsUserAlias()
+  callingUser?: UserAlias;
+
+  @JSONSchema({
     description: "uniqueKey from the original Request* DTO that queued this operation."
   })
   @IsOptional()

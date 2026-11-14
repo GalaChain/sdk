@@ -67,6 +67,8 @@ describe("ApplyRequests uniqueKey", () => {
     expect(applyResponse).toEqual(
       transactionSuccess([
         {
+          requestKey: expect.any(String),
+          callingUser: "client|admin",
           uniqueKey: "request-uk-1",
           result: {
             Status: GalaChainResponseType.Success,
@@ -211,6 +213,8 @@ describe("applySavedRequests repeated sweeps", () => {
     // Then
     expect(first).toHaveLength(1);
     expect(first[0].uniqueKey).toEqual("request-uk-1");
+    expect(first[0].callingUser).toEqual(users.testUser1.identityKey);
+    expect(first[0].requestKey).toEqual(expect.any(String));
     expect(second).toHaveLength(0);
     expect(applyCount).toEqual(1);
   });
@@ -258,7 +262,10 @@ describe("applySavedRequests repeated sweeps", () => {
     // Then
     expect(first).toHaveLength(2);
     expect(first[0].result.Status).toEqual(GalaChainResponseType.Error);
+    expect(first[0].requestKey).toEqual(malformedKey);
+    expect(first[0].callingUser).toBeUndefined();
     expect(first[1].uniqueKey).toEqual("request-uk-1");
+    expect(first[1].callingUser).toEqual(users.testUser1.identityKey);
     expect(first[1].result.Status).toEqual(GalaChainResponseType.Success);
     expect(applyCount).toEqual(1);
     expect(second).toHaveLength(0);
@@ -293,5 +300,66 @@ describe("applySavedRequests repeated sweeps", () => {
     expect(applied).toHaveLength(1);
     expect(applied[0].result.Status).toEqual(GalaChainResponseType.Error);
     expect(applied[0].result.Message).toContain("No request handler for request method key 'toString'");
+  });
+
+  it("keeps same-uniqueKey requests from different callers distinguishable in the applied results", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ApplyPutKvA"]: async (sandboxCtx, params) => {
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      },
+      ["TestGalaContract:ApplyPutKvB"]: async (sandboxCtx, params) => {
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      }
+    };
+
+    // Two different callers each queue a request under the same self-chosen uniqueKey.
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKvA",
+      { key: "key-a", value: "value-a" },
+      "order-1"
+    );
+
+    ctx.resetCallingUser();
+    ctx.callingUserData = {
+      alias: users.testUser2.identityKey,
+      roles: ["EVALUATE", "SUBMIT"],
+      signedBy: [users.testUser2.identityKey],
+      signatureQuorum: 1,
+      allowedSigners: [users.testUser2.identityKey],
+      isMultisig: false
+    };
+
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKvB",
+      { key: "key-b", value: "value-b" },
+      "order-1"
+    );
+
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const applied = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(applied).toHaveLength(2);
+    expect(applied.every((r) => r.uniqueKey === "order-1")).toBe(true);
+    expect(applied.map((r) => r.callingUser).sort()).toEqual(
+      [users.testUser1.identityKey, users.testUser2.identityKey].sort()
+    );
+    expect(new Set(applied.map((r) => r.requestKey)).size).toEqual(2);
   });
 });
