@@ -72,6 +72,9 @@ export async function ensureTokenSwapIndexing(
       // leave a duplicate primary record at the wrong key.
       if (swap.getCompositeKey() === storedKey) {
         await putChainObject(ctx, swap);
+
+        noOp = false;
+        writes.push(swap);
       }
     }
 

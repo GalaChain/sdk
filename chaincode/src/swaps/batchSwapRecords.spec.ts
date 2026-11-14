@@ -17,7 +17,9 @@ import {
   TokenInstanceQuantity,
   TokenSwapFill,
   TokenSwapRequest,
-  TokenSwapRequestInstanceWanted
+  TokenSwapRequestInstanceOffered,
+  TokenSwapRequestInstanceWanted,
+  TokenSwapRequestOfferedBy
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
@@ -271,6 +273,47 @@ describe("batch swap records", () => {
     });
     expect(response.noOp).toEqual(false);
     expect(response.writes.map((write) => write.getCompositeKey())).toContain(wanted.getCompositeKey());
+  });
+
+  it("reports the primary id repair when every secondary index already exists", async () => {
+    // Given: a legacy swap stored under its own composite key with no
+    // swapRequestId recorded, whose secondary indexes already exist.
+    const swap = plainToInstance(TokenSwapRequest, {
+      created: 1,
+      txid: "test-tx-id",
+      offered: [leg(currency.tokenInstanceKey(), "1")],
+      wanted: [leg(nft.tokenInstance1Key(), "1")],
+      offeredBy: users.testUser1.identityKey,
+      fillIds: [],
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("1"),
+      expires: 0
+    });
+    const storedKey = swap.getCompositeKey();
+
+    const offeredIndex = plainToInstance(TokenSwapRequestInstanceOffered, {
+      ...currency.tokenInstanceKey(),
+      swapRequestId: storedKey
+    });
+    const wantedIndex = plainToInstance(TokenSwapRequestInstanceWanted, {
+      ...nft.tokenInstance1Key(),
+      swapRequestId: storedKey
+    });
+    const offeredByIndex = plainToInstance(TokenSwapRequestOfferedBy, {
+      offeredBy: users.testUser1.identityKey,
+      swapRequestId: storedKey
+    });
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .savedKVState({ key: storedKey, value: swap.serialize() })
+      .savedState(offeredIndex, wantedIndex, offeredByIndex);
+
+    // When
+    const response = await ensureTokenSwapIndexing(ctx, { swapRequestIds: [storedKey] });
+
+    // Then: the response reflects the primary record repair.
+    expect(response.noOp).toEqual(false);
+    expect(response.writes.map((write) => write.getCompositeKey())).toContain(storedKey);
   });
 
   it("indexes a legacy request by the key it is stored under", async () => {
