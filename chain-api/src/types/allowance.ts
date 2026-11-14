@@ -391,7 +391,7 @@ export class FullAllowanceCheckDto extends ChainCallDTO {
   additionalKey?: string;
 
   @JSONSchema({
-    description: "AllowanceType to check. Default: Use (0)"
+    description: "AllowanceType to check. Default: Transfer (3)"
   })
   @IsOptional()
   @IsNotEmpty()

@@ -15,6 +15,7 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
+import { generateSchema } from "../utils/generate-schema";
 import {
   DeleteAllowancesDto,
   FetchAllowancesDto,
@@ -65,6 +66,20 @@ describe("RefreshAllowancesDto", () => {
 
     // Then
     expect(errors.some((e) => e.property === "allowances")).toBe(false);
+  });
+});
+
+describe("FullAllowanceCheckDto", () => {
+  it("documents the allowanceType default used when the field is omitted", () => {
+    // Given
+    const schema = generateSchema(FullAllowanceCheckDto);
+
+    // When
+    const allowanceTypeSchema = schema.properties?.allowanceType as { description?: string };
+    const description = allowanceTypeSchema?.description;
+
+    // Then
+    expect(description).toBe("AllowanceType to check. Default: Transfer (3)");
   });
 });
 
