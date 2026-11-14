@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ConflictError, ForbiddenError, NotFoundError } from "@gala-chain/api";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationFailedError } from "@gala-chain/api";
 
 export class NftCollectionAuthorizationNotFoundError extends NotFoundError {
   constructor(collection: string) {
@@ -34,6 +34,16 @@ export class UserNotAuthorizedForCollectionError extends ForbiddenError {
       user,
       collection
     });
+  }
+}
+
+export class TooManyCollectionUsersError extends ValidationFailedError {
+  constructor(collection: string, limit: number) {
+    super(
+      `Cannot add another authorized user to collection "${collection}": the limit of ${limit} ` +
+        `authorized users has been reached. Revoke an existing user before adding a new one.`,
+      { collection, limit }
+    );
   }
 }
 

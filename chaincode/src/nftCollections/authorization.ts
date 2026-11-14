@@ -19,8 +19,13 @@ import { getObjectByKey, objectExists, putChainObject } from "../utils";
 import {
   CannotRevokeLastCollectionUserError,
   CollectionNameAlreadyClaimedError,
+  TooManyCollectionUsersError,
   UserNotAuthorizedForCollectionError
 } from "./NftCollectionError";
+
+// Upper bound on how many authorized users a single collection can hold, so the record
+// stays small enough to read, update and revoke from within transaction limits.
+export const MAX_AUTHORIZED_USERS_PER_COLLECTION = 1000;
 
 export async function grantNftCollectionAuthorization(
   ctx: GalaChainContext,
@@ -49,6 +54,9 @@ export async function grantNftCollectionAuthorization(
 
     // Add user if not already in the list
     if (!authorization.authorizedUsers.includes(authorizedUser)) {
+      if (authorization.authorizedUsers.length >= MAX_AUTHORIZED_USERS_PER_COLLECTION) {
+        throw new TooManyCollectionUsersError(collection, MAX_AUTHORIZED_USERS_PER_COLLECTION);
+      }
       authorization.authorizedUsers.push(authorizedUser);
       authorization.authorizedUsers.sort(); // Keep sorted for consistency
     }

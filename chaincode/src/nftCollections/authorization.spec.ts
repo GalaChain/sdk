@@ -21,9 +21,14 @@ import { GalaChainContext } from "../types";
 import {
   CannotRevokeLastCollectionUserError,
   CollectionNameAlreadyClaimedError,
+  TooManyCollectionUsersError,
   UserNotAuthorizedForCollectionError
 } from "./NftCollectionError";
-import { grantNftCollectionAuthorization, revokeNftCollectionAuthorization } from "./authorization";
+import {
+  MAX_AUTHORIZED_USERS_PER_COLLECTION,
+  grantNftCollectionAuthorization,
+  revokeNftCollectionAuthorization
+} from "./authorization";
 
 const collection = "TestCollection";
 
@@ -114,6 +119,53 @@ describe("grantNftCollectionAuthorization", () => {
     // Then
     expect(result.authorizedUsers).toEqual(saved.authorizedUsers);
     expect(getWrites()).toEqual(writesMap(saved));
+  });
+});
+
+describe("grantNftCollectionAuthorization membership cap", () => {
+  // A full member list: the calling user plus filler aliases, up to the cap.
+  function fullMemberList(): string[] {
+    const fillers = Array.from(
+      { length: MAX_AUTHORIZED_USERS_PER_COLLECTION - 1 },
+      (_unused, i) => `client|filler${i}`
+    );
+    return [users.testUser1.identityKey, ...fillers].sort();
+  }
+
+  it("should reject adding a new user once the membership limit is reached", async () => {
+    // Given
+    const saved = existingAuthorization(fullMemberList());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved, existingReservation(collection));
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser2.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new TooManyCollectionUsersError(collection, MAX_AUTHORIZED_USERS_PER_COLLECTION));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should still allow an idempotent re-grant of an existing user at the limit", async () => {
+    // Given
+    const members = fullMemberList();
+    const saved = existingAuthorization(members);
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved, existingReservation(collection));
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.authorizedUsers).toEqual(members);
   });
 });
 
