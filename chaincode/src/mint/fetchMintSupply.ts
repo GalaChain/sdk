@@ -12,11 +12,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, RangedChainObject, TokenClassKeyProperties, TokenMintRequest } from "@gala-chain/api";
+import {
+  ChainObject,
+  ForbiddenError,
+  RangedChainObject,
+  TokenClassKeyProperties,
+  TokenMintRequest
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
-import { inverseKeyLength, inverseTime, lookbackTimeOffset, supplyLookbackWindowMs } from "../utils";
+import {
+  TOTAL_RESULTS_LIMIT,
+  inverseKeyLength,
+  inverseTime,
+  lookbackTimeOffset,
+  supplyLookbackWindowMs
+} from "../utils";
 
 export async function fetchMintSupply(
   ctx: GalaChainContext,
@@ -62,6 +74,17 @@ export async function fetchMintSupply(
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenMintRequest, stringResult);
 
+        // Bound the total work this scan can do. A dense, continuous history can keep the window
+        // connected far into the past, so fail explicitly once the budget is reached rather than
+        // silently truncating required history and undercounting the supply.
+        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
+          throw new ForbiddenError(
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint supply. ` +
+              `The known mints count baseline is not keeping the history bounded for this token class.`,
+            { tokenClass }
+          );
+        }
+
         // Keep every request within five seconds of the newest one. A request's baseline was read
         // lookbackTimeOffset before it was created, so also keep any older request created after the
         // oldest kept request's baseline cutoff. Stop at the first request its baseline already counts.
@@ -85,6 +108,9 @@ export async function fetchMintSupply(
       }
     }
   } catch (e) {
+    if (e instanceof ForbiddenError) {
+      throw e;
+    }
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 

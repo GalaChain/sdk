@@ -30,7 +30,7 @@ import { GalaChainContext } from "../types";
 
 // Fabric default value, we don't want to change it
 // see https://hyperledger-fabric.readthedocs.io/en/latest/performance.html#total-query-limit
-const TOTAL_RESULTS_LIMIT = 100 * 1000;
+export const TOTAL_RESULTS_LIMIT = 100 * 1000;
 
 /**
  * State helper span. Parents to otel fallback (EVALUATE/SERVER), and binds
