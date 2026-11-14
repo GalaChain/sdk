@@ -55,7 +55,14 @@ export async function cleanTokenSwaps(
   for (const swap of results) {
     const usesExhausted = swap.uses.isLessThanOrEqualTo(swap.usesSpent);
     if ((swap.expires !== 0 && swap.expires <= ctx.txUnixTime) || usesExhausted) {
-      await deindexTokenSwapRequest(ctx, swap);
+      try {
+        await deindexTokenSwapRequest(ctx, swap);
+      } catch {
+        // Isolate a record that cannot be deindexed, e.g. one with a malformed
+        // key, so a single bad record does not abort the whole sweep and
+        // discard the deletions already queued for unrelated records.
+        continue;
+      }
 
       deletes.push(swap);
     }
@@ -88,7 +95,12 @@ async function deleteIndexIfExists<T extends ChainObject>(
 }
 
 export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: TokenSwapRequest) {
-  const { offeredBy, offeredTo, offered, wanted, swapRequestId } = swap;
+  const { offeredBy, offeredTo, offered, wanted } = swap;
+
+  // A legacy record may lack a stored swapRequestId. Fall back to the key the
+  // primary record lives at, matching how index repair backfills a missing id,
+  // so deindexing proceeds instead of failing on an empty id.
+  const swapRequestId = swap.swapRequestId || swap.getCompositeKey();
   const nestedSwapRequestId = NestedCompositeKeyPart.from(swapRequestId);
 
   const offeredByIndexKey = ChainObject.getCompositeKeyFromParts(TokenSwapRequestOfferedBy.INDEX_KEY, [

@@ -94,6 +94,38 @@ describe("cleanTokenSwaps use comparison", () => {
     expect(response.deletes.map((deleted) => deleted.swapRequestId)).toEqual([swap.swapRequestId]);
   });
 
+  it("deletes a legacy swap that has no stored request id", async () => {
+    // Given
+    const swap = swapWithUses("1", "1");
+    const indexes = indexesFor(swap); // indexed under the swap's own key
+    swap.swapRequestId = ""; // legacy record stored without an id
+    const { ctx, getWrites } = fixture(GalaChainTokenContract).savedState(swap, ...indexes);
+
+    // When
+    const response = await cleanTokenSwaps(ctx, {});
+
+    // Then
+    expect(response.deletes).toHaveLength(1);
+    await ctx.stub.flushWrites();
+    const deletedKeys = [swap, ...indexes].map((o) => o.getCompositeKey());
+    expect(Object.keys(getWrites()).sort()).toEqual(deletedKeys.sort());
+  });
+
+  it("keeps cleaning other swaps when one record cannot be deindexed", async () => {
+    // Given
+    const good = swapWithUses("1", "1");
+    const malformed = swapWithUses("2", "2");
+    malformed.txid = ""; // no usable key: deindexing this record fails
+    malformed.swapRequestId = "";
+    const { ctx } = fixture(GalaChainTokenContract).savedState(good, ...indexesFor(good), malformed);
+
+    // When
+    const response = await cleanTokenSwaps(ctx, {});
+
+    // Then
+    expect(response.deletes.map((deleted) => deleted.swapRequestId)).toEqual([good.swapRequestId]);
+  });
+
   it("deletes an expired swap that lists the same token twice", async () => {
     // Given
     const swap = swapWithUses("1", "1");
