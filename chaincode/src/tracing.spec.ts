@@ -49,6 +49,7 @@ describe("tracing", () => {
       process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previousEndpoint;
     }
     delete process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+    delete process.env.OTEL_TRACES_SAMPLER;
   });
 
   it("should be disabled when OTEL_EXPORTER_OTLP_ENDPOINT is unset", async () => {
@@ -82,6 +83,28 @@ describe("tracing", () => {
 
     // Then
     expect(ok).toBe(false);
+  });
+
+  it("should fail the startup check when the sampler drops the probe span", async () => {
+    // Given — a sampler that drops every span, and a reachable endpoint for the HTTP probe
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    process.env.OTEL_TRACES_SAMPLER = "always_off";
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 200 }));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then — a dropped probe exports nothing, so delivery must not be claimed
+    expect(ok).toBe(false);
+
+    fetchSpy.mockRestore();
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    delete process.env.OTEL_TRACES_SAMPLER;
   });
 
   it("should skip startup check when endpoint is unset", async () => {

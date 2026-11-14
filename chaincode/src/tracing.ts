@@ -60,6 +60,23 @@ const SUPPORTED_OTLP_PROTOCOL = "http/protobuf";
 
 let provider: NodeTracerProvider | undefined;
 let initAttempted = false;
+// True only when `provider` is the tracer provider the global OTEL API resolves to.
+// When another provider was already registered, our duplicate registration is ignored,
+// so spans created through the global API would not reach this provider's exporter.
+let registeredAsGlobalProvider = false;
+
+/**
+ * Reports whether `candidate` is the tracer provider the global OpenTelemetry API
+ * currently delegates to. Used to detect a registration conflict: if the host already
+ * registered a provider, our registration is a no-op and the global keeps delegating
+ * elsewhere.
+ */
+function isGlobalTracerProvider(candidate: NodeTracerProvider): boolean {
+  const globalProvider = trace.getTracerProvider() as { getDelegate?: () => unknown };
+  const active =
+    typeof globalProvider.getDelegate === "function" ? globalProvider.getDelegate() : globalProvider;
+  return active === candidate;
+}
 
 /**
  * Returns an error message when OTEL_EXPORTER_OTLP_PROTOCOL requests a protocol other
@@ -161,6 +178,13 @@ export function initTracing(): void {
     });
 
     provider.register();
+    registeredAsGlobalProvider = isGlobalTracerProvider(provider);
+    if (!registeredAsGlobalProvider) {
+      console.warn(
+        `${LOG_PREFIX} Another tracer provider is already registered; spans created through the ` +
+          `OpenTelemetry API will not be exported by this configuration`
+      );
+    }
     console.log(
       `${LOG_PREFIX} Tracer initialized (endpoint=${redactEndpoint(endpoint)}, service=${serviceName}` +
         `${serviceVersion ? `, version=${serviceVersion}` : ""})`
@@ -644,7 +668,10 @@ export async function verifyOtelConnection(): Promise<boolean> {
   );
 
   try {
-    const span = trace.getTracer(TRACER_NAME).startSpan("otel.startup.probe", {
+    // Create the probe through the same provider we flush below. Using the global API
+    // here could create the span on a different provider than the one forceFlush drains,
+    // letting an empty flush report success.
+    const span = provider.getTracer(TRACER_NAME).startSpan("otel.startup.probe", {
       kind: SpanKind.INTERNAL,
       attributes: { "otel.probe": true }
     });
@@ -653,6 +680,19 @@ export async function verifyOtelConnection(): Promise<boolean> {
       `${LOG_PREFIX} Probe span: name=otel.startup.probe, trace_id=${traceId}, span_id=${spanId}, ` +
         `service=${serviceName}`
     );
+
+    if (!span.isRecording()) {
+      // A sampler dropped the probe, so nothing is exported. A flush with no span to send
+      // cannot confirm the destination received anything; do not report success.
+      span.end();
+      console.error(
+        `${LOG_PREFIX} Startup check FAILED (probe not recorded): the configured sampler dropped ` +
+          `the probe span, so export to ${safeUrl} cannot be confirmed. ` +
+          `trace_id=${traceId}, span_id=${spanId}`
+      );
+      return false;
+    }
+
     span.setStatus({ code: SpanStatusCode.OK });
     span.end();
     await provider.forceFlush();
@@ -669,6 +709,13 @@ export async function verifyOtelConnection(): Promise<boolean> {
       `${LOG_PREFIX} Startup check OK: probe span exported to ${safeUrl} ` +
         `(search by trace_id=${traceId} or span name otel.startup.probe / service=${serviceName})`
     );
+    if (!registeredAsGlobalProvider) {
+      console.warn(
+        `${LOG_PREFIX} Note: the probe was exported through the configured provider directly, but ` +
+          `another tracer provider is registered globally, so spans created during transactions may ` +
+          `be exported elsewhere`
+      );
+    }
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -687,6 +734,10 @@ export async function _resetTracingForTests(): Promise<void> {
   const current = provider;
   provider = undefined;
   initAttempted = false;
+  registeredAsGlobalProvider = false;
+  // Drop the global registration so a later init re-registers cleanly. Otherwise a
+  // duplicate registration is ignored and the global keeps delegating to a stale provider.
+  trace.disable();
   if (!current) {
     return;
   }
