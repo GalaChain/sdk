@@ -171,6 +171,36 @@ describe("SigningClient multisig", () => {
     expect(recoveredAddress(signed.multisig?.[1] as string, signed)).toBe(new Wallet(secondKey).address);
   });
 
+  it("returns a types map consistent with the one it actually signed", async () => {
+    // Given
+    const first = new Wallet(firstKey);
+    const types = generateEIP712Types("TransferToken", multisigPayload);
+    const domain = { name: "GalaChainDev" };
+    const firstSignature = await first.signTypedData(domain, types, multisigPayload);
+    // Carried types still include the EIP712Domain entry, as a verifier-shaped payload would.
+    const carriedTypes = { ...types, EIP712Domain: [{ name: "name", type: "string" }] };
+    const signedOnce = {
+      ...multisigPayload,
+      types: carriedTypes,
+      domain,
+      prefix: "first-prefix",
+      signature: firstSignature
+    };
+    const client = new SigningClient(secondKey, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+
+    // When
+    const signed = await client.sign("TransferToken", signedOnce);
+
+    // Then
+    expect(signed.types).toEqual(types);
+    expect(recoveredAddress(signed.multisig?.[0] as string, signed)).toBe(first.address);
+    expect(recoveredAddress(signed.multisig?.[1] as string, signed)).toBe(new Wallet(secondKey).address);
+  });
+
   it("adds a personal signature when the existing signatures use personal sign", async () => {
     // Given
     const first = new Wallet(firstKey);

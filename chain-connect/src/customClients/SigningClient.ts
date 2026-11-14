@@ -118,7 +118,7 @@ export class SigningClient extends CustomClient {
       return {
         ...body,
         ...(prefix !== undefined ? { prefix } : {}),
-        types,
+        types: messageTypes,
         domain,
         multisig: [...existing, signature]
       };
