@@ -605,6 +605,37 @@ describe("TrustConnectClient", () => {
     delete (window as unknown as { trustwallet?: EthereumMock }).trustwallet;
     window.ethereum = previous;
   });
+
+  it("leaves a clearly disconnected state when a reconnect finds no Trust Wallet", async () => {
+    // Given
+    const previous = window.ethereum;
+    const wallet = new EthereumMock();
+    wallet.isTrust = true;
+    window.ethereum = wallet;
+    const client = new TrustWalletConnectClient({
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await client.connect();
+    expect(client.ethereumAddress).not.toBe("");
+
+    // When
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+    jest.useFakeTimers();
+    const reconnecting = client.connect();
+    const assertion = expect(reconnecting).rejects.toThrow("Ethereum provider not found");
+    await jest.advanceTimersByTimeAsync(3000);
+    jest.useRealTimers();
+    await assertion;
+
+    // Then
+    expect(client.ethereumAddress).toBe("");
+    wallet.emit("accountsChanged", [sampleAddr]);
+    expect(client.ethereumAddress).toBe("");
+
+    window.ethereum = previous;
+  });
 });
 
 describe("submit response envelope", () => {

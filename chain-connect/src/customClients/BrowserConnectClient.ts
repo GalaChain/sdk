@@ -75,6 +75,21 @@ export class BrowserConnectClient extends WebSigner {
     }
     this.activeProvider = provider as ExtendedEip1193Provider;
     this.provider = new BrowserProvider(provider);
+    this.ethereumAddress = "";
+  }
+
+  /**
+   * Tears down the current provider, listener and account so a failed reconnect leaves a
+   * clearly disconnected state instead of keeping the previous provider's listener active.
+   */
+  protected clearActiveProvider(): void {
+    if (this.isInitialized && this.activeProvider) {
+      this.activeProvider.removeListener("accountsChanged", this.onAccountsChanged);
+      this.isInitialized = false;
+    }
+    this.activeProvider = undefined;
+    this.provider = undefined;
+    this.ethereumAddress = "";
   }
 
   /**

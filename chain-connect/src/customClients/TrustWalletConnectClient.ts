@@ -108,7 +108,7 @@ export class TrustWalletConnectClient extends BrowserConnectClient {
     if (injected) {
       this.useEip1193Provider(injected);
     } else {
-      this.provider = undefined;
+      this.clearActiveProvider();
     }
     return super.connect(generation);
   }

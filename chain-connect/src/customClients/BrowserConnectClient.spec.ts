@@ -222,3 +222,35 @@ describe("BrowserConnectClient stale connect completions", () => {
     expect(client.ethereumAddress).toBe(newerAddress);
   });
 });
+
+describe("BrowserConnectClient provider replacement", () => {
+  it("clears the previous account when a replacement provider is installed", async () => {
+    // Given
+    const client = new BrowserConnectClient(walletProvider(new Wallet(firstKey)));
+    await client.connect();
+    expect(client.ethereumAddress).not.toBe("");
+
+    // When
+    (client as unknown as { useEip1193Provider(provider: Eip1193Provider): void }).useEip1193Provider(
+      walletProvider(new Wallet(secondKey))
+    );
+
+    // Then
+    expect(client.ethereumAddress).toBe("");
+  });
+
+  it("stops the previous provider's listener from publishing account updates after replacement", async () => {
+    // Given
+    const firstProvider = walletProvider(new Wallet(firstKey));
+    const client = new BrowserConnectClient(firstProvider);
+    await client.connect();
+
+    // When
+    (client as unknown as { useEip1193Provider(provider: Eip1193Provider): void }).useEip1193Provider(
+      walletProvider(new Wallet(secondKey))
+    );
+
+    // Then
+    expect(firstProvider.removeListener).toHaveBeenCalledWith("accountsChanged", expect.any(Function));
+  });
+});
