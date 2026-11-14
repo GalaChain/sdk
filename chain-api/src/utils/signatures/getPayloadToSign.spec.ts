@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { TypedDataEncoder } from "../../ethers/hash/typed-data";
 import { ethereumPersonalSignPrefix, getPayloadToSign, personalSignMessage } from "./getPayloadToSign";
 
 describe("getPayloadToSign", () => {
@@ -301,6 +302,28 @@ describe("getPayloadToSign", () => {
 
       // When & Then
       expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be a string value/);
+    });
+
+    it("reads the normalized type map a bounded number of times, not once per field", () => {
+      // Given a DTO with many declared fields, each visited by the coverage check
+      const fieldCount = 30;
+      const typeFields = [{ name: "uniqueKey", type: "string" }];
+      const obj: Record<string, unknown> = { domain, uniqueKey: "bounded-1" };
+      for (let i = 0; i < fieldCount; i++) {
+        typeFields.push({ name: `f${i}`, type: "string" });
+        obj[`f${i}`] = String(i);
+      }
+      obj.types = { Many: typeFields };
+      const typesGetter = jest.spyOn(TypedDataEncoder.prototype, "types", "get");
+
+      // When
+      getPayloadToSign(obj);
+
+      // Then the schema is parsed a small bounded number of times rather than per field
+      // (without reuse, the coverage traversal re-reads it once per declared field).
+      expect(typesGetter.mock.calls.length).toBeLessThanOrEqual(5);
+
+      typesGetter.mockRestore();
     });
 
     it("rejects a non-array value for a field declared as an array", () => {

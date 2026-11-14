@@ -14,7 +14,7 @@
  */
 import { instanceToPlain } from "class-transformer";
 
-import { TypedDataEncoder } from "../../ethers/hash/typed-data";
+import { TypedDataEncoder, TypedDataField } from "../../ethers/hash/typed-data";
 import serialize from "../serialize";
 
 // Type definitions
@@ -68,13 +68,13 @@ function isEIP712Object(obj: object): obj is EIP712Object {
  * and this throws before the signer is trusted).
  */
 function assertNoUnsignedFields(
-  encoder: TypedDataEncoder,
+  types: Record<string, Array<TypedDataField>>,
   typeName: string,
   value: unknown,
   ignoredKeys: Set<string>,
   path: string
 ): void {
-  const fields = encoder.types[typeName];
+  const fields = types[typeName];
   // Atomic type: nothing to enumerate.
   if (!Array.isArray(fields)) {
     return;
@@ -103,7 +103,7 @@ function assertNoUnsignedFields(
   for (const f of fields) {
     const base = f.type.replace(/(\[\d*\])+$/, ""); // strip any array suffixes: "quantities[]" -> "quantities"
     const values = structValues(f.type, record[f.name], `${path}${f.name}`);
-    if (!encoder.types[base]) {
+    if (!types[base]) {
       for (const item of values) {
         if (item !== null && typeof item === "object" && !(item instanceof Uint8Array)) {
           throw new Error(
@@ -114,7 +114,7 @@ function assertNoUnsignedFields(
       continue;
     }
     for (const item of values) {
-      assertNoUnsignedFields(encoder, base, item, new Set(), `${path}${f.name}.`);
+      assertNoUnsignedFields(types, base, item, new Set(), `${path}${f.name}.`);
     }
   }
 }
@@ -130,8 +130,12 @@ const replayKeyFields = ["uniqueKey"];
  * signed as a `string` and to carry a string value, so the signed commitment and the replay
  * cache agree on identifier equality.
  */
-function assertReplayKeysSignedAsStrings(encoder: TypedDataEncoder, value: EIP712Object): void {
-  const fields = encoder.types[encoder.primaryType];
+function assertReplayKeysSignedAsStrings(
+  types: Record<string, Array<TypedDataField>>,
+  primaryType: string,
+  value: EIP712Object
+): void {
+  const fields = types[primaryType];
   if (!Array.isArray(fields)) {
     return;
   }
@@ -227,8 +231,11 @@ function getEIP712PayloadToSign(
   // Enforce full-DTO coverage BEFORE trusting the signature. `domain` and `types` are
   // envelope members of the EIP-712 object, not message fields, so they are exempt.
   const encoder = TypedDataEncoder.from(obj.types);
-  assertNoUnsignedFields(encoder, encoder.primaryType, obj, new Set(["domain", "types"]), "");
-  assertReplayKeysSignedAsStrings(encoder, obj);
+  // Read the normalized type map once; the coverage traversal reuses it instead of
+  // reparsing the schema on every struct and field access.
+  const types = encoder.types;
+  assertNoUnsignedFields(types, encoder.primaryType, obj, new Set(["domain", "types"]), "");
+  assertReplayKeysSignedAsStrings(types, encoder.primaryType, obj);
   return TypedDataEncoder.encodeWith(encoder, obj.domain, obj);
 }
 
