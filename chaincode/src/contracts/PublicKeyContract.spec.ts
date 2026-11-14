@@ -443,6 +443,35 @@ describe("RegisterUser", () => {
   });
 });
 
+describe("PublicKeyService.isRoleOnlyProfile", () => {
+  it("treats a provisional role-only profile with no stored key as replaceable", async () => {
+    // Given - a provisional profile for an unregistered eth| address, with no public key recorded
+    const { ctx } = fixture(PublicKeyContract);
+    const { ethAddress } = await createEthUser();
+    const profile = PublicKeyService.getDefaultUserProfile(ethAddress);
+
+    // When
+    const result = await PublicKeyService.isRoleOnlyProfile(ctx, profile, ethAddress);
+
+    // Then
+    expect(result).toBe(true);
+  });
+
+  it("does not treat a completed self-custody profile with a stored key as role-only", async () => {
+    // Given - the same alias/signers shape, but a public key is recorded under the alias
+    const { ctx } = fixture(PublicKeyContract);
+    const { publicKey, ethAddress } = await createEthUser();
+    const profile = PublicKeyService.getDefaultUserProfile(ethAddress);
+    await PublicKeyService.putPublicKey(ctx, publicKey, profile.alias);
+
+    // When
+    const result = await PublicKeyService.isRoleOnlyProfile(ctx, profile, ethAddress);
+
+    // Then - a completed registration keeps reserving its address
+    expect(result).toBe(false);
+  });
+});
+
 describe("UpdatePublicKey", () => {
   it("should allow to update public key", async () => {
     // Given

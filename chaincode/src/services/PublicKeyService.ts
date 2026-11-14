@@ -189,17 +189,31 @@ export class PublicKeyService {
   /**
    * A role-only profile is a provisional profile created by a role update for an
    * otherwise unregistered eth| user. It is keyed by the user's eth address,
-   * carries the self-custody eth| alias for that address, and has no signers.
-   * Such a profile does not complete registration, so it must not permanently
-   * reserve the address: registration or key rotation that proves possession of
-   * the matching key may replace it.
+   * carries the self-custody eth| alias for that address, has no signers, and has
+   * no public key recorded. Such a profile does not complete registration, so it
+   * must not permanently reserve the address: registration or key rotation that
+   * proves possession of the matching key may replace it.
+   *
+   * A completed self-custody registration has the same alias/signers shape but
+   * stores a public key under its alias, so it is not role-only and keeps
+   * reserving the address against registration and key rotation.
    */
-  public static isRoleOnlyProfile(profile: UserProfileStrict, address: string): boolean {
-    return (
+  public static async isRoleOnlyProfile(
+    ctx: GalaChainContext,
+    profile: UserProfileStrict,
+    address: string
+  ): Promise<boolean> {
+    const matchesShape =
       profile.signers === undefined &&
       profile.alias.startsWith("eth|") &&
-      profile.alias.slice(4).toLowerCase() === address.toLowerCase()
-    );
+      profile.alias.slice(4).toLowerCase() === address.toLowerCase();
+
+    if (!matchesShape) {
+      return false;
+    }
+
+    const existingPublicKey = await PublicKeyService.getPublicKey(ctx, profile.alias);
+    return existingPublicKey === undefined;
   }
 
   public static async getPublicKey(ctx: GalaChainContext, userId: UserAlias): Promise<PublicKey | undefined> {
@@ -316,11 +330,6 @@ export class PublicKeyService {
       throw new PkExistsError(userAlias);
     }
 
-    // put public key only for single signed users
-    if (publicKey && !signers) {
-      await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
-    }
-
     // If public key is used, use the address derived from the public key
     // Otherwise, for multisig, we use the provided user alias as the address
     const address = publicKey ? PublicKeyService.getUserAddress(publicKey) : userAlias;
@@ -328,10 +337,13 @@ export class PublicKeyService {
     // If a user profile already exists on chain for this ethereum address, we
     // should not allow registering the same user again. A provisional role-only
     // profile is the exception: it does not complete registration, so possession
-    // of the matching key may upgrade it while keeping its assigned roles.
+    // of the matching key may upgrade it while keeping its assigned roles. This is
+    // determined before writing the new public key so the role-only check reflects
+    // the pre-registration state of the address.
     const existingUserProfile = await PublicKeyService.getUserProfile(ctx, address);
     const upgradeRoleOnlyProfile =
-      existingUserProfile !== undefined && PublicKeyService.isRoleOnlyProfile(existingUserProfile, address);
+      existingUserProfile !== undefined &&
+      (await PublicKeyService.isRoleOnlyProfile(ctx, existingUserProfile, address));
     if (existingUserProfile !== undefined && !upgradeRoleOnlyProfile) {
       throw new ProfileExistsError(address, existingUserProfile.alias);
     }
@@ -341,6 +353,11 @@ export class PublicKeyService {
     const existingMultisigUserProfile = await PublicKeyService.getUserProfile(ctx, userAlias);
     if (existingMultisigUserProfile !== undefined) {
       throw new ProfileExistsError(userAlias, existingMultisigUserProfile.alias);
+    }
+
+    // put public key only for single signed users
+    if (publicKey && !signers) {
+      await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
     }
 
     const addressObj = signers ? {} : { ethAddress: address };
@@ -421,7 +438,10 @@ export class PublicKeyService {
     // provisional role-only profile that possession of the new key may replace
     const newAddress = PublicKeyService.getUserAddress(newPublicKey);
     const newUserProfile = await PublicKeyService.getUserProfile(ctx, newAddress);
-    if (newUserProfile !== undefined && !PublicKeyService.isRoleOnlyProfile(newUserProfile, newAddress)) {
+    if (
+      newUserProfile !== undefined &&
+      !(await PublicKeyService.isRoleOnlyProfile(ctx, newUserProfile, newAddress))
+    ) {
       throw new ProfileExistsError(newAddress, newUserProfile.alias);
     }
 
