@@ -48,6 +48,7 @@ describe("tracing", () => {
     } else {
       process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previousEndpoint;
     }
+    delete process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
   });
 
   it("should be disabled when OTEL_EXPORTER_OTLP_ENDPOINT is unset", async () => {
@@ -58,6 +59,29 @@ describe("tracing", () => {
     // When & Then
     expect(isTracingEnabled()).toBe(false);
     expect(startTransactionSpan("Test:Method", undefined)).toBeUndefined();
+  });
+
+  it("should disable tracing when an unsupported OTLP protocol is configured", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "grpc";
+    await _resetTracingForTests();
+
+    // When & Then
+    expect(isTracingEnabled()).toBe(false);
+  });
+
+  it("should fail the startup check when an unsupported OTLP protocol is configured", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "grpc";
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then
+    expect(ok).toBe(false);
   });
 
   it("should skip startup check when endpoint is unset", async () => {

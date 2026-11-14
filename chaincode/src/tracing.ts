@@ -52,8 +52,30 @@ const TRACE_ID_RE = /^[0-9a-f]{32}$/i;
 const SPAN_ID_RE = /^[0-9a-f]{16}$/i;
 const LOG_PREFIX = "[otel]";
 
+// Only an HTTP/protobuf exporter is wired up below. OTEL_EXPORTER_OTLP_PROTOCOL also
+// accepts "grpc" and "http/json" by convention, but selecting either here would still
+// build this same exporter, silently sending traces with a different wire format than
+// the one requested.
+const SUPPORTED_OTLP_PROTOCOL = "http/protobuf";
+
 let provider: NodeTracerProvider | undefined;
 let initAttempted = false;
+
+/**
+ * Returns an error message when OTEL_EXPORTER_OTLP_PROTOCOL requests a protocol other
+ * than the one this module implements, or undefined when the value is unset or already
+ * matches it.
+ */
+function unsupportedOtlpProtocolMessage(): string | undefined {
+  const protocol = process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+  if (!protocol || protocol === SUPPORTED_OTLP_PROTOCOL) {
+    return undefined;
+  }
+  return (
+    `OTEL_EXPORTER_OTLP_PROTOCOL=${protocol} is not supported; only "${SUPPORTED_OTLP_PROTOCOL}" ` +
+    `(HTTP/protobuf) is implemented`
+  );
+}
 
 function tracesUrl(endpoint: string): string {
   const trimmed = endpoint.replace(/\/$/, "");
@@ -109,6 +131,12 @@ export function initTracing(): void {
   }
 
   initAttempted = true;
+
+  const protocolError = unsupportedOtlpProtocolMessage();
+  if (protocolError) {
+    console.error(`${LOG_PREFIX} Tracer init failed; tracing disabled: ${protocolError}`);
+    return;
+  }
 
   const serviceName = process.env.OTEL_SERVICE_NAME ?? "gala-chaincode";
   const serviceVersion = process.env.OTEL_SERVICE_VERSION;
@@ -501,8 +529,19 @@ export async function verifyOtelConnection(): Promise<boolean> {
   initTracing();
 
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
-  if (!endpoint || !provider) {
+  if (!endpoint) {
     console.log(`${LOG_PREFIX} Startup check skipped: OTEL_EXPORTER_OTLP_ENDPOINT is not set`);
+    return false;
+  }
+
+  const protocolError = unsupportedOtlpProtocolMessage();
+  if (protocolError) {
+    console.error(`${LOG_PREFIX} Startup check FAILED: ${protocolError}`);
+    return false;
+  }
+
+  if (!provider) {
+    console.log(`${LOG_PREFIX} Startup check skipped: tracer failed to initialize`);
     return false;
   }
 
