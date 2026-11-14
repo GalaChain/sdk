@@ -363,4 +363,44 @@ describe("revokeNftCollectionAuthorization", () => {
     expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
     expect(getWrites()).toEqual(writesMap(expected));
   });
+
+  it("should reject self-removal when no remaining member can authenticate", async () => {
+    // Given
+    const unusable = "client|never-registered";
+    const saved = existingAuthorization([users.testUser1.identityKey, unusable].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved);
+
+    // When
+    const result = await revokeNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new CannotRevokeLastCollectionUserError(collection));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should allow self-removal when a remaining member can authenticate", async () => {
+    // Given
+    const saved = existingAuthorization([users.testUser1.identityKey, users.testUser2.identityKey].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved);
+
+    const expected = existingAuthorization([users.testUser2.identityKey]);
+
+    // When
+    const result = await revokeNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expected));
+  });
 });

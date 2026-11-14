@@ -14,6 +14,7 @@
  */
 import { NftCollectionAuthorization, NftCollectionNameReservation, UserAlias } from "@gala-chain/api";
 
+import { PublicKeyService } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, objectExists, putChainObject } from "../utils";
 import {
@@ -136,9 +137,31 @@ export async function revokeNftCollectionAuthorization(
     throw new CannotRevokeLastCollectionUserError(collection);
   }
 
+  // Removing yourself must leave at least one member that can still act on the collection,
+  // so membership stays recoverable. A stored alias may be one that cannot authenticate (for
+  // example a key that was never registered), which would strand the collection even though
+  // the list is not empty. Require a remaining member that has a registered public key.
+  if (authorizedUser === ctx.callingUser) {
+    const remaining = authorization.authorizedUsers.filter((user) => user !== authorizedUser);
+    if (!(await anyMemberHasRegisteredKey(ctx, remaining))) {
+      throw new CannotRevokeLastCollectionUserError(collection);
+    }
+  }
+
   authorization.authorizedUsers.splice(index, 1);
   await putChainObject(ctx, authorization);
   return authorization;
+}
+
+async function anyMemberHasRegisteredKey(ctx: GalaChainContext, users: UserAlias[]): Promise<boolean> {
+  for (const user of users) {
+    const publicKey = await PublicKeyService.getPublicKey(ctx, user);
+    if (publicKey !== undefined) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export async function fetchNftCollectionAuthorization(
