@@ -109,6 +109,32 @@ const genericMessage =
   "Expected string following the format of 'client|<user-id>', or 'eth|<checksumed-eth-addr>', " +
   "or valid system-level username.";
 
+// Keeps rejected values out of routine diagnostics: bounds the excerpt length so an
+// oversized value can't inflate the error message, and escapes control characters so
+// they can't be used to spoof the rendered diagnostic.
+const MAX_REJECTED_VALUE_EXCERPT_LENGTH = 64;
+const MAX_REJECTED_VALUES_LISTED = 5;
+
+// Escapes char-by-char (rather than a control-char regex) to avoid an eslint no-control-regex literal.
+function escapeControlCharacters(value: string): string {
+  let escaped = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isControlCharacter = code < 32 || code === 127;
+    escaped += isControlCharacter ? "\\x" + code.toString(16).padStart(2, "0") : value[i];
+  }
+  return escaped;
+}
+
+function excerptRejectedValue(value: unknown): string {
+  const stringified = typeof value === "string" ? value : String(value);
+  const excerpt =
+    stringified.length > MAX_REJECTED_VALUE_EXCERPT_LENGTH
+      ? stringified.slice(0, MAX_REJECTED_VALUE_EXCERPT_LENGTH) + "..."
+      : stringified;
+  return escapeControlCharacters(excerpt);
+}
+
 @ValidatorConstraint({ async: false })
 class IsUserAliasConstraint implements ValidatorConstraintInterface {
   validate(value: unknown, args: ValidationArguments): boolean {
@@ -130,11 +156,17 @@ class IsUserAliasConstraint implements ValidatorConstraintInterface {
 
     if (Array.isArray(value)) {
       const invalidValues = value.filter((val) => !meansValidUserAlias(validateUserAlias(val)));
-      return `${args.property} property with values ${invalidValues} are not valid GalaChain user aliases. ${defaultMessage}`;
+      const shown = invalidValues.slice(0, MAX_REJECTED_VALUES_LISTED).map(excerptRejectedValue);
+      const omitted = invalidValues.length - shown.length;
+      const shownText = omitted > 0 ? `${shown.join(", ")}, and ${omitted} more` : shown.join(", ");
+      return `${args.property} property with values ${shownText} are not valid GalaChain user aliases. ${defaultMessage}`;
     }
     const result = validateUserAlias(args.value);
     const details = customMessages[result] ?? defaultMessage;
-    return `${args.property} property with value ${args.value} is not a valid GalaChain user alias. ${details}`;
+    return (
+      `${args.property} property with value ${excerptRejectedValue(args.value)} is not a valid ` +
+      `GalaChain user alias. ${details}`
+    );
   }
 }
 

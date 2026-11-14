@@ -96,6 +96,46 @@ it("should validate array of user aliases", async () => {
   await expect(invalid).rejects.toThrow(`users property with values eth|${invalidChecksumEth} are not valid`);
 });
 
+it("should bound an oversized value in the error message", async () => {
+  // Given
+  const oversizedValue = "a".repeat(200);
+  const plain = { user: oversizedValue as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+
+  // Then
+  await expect(failed).rejects.toThrow(`${"a".repeat(64)}...`);
+  await expect(failed).rejects.not.toThrow(oversizedValue);
+});
+
+it("should escape a control character in the error message", async () => {
+  // Given
+  const valueWithControlChar = "client|12" + String.fromCharCode(0) + "34";
+  const plain = { user: valueWithControlChar as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+
+  // Then
+  await expect(failed).rejects.toThrow("client|12\\x0034");
+  await expect(failed).rejects.not.toThrow(valueWithControlChar);
+});
+
+it("should cap the number of invalid values listed for an array", async () => {
+  // Given
+  const invalidPlain = {
+    users: ["bad1", "bad2", "bad3", "bad4", "bad5", "bad6", "bad7"] as UserAlias[]
+  };
+
+  // When
+  const failed = createValidDTO(TestArrayDto, invalidPlain);
+
+  // Then
+  await expect(failed).rejects.toThrow("bad1, bad2, bad3, bad4, bad5, and 2 more");
+  await expect(failed).rejects.not.toThrow("bad6");
+});
+
 it("should validate client alias only", async () => {
   // Given
   const validPlain = { user: "client|123" as UserAlias };
