@@ -165,6 +165,29 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
   });
 
+  it("over-long digit string rejection does not reparse the value into a valid-value suggestion", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const overLong = "9".repeat(300);
+    const deserialized = deserialize(MockMintTokenDto, `{"amount":"${overLong}"}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          IsBigNumber: expect.not.stringContaining("valid value")
+        })
+      })
+    ]);
+  });
+
   it("rejects an in-memory BigNumber whose fixed notation is over-long", async () => {
     // Given
     class MockMintTokenDto extends ChainCallDTO {

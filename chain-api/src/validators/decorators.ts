@@ -122,13 +122,16 @@ function fixedNotationSuggestion(value: unknown): string {
     return "";
   }
   if (typeof value === "string") {
+    if (value.length > BIG_NUMBER_STRING_MAX_LENGTH) {
+      return "";
+    }
     const exponent = /e([+-]?\d+)\s*$/i.exec(value);
     if (exponent !== null && Math.abs(Number(exponent[1])) > 20) {
       return "";
     }
   }
   const bn = new BigNumber(value);
-  if (!bn.isFinite()) {
+  if (!bn.isFinite() || bn.toFixed().length > BIG_NUMBER_STRING_MAX_LENGTH) {
     return "";
   }
   return ` (valid value: ${bn.toFixed()})`;
