@@ -37,6 +37,13 @@ export function meansValidUserAlias(result: UserAliasValidationResult) {
   );
 }
 
+// A client| or service| user id must not contain NUL (rejected by the composite-key builder)
+// or $ (rejected by the string-key builder after the first character).
+// Checked via includes() rather than a regex to avoid a control-char literal (eslint no-control-regex).
+function containsInvalidUserIdCharacters(value: string): boolean {
+  return value.includes("\0") || value.includes("$");
+}
+
 export function isValidSystemUser(value: string): boolean {
   return (
     value === "EthereumBridge" ||
@@ -62,7 +69,11 @@ export function validateUserAlias(value: unknown): UserAliasValidationResult {
   }
 
   if (parts.length === 2) {
-    if ((parts[0] === "client" || parts[0] === "service") && parts[1].length > 0) {
+    if (
+      (parts[0] === "client" || parts[0] === "service") &&
+      parts[1].length > 0 &&
+      !containsInvalidUserIdCharacters(parts[1])
+    ) {
       return UserAliasValidationResult.VALID_USER_ALIAS;
     }
 
