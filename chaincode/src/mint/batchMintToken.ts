@@ -71,12 +71,15 @@ export async function batchMintToken(
         try {
           const mintResponse = await mintToken(ctx, mintOp);
           minted.push(...mintResponse);
-        } catch (e) {
-          errors.push(`index: ${i}, message: ${e.message ?? ""}`);
-        }
 
-        // ensure we're incrementing known supply as we go
-        knownTotalSupply = knownTotalSupply.plus(mintOp.quantity);
+          // ensure we're incrementing known supply as we go, only after a mint succeeds
+          knownTotalSupply = knownTotalSupply.plus(mintOp.quantity);
+        } catch (e) {
+          // a single failure makes the whole batch uncommittable, so stop here
+          // instead of performing further work that would only be discarded
+          errors.push(`index: ${i}, message: ${e.message ?? ""}`);
+          break tokenClassLoop;
+        }
       }
     }
   }

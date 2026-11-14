@@ -107,4 +107,33 @@ describe("batchMintToken", () => {
       BatchMintTokenDto.MAX_AGGREGATE_WRITES = originalMaxAggregateWrites;
     }
   });
+
+  it("should stop at the first failing operation instead of attempting the rest", async () => {
+    // Given
+    const alice = asValidUserAlias("client|alice");
+    const bob = asValidUserAlias("client|bob");
+    const nftClass = nft.tokenClass();
+
+    // no mint allowance is saved, so every operation in the batch fails
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .callingUser(users.admin)
+      .savedState(nftClass)
+      .savedRangeState([]);
+
+    const mintTo = (owner: UserAlias) => ({
+      tokenClassKey: nft.tokenClassKey(),
+      owner,
+      quantity: new BigNumber("1"),
+      authorizedOnBehalf: undefined
+    });
+
+    // When
+    const result = batchMintToken(ctx, [mintTo(alice), mintTo(bob)]);
+
+    // Then
+    await expect(result).rejects.toMatchObject({
+      payload: { errorMessages: [expect.stringContaining("index: 0")] }
+    });
+  });
 });
