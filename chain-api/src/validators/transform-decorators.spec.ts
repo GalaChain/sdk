@@ -165,6 +165,31 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
   });
 
+  it("rejects an in-memory BigNumber whose fixed notation is over-long", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const NewFake = new MockMintTokenDto();
+    NewFake.amount = new BigNumber("9".repeat(300));
+
+    // When
+    const output = await NewFake.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          BigNumberIsNotTooLong: expect.stringContaining(
+            "amount must serialize to no more than 256 characters"
+          )
+        })
+      })
+    ]);
+  });
+
   it("deserializing object-form BigNumber state does not produce a BigNumber and fails validation", async () => {
     // Given
     class MockMintTokenDto extends ChainCallDTO {

@@ -18,8 +18,10 @@ import { IsIn, ValidateBy, ValidationOptions, buildMessage } from "class-validat
 import "reflect-metadata";
 
 import {
+  BIG_NUMBER_STRING_MAX_LENGTH,
   BigNumberIsNotInfinity,
   BigNumberIsNotNaN,
+  BigNumberIsNotTooLong,
   BigNumberIsPositiveInfinityOrFinite,
   IsBigNumber
 } from "./decorators";
@@ -58,7 +60,7 @@ const parseBigNumber = (value: unknown): unknown => {
   if (typeof value === "string") {
     // Leave exponent form and over-long digit strings unchanged so validation fails
     // before BigNumber expands them.
-    if (/[eE]/.test(value) || value.length > 256) {
+    if (/[eE]/.test(value) || value.length > BIG_NUMBER_STRING_MAX_LENGTH) {
       return value;
     }
     const bn = new BigNumber(value);
@@ -87,6 +89,7 @@ export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
 
     IsBigNumber()(target, propertyKey);
     BigNumberIsNotNaN()(target, propertyKey);
+    BigNumberIsNotTooLong()(target, propertyKey);
     if (!opts?.allowInfinity) {
       BigNumberIsNotInfinity()(target, propertyKey);
     } else {

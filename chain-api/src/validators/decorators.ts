@@ -113,6 +113,10 @@ export function ArrayUniqueObjects(property: string, validationOptions?: Validat
   };
 }
 
+// Longest decimal string accepted on the wire. Kept in sync with the in-memory
+// bound below so a finite BigNumber can always round-trip back from its serialized form.
+export const BIG_NUMBER_STRING_MAX_LENGTH = 256;
+
 function fixedNotationSuggestion(value: unknown): string {
   if (typeof value !== "string" && typeof value !== "number") {
     return "";
@@ -220,6 +224,28 @@ export function BigNumberIsNotNaN(validationOptions?: ValidationOptions) {
         },
         defaultMessage(args: ValidationArguments) {
           return `${args.property} must not be NaN`;
+        }
+      }
+    });
+  };
+}
+
+export function BigNumberIsNotTooLong(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "BigNumberIsNotTooLong",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate(value: unknown) {
+          return validateBigNumberOrIgnore(value, (b) => b.toFixed().length <= BIG_NUMBER_STRING_MAX_LENGTH);
+        },
+        defaultMessage(args: ValidationArguments) {
+          return (
+            `${args.property} must serialize to no more than ${BIG_NUMBER_STRING_MAX_LENGTH} characters ` +
+            `in fixed notation`
+          );
         }
       }
     });
