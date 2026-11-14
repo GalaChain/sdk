@@ -98,12 +98,18 @@ export class TrustWalletConnectClient extends BrowserConnectClient {
   }
 
   public async connect() {
+    const generation = ++this.connectionGeneration;
     const injected = await resolveTrustWalletProvider();
+    if (generation !== this.connectionGeneration) {
+      // A newer connect(), a disconnect(), or an authoritative account change
+      // superseded this attempt; do not install a stale provider or account.
+      return this.galaChainAddress;
+    }
     if (injected) {
       this.useEip1193Provider(injected);
     } else {
       this.provider = undefined;
     }
-    return super.connect();
+    return super.connect(generation);
   }
 }

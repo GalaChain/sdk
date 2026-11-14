@@ -40,6 +40,12 @@ declare global {
 export class BrowserConnectClient extends WebSigner {
   protected isInitialized = false;
   protected activeProvider?: ExtendedEip1193Provider;
+  /**
+   * Counter bumped whenever the connected account is superseded (a new connect() call,
+   * a disconnect(), or an authoritative accountsChanged event). A connect() in flight only
+   * publishes its result if the generation it started with is still current.
+   */
+  protected connectionGeneration = 0;
 
   /**
    * Creates a new browser connect client.
@@ -87,6 +93,7 @@ export class BrowserConnectClient extends WebSigner {
    * @param accounts - Array of account addresses from the wallet
    */
   protected onAccountsChanged(accounts: string[]) {
+    this.connectionGeneration++;
     if (accounts.length > 0) {
       this.ethereumAddress = getAddress(accounts[0]);
       this.emit("accountChanged", this.galaChainAddress);
@@ -100,10 +107,13 @@ export class BrowserConnectClient extends WebSigner {
 
   /**
    * Connects to the wallet and requests account access.
+   * @param generation - Internal: the connection generation this call belongs to. Subclasses
+   *   that resolve a provider before delegating here pass the generation they started with so a
+   *   stale resolution cannot overwrite a newer connection, disconnect or account change.
    * @returns Promise resolving to the connected GalaChain address
    * @throws {Error} If no provider is found or connection fails
    */
-  public async connect() {
+  public async connect(generation: number = ++this.connectionGeneration) {
     if (!this.provider) {
       throw new Error("Ethereum provider not found");
     }
@@ -112,6 +122,9 @@ export class BrowserConnectClient extends WebSigner {
 
     try {
       const accounts = (await this.provider.send("eth_requestAccounts", [])) as string[];
+      if (generation !== this.connectionGeneration) {
+        return this.galaChainAddress;
+      }
       this.ethereumAddress = getAddress(accounts[0]);
       return this.galaChainAddress;
     } catch (error: unknown) {
@@ -123,6 +136,7 @@ export class BrowserConnectClient extends WebSigner {
    * Disconnects from the wallet and cleans up event listeners.
    */
   public disconnect() {
+    this.connectionGeneration++;
     if (this.isInitialized && this.activeProvider) {
       this.activeProvider.removeListener("accountsChanged", this.onAccountsChanged);
       this.isInitialized = false;

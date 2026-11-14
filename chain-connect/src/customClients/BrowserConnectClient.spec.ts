@@ -169,3 +169,56 @@ describe("BrowserConnectClient multisig", () => {
     ).rejects.toThrow("Cannot add a wallet signature");
   });
 });
+
+/** A client whose eth_requestAccounts resolution is controlled directly by the test. */
+function clientWithControlledConnect() {
+  const client = new BrowserConnectClient({
+    on: jest.fn(),
+    removeListener: jest.fn(),
+    request: jest.fn()
+  } as unknown as Eip1193Provider);
+  let resolveAccounts!: (accounts: string[]) => void;
+  const pendingAccounts = new Promise<string[]>((resolve) => {
+    resolveAccounts = resolve;
+  });
+  jest
+    .spyOn(client["provider"] as { send: unknown } as { send: jest.Mock }, "send")
+    .mockImplementation(async (method: string) => {
+      if (method === "eth_requestAccounts") {
+        return pendingAccounts;
+      }
+      throw new Error(`Method not mocked: ${method}`);
+    });
+  return { client, resolveAccounts: (accounts: string[]) => resolveAccounts(accounts) };
+}
+
+describe("BrowserConnectClient stale connect completions", () => {
+  it("does not restore the address when a connect() resolves after disconnect()", async () => {
+    // Given
+    const { client, resolveAccounts } = clientWithControlledConnect();
+    const connecting = client.connect();
+
+    // When
+    client.disconnect();
+    resolveAccounts([new Wallet(firstKey).address]);
+    await connecting;
+
+    // Then
+    expect(client.ethereumAddress).toBe("");
+  });
+
+  it("does not overwrite a newer accountsChanged event with an older connect() response", async () => {
+    // Given
+    const { client, resolveAccounts } = clientWithControlledConnect();
+    const connecting = client.connect();
+    const newerAddress = new Wallet(secondKey).address;
+
+    // When
+    (client as unknown as { onAccountsChanged(accounts: string[]): void }).onAccountsChanged([newerAddress]);
+    resolveAccounts([new Wallet(firstKey).address]);
+    await connecting;
+
+    // Then
+    expect(client.ethereumAddress).toBe(newerAddress);
+  });
+});
