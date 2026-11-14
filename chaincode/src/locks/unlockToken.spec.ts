@@ -18,6 +18,7 @@ import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
+import { InvalidDecimalError } from "../token";
 import { MissingLockError, NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
 
 describe("UnlockToken", () => {
@@ -184,6 +185,54 @@ describe("UnlockToken", () => {
     // Then
     expect(response).toEqual(GalaChainResponse.Success(balanceNoLockedHolds));
     expect(getWrites()).toEqual(writesMap(balanceNoLockedHolds));
+  });
+
+  test("rejects a fungible unlock quantity with more decimals than the token class allows", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const currencyClass = currency.tokenClass();
+    const balanceNoLockedHolds = currency.tokenBalance();
+
+    const testLockedHoldName = "some test locked hold name";
+
+    const balanceWithLockedHold = balanceNoLockedHolds.copy();
+    balanceWithLockedHold.lockQuantity(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        lockAuthority: users.testUser1.identityKey,
+        instanceId: currencyInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        name: testLockedHoldName
+      })
+    );
+
+    const overPrecisionQuantity = new BigNumber("0.00000000001"); // 11 decimals, class allows 10
+    expect(overPrecisionQuantity.decimalPlaces()).toBeGreaterThan(currencyClass.decimals);
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, balanceWithLockedHold);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, {
+      tokenInstance: currencyInstanceKey,
+      quantity: overPrecisionQuantity,
+      lockedHoldName: testLockedHoldName,
+      owner: users.testUser1.identityKey
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(new InvalidDecimalError(overPrecisionQuantity, currencyClass.decimals))
+    );
+    expect(getWrites()).toEqual({});
   });
 
   test("prevents users.attacker's attempt to unlock owner's token", async () => {

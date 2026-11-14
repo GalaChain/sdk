@@ -23,7 +23,7 @@ import {
 import BigNumber from "bignumber.js";
 
 import { fetchOrCreateBalance } from "../balances";
-import { fetchTokenClass, fetchTokenInstance } from "../token";
+import { InvalidDecimalError, fetchTokenClass, fetchTokenInstance } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 import { MissingLockError, NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
@@ -107,6 +107,11 @@ export async function unlockFungibleToken(
 
   if (quantityToUnlock.isEqualTo("0")) {
     throw new ValidationFailedError(`Quantity not provided for Unlock Fungible Token Request.`);
+  }
+
+  const decimalPlaces = quantityToUnlock.decimalPlaces() ?? 0;
+  if (decimalPlaces > tokenClass.decimals) {
+    throw new InvalidDecimalError(quantityToUnlock, tokenClass.decimals);
   }
 
   // determine if user is authorized to unlock
