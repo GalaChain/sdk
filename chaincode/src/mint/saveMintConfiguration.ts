@@ -24,7 +24,7 @@ import {
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, putChainObject } from "../utils";
+import { ObjectNotFoundError, getObjectByKey, putChainObject } from "../utils";
 
 export interface IMintConfiguration {
   collection: string;
@@ -82,6 +82,26 @@ export async function saveTokenMintConfiguration(
         `cannot define preMintBurn, postMintBurn, or postMintLock for a non-fungible token class. ` +
         `These post-processing effects are not supported for non-fungible tokens.`
     );
+  }
+
+  // This save replaces the whole configuration record for the token class.
+  // Read the existing configuration first so its key joins the transaction
+  // read set. That lets the ledger reject a concurrent authorized save against
+  // the same prior state instead of letting the later write silently overwrite
+  // the earlier change (lost update).
+  const configurationKey = TokenMintConfiguration.getCompositeKeyFromParts(TokenMintConfiguration.INDEX_KEY, [
+    collection,
+    category,
+    type,
+    additionalKey
+  ]);
+
+  try {
+    await getObjectByKey(ctx, TokenMintConfiguration, configurationKey);
+  } catch (e) {
+    if (!(e instanceof ObjectNotFoundError)) {
+      throw e;
+    }
   }
 
   const newConfiguration = plainToInstance(TokenMintConfiguration, {

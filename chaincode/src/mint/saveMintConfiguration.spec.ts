@@ -84,4 +84,36 @@ describe("saveTokenMintConfiguration", () => {
     expect(result).toBeInstanceOf(TokenMintConfiguration);
     expect(result.postMintBurn?.burnPercentage).toBe(0.25);
   });
+
+  it("reads the existing configuration key before replacing it", async () => {
+    // Given
+    const currencyClass = currency.tokenClass();
+    const { collection, category, type, additionalKey } = currency.tokenClassKey();
+    const configurationKey = TokenMintConfiguration.getCompositeKeyFromParts(
+      TokenMintConfiguration.INDEX_KEY,
+      [collection, category, type, additionalKey]
+    );
+    const existingConfiguration = plainToInstance(TokenMintConfiguration, {
+      collection,
+      category,
+      type,
+      additionalKey,
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.1 })
+    });
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .caClientIdentity("curator", "CuratorOrg")
+      .savedState(currencyClass, existingConfiguration);
+
+    // When
+    await saveTokenMintConfiguration(ctx, {
+      collection,
+      category,
+      type,
+      additionalKey,
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+
+    // Then
+    expect(Object.keys(ctx.stub.getReads())).toContain(configurationKey);
+  });
 });
