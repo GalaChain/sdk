@@ -49,6 +49,9 @@ export interface MintTokenParams {
   quantity: BigNumber;
   authorizedOnBehalf: AuthorizedOnBehalf | undefined;
   knownTotalSupply?: BigNumber | undefined;
+  // When a caller has just granted the allowance to redeem, it can pass that grant here so this
+  // mint spends exactly that allowance instead of fetching and possibly consuming an older one.
+  applicableAllowances?: TokenAllowance[] | undefined;
 }
 
 export function parseMintTokenParams(plain: Record<string, unknown>): MintTokenParams {
@@ -119,7 +122,14 @@ export async function mintToken(
 
 async function mintTokenInternal(
   ctx: GalaChainContext,
-  { tokenClassKey, owner, quantity, authorizedOnBehalf, knownTotalSupply }: MintTokenParams
+  {
+    tokenClassKey,
+    owner,
+    quantity,
+    authorizedOnBehalf,
+    knownTotalSupply,
+    applicableAllowances
+  }: MintTokenParams
 ): Promise<Array<TokenInstanceKey>> {
   const callingOnBehalf = authorizedOnBehalf?.callingOnBehalf ?? ctx.callingUser;
 
@@ -148,7 +158,8 @@ async function mintTokenInternal(
     allowanceType: AllowanceType.Mint
   };
 
-  let applicableAllowanceResponse: TokenAllowance[] = await fetchAllowances(ctx, fetchAllowancesData);
+  let applicableAllowanceResponse: TokenAllowance[] =
+    applicableAllowances ?? (await fetchAllowances(ctx, fetchAllowancesData));
 
   // Filter allowances to only include those granted by current authorities
   applicableAllowanceResponse = applicableAllowanceResponse.filter((allowance) =>

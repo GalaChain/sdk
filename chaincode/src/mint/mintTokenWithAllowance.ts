@@ -48,7 +48,7 @@ export async function mintTokenWithAllowance(
     throw new MintTokenWithAllowanceInstanceError(tokenInstance);
   }
 
-  const response = await grantAllowance(ctx, {
+  const grantedAllowances = await grantAllowance(ctx, {
     tokenInstance: await createValidDTO(TokenInstanceQueryKey, { ...tokenClassKey, instance: tokenInstance }),
     allowanceType: AllowanceType.Mint,
     quantities: [{ user: ctx.callingUser, quantity }],
@@ -56,11 +56,15 @@ export async function mintTokenWithAllowance(
     expires: 0
   });
 
+  // Redeem the allowance just granted for this call, so the mint spends it rather than an older
+  // eligible grant. That keeps the new grant from being left unused, where a later call sharing
+  // the same creation time would then be rejected as an overwrite of a still-useable allowance.
   const tokenInstanceArray = await mintToken(ctx, {
     tokenClassKey: tokenClassKey,
     owner,
     quantity,
-    authorizedOnBehalf: undefined
+    authorizedOnBehalf: undefined,
+    applicableAllowances: grantedAllowances
   });
 
   return tokenInstanceArray;
