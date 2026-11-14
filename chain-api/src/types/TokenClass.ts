@@ -29,7 +29,7 @@ import {
 } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
-import { ChainKey } from "../utils";
+import { ChainKey, ValidationFailedError } from "../utils";
 import { BigNumberIsNotNegative, BigNumberProperty, IsUserAlias } from "../validators";
 import { ChainObject } from "./ChainObject";
 import { UserAlias } from "./UserAlias";
@@ -330,11 +330,33 @@ function createUpdated(existingToken: TokenClass, toUpdate: ToUpdate): TokenClas
   }
 
   if (Array.isArray(toUpdate.authorities) && toUpdate.authorities.length > 0) {
-    newToken.authorities =
+    newToken.authorities = normalizeTokenClassAuthorities(
       toUpdate.overwriteAuthorities === true
         ? toUpdate.authorities
-        : Array.from(new Set(newToken.authorities.concat(toUpdate.authorities))).sort();
+        : newToken.authorities.concat(toUpdate.authorities)
+    );
   }
 
   return newToken;
+}
+
+// Upper bound on how many authorities a single token class can hold, so the record
+// stays small enough to read, update and resolve from within transaction limits.
+export const MAX_TOKEN_CLASS_AUTHORITIES = 1000;
+
+/**
+ * Deduplicates and sorts token class authorities so the stored list stays canonical,
+ * and rejects a list that exceeds the supported size.
+ */
+export function normalizeTokenClassAuthorities(authorities: UserAlias[]): UserAlias[] {
+  const normalized = Array.from(new Set(authorities)).sort() as UserAlias[];
+
+  if (normalized.length > MAX_TOKEN_CLASS_AUTHORITIES) {
+    throw new ValidationFailedError(
+      `Token class may define at most ${MAX_TOKEN_CLASS_AUTHORITIES} authorities, ` +
+        `received ${normalized.length}`
+    );
+  }
+
+  return normalized;
 }

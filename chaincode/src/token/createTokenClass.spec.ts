@@ -255,3 +255,49 @@ it.each([
     expect(getWrites()).toEqual({});
   }
 });
+
+it("should deduplicate authorities on create", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("1000000000"),
+    maxSupply: new BigNumber("10000000000"),
+    name: "TESTCURRENCY",
+    description: "A mock currency for automated tests.",
+    decimals: 4,
+    network: "GC",
+    totalMintAllowance: new BigNumber("100000000"),
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTCOIN",
+    isNonFungible: false,
+    authorities: [users.admin.identityKey, users.admin.identityKey] as UserAlias[]
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(GalaChainResponse.Success(tokenClassKey));
+
+  const expectedInstance = currency.tokenInstance();
+  const expectedClass = currency.tokenClass((defaults) => {
+    const { tokenClass, signature, uniqueKey, dtoOperation, ...fromDto } = dto;
+    const missingInDto = { contractAddress: undefined, metadataAddress: undefined, rarity: undefined };
+    return {
+      ...defaults,
+      ...fromDto,
+      authorities: [users.admin.identityKey],
+      ...missingInDto,
+      ...tokenClass
+    };
+  });
+  expect(getWrites()).toEqual(writesMap(expectedInstance, expectedClass));
+});

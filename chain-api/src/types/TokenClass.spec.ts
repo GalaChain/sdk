@@ -16,7 +16,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import { ChainObject } from "./ChainObject";
-import { TokenClass, TokenClassKey } from "./TokenClass";
+import { MAX_TOKEN_CLASS_AUTHORITIES, TokenClass, TokenClassKey } from "./TokenClass";
 import { UserAlias } from "./UserAlias";
 
 const existingToken = plainToInstance(TokenClass, {
@@ -118,6 +118,48 @@ it("should augment authorities when overwriteAuthorities is the string false", a
     ...existingToken.toPlainObject(),
     authorities: ["client|new-admin", "client|old-admin"]
   });
+});
+
+it("should deduplicate authorities when augmenting the list", async () => {
+  // Given - an update that repeats the existing authority and a new one twice
+  const update = {
+    authorities: ["client|old-admin", "client|new-admin", "client|new-admin"] as UserAlias[]
+  };
+
+  // When
+  const updatedToken = existingToken.updatedWith(update);
+
+  // Then
+  expect(updatedToken.authorities).toEqual(["client|new-admin", "client|old-admin"]);
+});
+
+it("should deduplicate and sort authorities when overwriting the list", async () => {
+  // Given
+  const update = {
+    authorities: ["client|b-admin", "client|a-admin", "client|b-admin"] as UserAlias[],
+    overwriteAuthorities: true
+  };
+
+  // When
+  const updatedToken = existingToken.updatedWith(update);
+
+  // Then
+  expect(updatedToken.authorities).toEqual(["client|a-admin", "client|b-admin"]);
+});
+
+it("should reject an authorities list that exceeds the supported size", async () => {
+  // Given - more distinct authorities than the supported maximum
+  const authorities = Array.from(
+    { length: MAX_TOKEN_CLASS_AUTHORITIES + 1 },
+    (_unused, i) => `client|admin${i}` as UserAlias
+  );
+  const update = { authorities, overwriteAuthorities: true };
+
+  // When
+  const update_ = () => existingToken.updatedWith(update);
+
+  // Then
+  expect(update_).toThrow(`Token class may define at most ${MAX_TOKEN_CLASS_AUTHORITIES} authorities`);
 });
 
 it("rejects a non-fungible token class with non-zero decimals", async () => {

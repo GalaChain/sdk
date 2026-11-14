@@ -19,7 +19,8 @@ import {
   TokenInstance,
   UserAlias,
   ValidationFailedError,
-  createValidChainObject
+  createValidChainObject,
+  normalizeTokenClassAuthorities
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
@@ -93,7 +94,7 @@ export async function createTokenClass(
     totalMintAllowance: params.totalMintAllowance,
     totalSupply: params.totalSupply,
     totalBurned: params.totalBurned,
-    authorities: params.authorities,
+    authorities: normalizeTokenClassAuthorities(params.authorities),
     ...(params.quantityLimit !== undefined ? { quantityLimit: params.quantityLimit } : {})
   });
 
