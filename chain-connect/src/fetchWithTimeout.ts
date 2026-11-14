@@ -16,6 +16,33 @@
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
+const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+/**
+ * Rejects request URLs that would send signed payloads or registration data in
+ * cleartext. https is always accepted; http is accepted only for loopback hosts,
+ * so a local development server keeps working without opening up remote cleartext.
+ */
+function requireSecureUrl(rawUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid request URL: ${rawUrl}`);
+  }
+
+  if (url.protocol === "https:") {
+    return;
+  }
+
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.protocol === "http:" && LOCAL_HTTP_HOSTS.has(host)) {
+    return;
+  }
+
+  throw new Error("Request URL must use https. http is allowed only for localhost.");
+}
+
 export interface FetchWithTimeoutOptions {
   /** Deadline for the whole request, including reading the body. Must be a positive, finite number of milliseconds; any other value falls back to the default and there is no unlimited mode. */
   timeoutMs?: number;
@@ -60,6 +87,8 @@ export async function fetchWithTimeout(
   init: RequestInit,
   options: FetchWithTimeoutOptions = {}
 ): Promise<FetchedResponse> {
+  requireSecureUrl(url);
+
   const timeoutMs = resolvePositiveFiniteLimit(options.timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
   const maxBytes = resolvePositiveFiniteLimit(options.maxResponseBytes, DEFAULT_MAX_RESPONSE_BYTES);
   const controller = new AbortController();

@@ -388,4 +388,33 @@ describe("fetchWithTimeout", () => {
     await expect(pending).rejects.toThrow("Request was aborted");
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  it("rejects a remote http URL without sending a request", async () => {
+    // Given
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow("Request URL must use https. http is allowed only for localhost.");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("allows an http URL for a loopback host", async () => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://localhost:3000", { method: "POST" });
+
+    // Then
+    await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+  });
 });
