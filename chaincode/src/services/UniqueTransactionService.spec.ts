@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { BatchDto, UserAlias, createValidDTO } from "@gala-chain/api";
+import { BatchDto, InvalidCompositeKeyError, UserAlias, createValidDTO } from "@gala-chain/api";
 import {
   TestChaincode,
   fixture,
@@ -215,6 +215,31 @@ describe("UniqueTransactionService", () => {
     await expect(
       UniqueTransactionService.ensureUniqueTransaction(ctx, "global-legacy-uk", { global: true })
     ).rejects.toThrow(UniqueTransactionConflictError);
+  });
+
+  it("rejects a uniqueKey whose NUL separators could collide with another caller's record", async () => {
+    // Given a two-part record stored for another caller
+    const other = new CallerUniqueTransaction();
+    other.caller = "client|alice";
+    other.uniqueKey = "shared-uk";
+    other.created = 1;
+    other.transactionId = "old-tx";
+
+    const { ctx } = fixture(TestGalaContract)
+      .callingUser({
+        alias: "client|bob" as UserAlias,
+        ethAddress: users.testUser1.ethAddress,
+        roles: users.testUser1.roles
+      })
+      .savedState(other);
+
+    // and a uniqueKey crafted so its NUL separator serializes like that two-part key
+    const craftedKey = `client|alice${"\u0000"}shared-uk`;
+
+    // When & Then the crafted key is rejected before it can read the other record
+    await expect(UniqueTransactionService.ensureUniqueTransaction(ctx, craftedKey)).rejects.toThrow(
+      InvalidCompositeKeyError
+    );
   });
 
   it("rejects a key already stored without a caller", async () => {

@@ -12,8 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainError, ErrorCode } from "@gala-chain/api";
-import { Context } from "fabric-contract-api";
+import { ChainError, ChainObject, ErrorCode } from "@gala-chain/api";
 
 import { GalaChainContext, GalaChainStub } from "../types";
 import { getObjectByKey, putChainObject } from "../utils/state";
@@ -59,8 +58,12 @@ export class UniqueTransactionService {
     }
   }
 
-  private static getUniqueTransactionKey(ctx: Context, parts: string[]): string {
-    return ctx.stub.createCompositeKey(UniqueTransactionService.UT_INDEX_KEY, parts);
+  // Build the lookup key through the shared key builder so each component is
+  // held to the same delimiter rules as a write. A part containing a NUL
+  // separator is rejected here instead of being passed to the Fabric shim,
+  // which would let a single part collide with another caller's two-part record.
+  private static getUniqueTransactionKey(parts: string[]): string {
+    return ChainObject.getCompositeKeyFromParts(UniqueTransactionService.UT_INDEX_KEY, parts);
   }
 
   private static async putUniqueTransaction(
@@ -87,7 +90,7 @@ export class UniqueTransactionService {
     uniqueKey: string,
     parts: string[]
   ): Promise<void> {
-    const key = UniqueTransactionService.getUniqueTransactionKey(ctx, parts);
+    const key = UniqueTransactionService.getUniqueTransactionKey(parts);
     const lookupClass = parts.length === 1 ? UniqueTransaction : CallerUniqueTransaction;
     await getObjectByKey(ctx, lookupClass, key)
       .then((ut) => {
