@@ -39,4 +39,58 @@ describe("GalaChainResponseError", () => {
     expect(typeof error.Error).toBe("string");
     expect(error.message).toBe("nope");
   });
+
+  it("reads a direct GalaChain error envelope with no wrapper fields", () => {
+    // Given
+    const error = new GalaChainResponseError({
+      Status: 0,
+      Message: "Token class not found",
+      ErrorKey: "TOKEN_CLASS_NOT_FOUND",
+      ErrorCode: 404,
+      ErrorPayload: { tokenClassKey: "none$none$none$none" }
+    } as never);
+
+    // Then
+    expect(error.Error).toBe("TOKEN_CLASS_NOT_FOUND");
+    expect(error.message).toBe("Token class not found");
+    expect(error.ErrorCode).toBe(404);
+    expect(error.ErrorPayload).toEqual({ tokenClassKey: "none$none$none$none" });
+  });
+
+  it("keeps a nested error's code and payload when its ErrorKey is missing", () => {
+    // Given
+    const error = new GalaChainResponseError({
+      message: "outer message",
+      error: { ErrorCode: 404, ErrorPayload: { tokenClassKey: "none$none$none$none" } }
+    } as never);
+
+    // Then
+    expect(error.Error).toBe("UNKNOWN");
+    expect(error.message).toBe("outer message");
+    expect(error.ErrorCode).toBe(404);
+    expect(error.ErrorPayload).toEqual({ tokenClassKey: "none$none$none$none" });
+  });
+
+  it("prefers a nested error's own message over the outer wrapper message", () => {
+    // Given
+    const error = new GalaChainResponseError({
+      message: "outer message",
+      error: { ErrorKey: "TOKEN_CLASS_NOT_FOUND", Message: "nested message" }
+    } as never);
+
+    // Then
+    expect(error.message).toBe("nested message");
+  });
+
+  it("rejects a nonnumeric ErrorCode instead of storing it as-is", () => {
+    // Given
+    const error = new GalaChainResponseError({
+      message: "outer message",
+      error: { ErrorKey: "TOKEN_CLASS_NOT_FOUND", ErrorCode: "404" }
+    } as never);
+
+    // Then
+    expect(error.ErrorCode).toBe(500);
+    expect(typeof error.ErrorCode).toBe("number");
+  });
 });
