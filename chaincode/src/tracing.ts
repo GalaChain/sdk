@@ -182,7 +182,34 @@ function isValidParentTrace(traceCtx: OtelTraceContext): boolean {
 }
 
 /**
+ * Resolves the parent context for a SERVER span. Keeps a recording ambient span
+ * (a nested call under an enclosing batch.operation) as the parent; falls back to
+ * the caller trace only at the outer transaction boundary, where no local span is
+ * recording yet.
+ */
+function resolveTransactionParentContext(parent: OtelTraceContext | undefined) {
+  const activeCtx = context.active();
+  if (trace.getSpan(activeCtx)?.isRecording()) {
+    return activeCtx;
+  }
+  if (parent && isValidParentTrace(parent)) {
+    return trace.setSpanContext(ROOT_CONTEXT, {
+      traceId: parent.traceId.toLowerCase(),
+      spanId: parent.spanId.toLowerCase(),
+      traceFlags: TraceFlags.SAMPLED,
+      isRemote: true
+    });
+  }
+  return activeCtx;
+}
+
+/**
  * Starts a SERVER span for a chaincode method, optionally as a child of dto.trace.
+ *
+ * A recording ambient span (for example an enclosing batch.operation) takes
+ * precedence over the caller trace: a nested call stays a child of the operation
+ * that dispatched it. The caller trace is used only at the outer transaction
+ * boundary, where no local span is active yet.
  */
 export function startTransactionSpan(
   name: string,
@@ -194,15 +221,7 @@ export function startTransactionSpan(
       return undefined;
     }
 
-    let parentCtx = context.active();
-    if (parent && isValidParentTrace(parent)) {
-      parentCtx = trace.setSpanContext(ROOT_CONTEXT, {
-        traceId: parent.traceId.toLowerCase(),
-        spanId: parent.spanId.toLowerCase(),
-        traceFlags: TraceFlags.SAMPLED,
-        isRemote: true
-      });
-    }
+    const parentCtx = resolveTransactionParentContext(parent);
 
     return trace.getTracer(TRACER_NAME).startSpan(
       name,

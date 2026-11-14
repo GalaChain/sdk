@@ -494,4 +494,57 @@ describe("tracing", () => {
 
     await ctx.otel.end();
   });
+
+  it("should parent a nested transaction span to the active operation, not the caller trace", async () => {
+    // Given — an enclosing batch.operation span is active and caller trace metadata is supplied
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    await _resetTracingForTests();
+
+    const callerTrace = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7"
+    };
+    const operation = startChildSpan("batch.operation", {});
+    expect(operation?.isRecording()).toBe(true);
+
+    // When — a nested method starts its SERVER span while the operation is active
+    let nested: Span | undefined;
+    await runInSpanContext(operation, async () => {
+      nested = startTransactionSpan("TestContract:Nested", callerTrace);
+    });
+
+    // Then — the nested span is a child of the operation, not a sibling under the caller
+    const parentSpanId = (nested as unknown as { parentSpanContext?: { spanId?: string } })?.parentSpanContext
+      ?.spanId;
+    expect(nested?.spanContext().traceId).toBe(operation?.spanContext().traceId);
+    expect(parentSpanId).toBe(operation?.spanContext().spanId);
+    expect(nested?.spanContext().traceId).not.toBe(callerTrace.traceId);
+
+    endChildSpan(operation);
+    await endTransactionSpan(nested);
+  });
+
+  it("should parent the outer transaction span to the caller trace when no span is active", async () => {
+    // Given — the outer transaction boundary: no local span is active yet
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    await _resetTracingForTests();
+
+    const callerTrace = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7"
+    };
+
+    // When
+    const span = startTransactionSpan("TestContract:Outer", callerTrace);
+
+    // Then — the SERVER span links to the caller trace
+    const parentSpanId = (span as unknown as { parentSpanContext?: { spanId?: string } })?.parentSpanContext
+      ?.spanId;
+    expect(span?.spanContext().traceId).toBe(callerTrace.traceId);
+    expect(parentSpanId).toBe(callerTrace.spanId);
+
+    await endTransactionSpan(span);
+  });
 });
