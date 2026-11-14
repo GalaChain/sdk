@@ -91,20 +91,27 @@ export async function fetchMintAllowanceSupply(
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
-  let startingKnownMintAllowancesCount: BigNumber = new BigNumber("0");
-  let updatedKnownMintAllowancesCount: BigNumber = new BigNumber("0");
+  // The oldest grants in the window share a created time. Their recorded baselines can
+  // differ when earlier history was visible to some grants but not others, so establish
+  // the baseline from the tied grant that covers the most prior history rather than from
+  // whichever grant happens to sort first by key.
+  const oldestCreated: number | undefined =
+    previousRequests.length > 0 ? previousRequests[0].created : undefined;
 
-  let firstResult = true;
+  let startingKnownMintAllowancesCount: BigNumber = new BigNumber("0");
 
   for (const entry of previousRequests) {
-    if (firstResult && entry.totalKnownMintAllowancesCount.isGreaterThan(startingKnownMintAllowancesCount)) {
-      // establish base line for first result
+    if (
+      entry.created === oldestCreated &&
+      entry.totalKnownMintAllowancesCount.isGreaterThan(startingKnownMintAllowancesCount)
+    ) {
       startingKnownMintAllowancesCount = entry.totalKnownMintAllowancesCount;
-      updatedKnownMintAllowancesCount = new BigNumber(entry.totalKnownMintAllowancesCount);
     }
+  }
 
-    firstResult = false;
+  let updatedKnownMintAllowancesCount: BigNumber = new BigNumber(startingKnownMintAllowancesCount);
 
+  for (const entry of previousRequests) {
     updatedKnownMintAllowancesCount = updatedKnownMintAllowancesCount.plus(entry.quantity);
   }
 

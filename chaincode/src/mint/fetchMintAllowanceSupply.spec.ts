@@ -135,6 +135,35 @@ describe("fetchMintAllowanceSupply", () => {
     expect(supply.isEqualTo("10")).toBe(true);
   });
 
+  it("establishes the baseline from the tied grant with the most known history", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+    const zeroBaseline = await allowanceRequest(ctx, tokenClass, {
+      id: "zero-baseline",
+      ageMs: 1,
+      grantedTo: "client|userZ",
+      baseline: "0",
+      quantity: "3"
+    });
+    const knownBaseline = await allowanceRequest(ctx, tokenClass, {
+      id: "known-baseline",
+      ageMs: 1,
+      grantedTo: "client|userA",
+      baseline: "100",
+      quantity: "2"
+    });
+
+    testFixture.savedRangeState([zeroBaseline, knownBaseline]);
+
+    // When
+    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
+
+    // Then
+    expect(supply.isEqualTo("105")).toBe(true);
+  });
+
   it("does not add a newer baseline on top of an older grant inside the window", async () => {
     const tokenClass = currency.tokenClass();
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
