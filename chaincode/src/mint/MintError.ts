@@ -17,6 +17,7 @@ import {
   ConflictError,
   DefaultError,
   MintTokenDto,
+  TokenInstance,
   TokenInstanceKey,
   ValidationFailedError
 } from "@gala-chain/api";
@@ -85,6 +86,16 @@ export class InsufficientMintAllowanceError extends ValidationFailedError {
       tokenInstanceKey: tokenInstanceKey.toStringKey(),
       owner
     });
+  }
+}
+
+export class MintTokenWithAllowanceInstanceError extends ValidationFailedError {
+  constructor(tokenInstance: BigNumber) {
+    super(
+      `MintTokenWithAllowance grants and redeems a mint allowance at instance ` +
+        `${TokenInstance.FUNGIBLE_TOKEN_INSTANCE.toFixed()}, but received instance ${tokenInstance.toFixed()}.`,
+      { tokenInstance: tokenInstance.toFixed() }
+    );
   }
 }
 

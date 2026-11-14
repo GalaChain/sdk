@@ -15,6 +15,7 @@
 import {
   AllowanceType,
   TokenClassKey,
+  TokenInstance,
   TokenInstanceKey,
   TokenInstanceQueryKey,
   UserAlias,
@@ -24,6 +25,7 @@ import { BigNumber } from "bignumber.js";
 
 import { grantAllowance } from "../allowances";
 import { GalaChainContext } from "../types";
+import { MintTokenWithAllowanceInstanceError } from "./MintError";
 import { mintToken } from "./mintToken";
 
 export interface MintTokenWithAllowanceParams {
@@ -38,6 +40,13 @@ export async function mintTokenWithAllowance(
   params: MintTokenWithAllowanceParams
 ): Promise<Array<TokenInstanceKey>> {
   const { tokenClassKey, tokenInstance, quantity, owner } = params;
+
+  // The granted mint allowance is redeemed at the fungible instance, so the grant must
+  // target the same instance. Reject a noncanonical instance instead of creating a grant
+  // in an incompatible namespace.
+  if (!tokenInstance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
+    throw new MintTokenWithAllowanceInstanceError(tokenInstance);
+  }
 
   const response = await grantAllowance(ctx, {
     tokenInstance: await createValidDTO(TokenInstanceQueryKey, { ...tokenClassKey, instance: tokenInstance }),
