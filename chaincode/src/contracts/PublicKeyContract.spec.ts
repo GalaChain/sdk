@@ -393,6 +393,54 @@ describe("RegisterUser", () => {
     // Then
     expect(response).toEqual(transactionSuccess("Registration of eth| users is no longer required."));
   });
+
+  it("should allow registering a client alias over a role-only profile for the same key", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const adminPrivateKey = process.env.DEV_ADMIN_PRIVATE_KEY as string;
+    const { privateKey, publicKey } = signatures.genKeyPair();
+    const ethAddress = signatures.getEthAddress(publicKey);
+
+    // a role update for the unregistered eth| user creates a provisional profile
+    const rolesDto = await createValidSubmitDTO(UpdateUserRolesDto, {
+      user: `eth|${ethAddress}` as UserAlias,
+      roles: ["CUSTOM_ETH_ROLE"]
+    })
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdateUserRoles")
+      .signed(adminPrivateKey);
+    expect(await chaincode.invoke("PublicKeyContract:UpdateUserRoles", rolesDto)).toEqual(
+      transactionSuccess()
+    );
+
+    // When
+    const registerDto = await createValidSubmitDTO(RegisterUserDto, {
+      user: "client|upgraded" as UserAlias,
+      publicKey
+    });
+    const signedRegisterDto = registerDto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .withPublicKeySignedBy(privateKey)
+      .signed(adminPrivateKey);
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedRegisterDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(await getPublicKey(chaincode, registerDto.user)).toEqual(
+      transactionSuccess({
+        publicKey: PublicKeyService.normalizePublicKey(publicKey)
+      })
+    );
+
+    // the address is now bound to the client alias and keeps the assigned roles
+    expect(await getUserProfile(chaincode, ethAddress)).toEqual(
+      transactionSuccess({
+        alias: registerDto.user,
+        ethAddress,
+        roles: ["CUSTOM_ETH_ROLE"],
+        signatureQuorum: 1
+      })
+    );
+  });
 });
 
 describe("UpdatePublicKey", () => {
@@ -432,6 +480,46 @@ describe("UpdatePublicKey", () => {
       .signed(newPrivateKey);
     const verifyResponse = await chaincode.invoke("PublicKeyContract:VerifySignature", signedWithNewKey);
     expect(verifyResponse).toEqual(transactionSuccess());
+  });
+
+  it("should allow rotating a key into an address that has only a role-only profile", async () => {
+    // Given
+    const { chaincode, user } = await setup();
+    const adminPrivateKey = process.env.DEV_ADMIN_PRIVATE_KEY as string;
+    const newPrivateKey = "62fa12aaf85829fab618755747a7f75c256bfc5ceab2cc24c668c55f1985cfad";
+    const newPublicKey =
+      "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
+    const newAddress = signatures.getEthAddress(newPublicKey);
+
+    // a role update reserves the target address with a provisional profile
+    const rolesDto = await createValidSubmitDTO(UpdateUserRolesDto, {
+      user: `eth|${newAddress}` as UserAlias,
+      roles: ["CUSTOM_ETH_ROLE"]
+    })
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdateUserRoles")
+      .signed(adminPrivateKey);
+    expect(await chaincode.invoke("PublicKeyContract:UpdateUserRoles", rolesDto)).toEqual(
+      transactionSuccess()
+    );
+
+    // When
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
+    const signedUpdateDto = updateDto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newPrivateKey)
+      .signed(user.privateKey);
+    const updateResponse = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedUpdateDto);
+
+    // Then
+    expect(updateResponse).toEqual(transactionSuccess());
+    expect(await getPublicKey(chaincode, user.alias)).toEqual(
+      transactionSuccess({
+        publicKey: PublicKeyService.normalizePublicKey(newPublicKey)
+      })
+    );
   });
 
   it("should reject update public key when the new-key proof names a different user", async () => {

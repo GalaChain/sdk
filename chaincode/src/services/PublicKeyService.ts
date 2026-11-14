@@ -186,6 +186,22 @@ export class PublicKeyService {
     return profile as UserProfileStrict;
   }
 
+  /**
+   * A role-only profile is a provisional profile created by a role update for an
+   * otherwise unregistered eth| user. It is keyed by the user's eth address,
+   * carries the self-custody eth| alias for that address, and has no signers.
+   * Such a profile does not complete registration, so it must not permanently
+   * reserve the address: registration or key rotation that proves possession of
+   * the matching key may replace it.
+   */
+  public static isRoleOnlyProfile(profile: UserProfileStrict, address: string): boolean {
+    return (
+      profile.signers === undefined &&
+      profile.alias.startsWith("eth|") &&
+      profile.alias.slice(4).toLowerCase() === address.toLowerCase()
+    );
+  }
+
   public static async getPublicKey(ctx: GalaChainContext, userId: UserAlias): Promise<PublicKey | undefined> {
     const key = PublicKeyService.getPublicKeyKey(ctx, userId);
     const data = await ctx.stub.getCachedState(key);
@@ -309,10 +325,14 @@ export class PublicKeyService {
     // Otherwise, for multisig, we use the provided user alias as the address
     const address = publicKey ? PublicKeyService.getUserAddress(publicKey) : userAlias;
 
-    // If user profile already exists on chain for this ethereum address,
-    // we should not allow registering the same user again
+    // If a user profile already exists on chain for this ethereum address, we
+    // should not allow registering the same user again. A provisional role-only
+    // profile is the exception: it does not complete registration, so possession
+    // of the matching key may upgrade it while keeping its assigned roles.
     const existingUserProfile = await PublicKeyService.getUserProfile(ctx, address);
-    if (existingUserProfile !== undefined) {
+    const upgradeRoleOnlyProfile =
+      existingUserProfile !== undefined && PublicKeyService.isRoleOnlyProfile(existingUserProfile, address);
+    if (existingUserProfile !== undefined && !upgradeRoleOnlyProfile) {
       throw new ProfileExistsError(address, existingUserProfile.alias);
     }
 
@@ -325,8 +345,13 @@ export class PublicKeyService {
 
     const addressObj = signers ? {} : { ethAddress: address };
 
+    // Keep roles already assigned to a provisional profile being upgraded;
+    // otherwise assign the default roles for a fresh registration.
+    const profileRoles =
+      existingUserProfile !== undefined && upgradeRoleOnlyProfile ? existingUserProfile.roles : undefined;
+
     // Create user profile for this address
-    await PublicKeyService.putUserProfile(ctx, userAlias, undefined, addressObj, signers, signatureQuorum);
+    await PublicKeyService.putUserProfile(ctx, userAlias, profileRoles, addressObj, signers, signatureQuorum);
 
     return userAlias;
   }
@@ -392,10 +417,11 @@ export class PublicKeyService {
     // do it also for unregistered users (no check if profile exists)
     await PublicKeyService.invalidateUserProfile(ctx, oldAddress);
 
-    // ensure no user profile exists under new address
+    // ensure no user profile exists under new address, unless it is a
+    // provisional role-only profile that possession of the new key may replace
     const newAddress = PublicKeyService.getUserAddress(newPublicKey);
     const newUserProfile = await PublicKeyService.getUserProfile(ctx, newAddress);
-    if (newUserProfile !== undefined) {
+    if (newUserProfile !== undefined && !PublicKeyService.isRoleOnlyProfile(newUserProfile, newAddress)) {
       throw new ProfileExistsError(newAddress, newUserProfile.alias);
     }
 
