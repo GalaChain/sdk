@@ -14,11 +14,31 @@
  */
 import { ConflictError } from "@gala-chain/api";
 
+// The uniqueKey is caller-supplied. A readable logger renders the message text as
+// is, so a key containing line breaks or other control characters could add
+// apparent log lines and confuse line-based review. Escape control characters in
+// the rendered message while keeping the raw values in the structured payload.
+// Escapes char-by-char (rather than a control-char regex) to avoid an eslint
+// no-control-regex literal.
+function escapeControlCharacters(value: string): string {
+  let escaped = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isControlCharacter = code < 32 || code === 127;
+    escaped += isControlCharacter ? "\\x" + code.toString(16).padStart(2, "0") : value[i];
+  }
+  return escaped;
+}
+
 export class UniqueTransactionConflictError extends ConflictError {
   constructor(uniqueKey: string, transactionId: string) {
-    super(`Unique transaction key ${uniqueKey} is already saved for transaction ${transactionId}`, {
-      uniqueKey,
-      transactionId
-    });
+    super(
+      `Unique transaction key ${escapeControlCharacters(uniqueKey)} is already saved ` +
+        `for transaction ${escapeControlCharacters(transactionId)}`,
+      {
+        uniqueKey,
+        transactionId
+      }
+    );
   }
 }
