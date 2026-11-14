@@ -98,13 +98,13 @@ export async function fetchMintSupply(
         }
         oldestCreated = entry.created;
 
-        // inverted timeKeys read most recent first; using unshift sorts a new array as oldest first.
-        // essentially, we rewind the tape and then play it forward.
+        // inverted timeKeys read most recent first; append while scanning and reverse once below
+        // so the array ends up oldest first. essentially, we rewind the tape and then play it forward.
         // covering the following possible scenarios:
         //     a) no results yet - empty array, start with zero below.
         //     b) no recent results. continue back toward the beginning of the ledger until we find at least one.
         //     c) recent results. Get all results within two past block spans to cover any missing timestamp gaps from concurrent recent transactions.
-        previousRequests.unshift(entry);
+        previousRequests.push(entry);
       }
     }
   } catch (e) {
@@ -113,6 +113,9 @@ export async function fetchMintSupply(
     }
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
+
+  // Reverse once so the collected records are ordered oldest first for the baseline below.
+  previousRequests.reverse();
 
   // The oldest records set the baseline. A batch writes several records with one time key and
   // a growing baseline for each, so use the smallest baseline among them.

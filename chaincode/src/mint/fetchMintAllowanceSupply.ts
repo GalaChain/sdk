@@ -84,12 +84,17 @@ export async function fetchMintAllowanceSupply(
           break;
         }
 
-        previousRequests.unshift(entry);
+        // Inverted time keys read most recent first; append while scanning and reverse once below
+        // so the array ends up oldest first, keeping collection linear instead of shifting on each insert.
+        previousRequests.push(entry);
       }
     }
   } catch (e) {
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
+
+  // Reverse once so the collected grants are ordered oldest first for the baseline below.
+  previousRequests.reverse();
 
   // The oldest grants in the window share a created time. Their recorded baselines can
   // differ when earlier history was visible to some grants but not others, so establish

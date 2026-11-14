@@ -91,9 +91,9 @@ export async function mintRequestsByTimeKeys(
         const entry: TokenMintRequest = TokenMintRequest.deserialize(TokenMintRequest, stringResult);
 
         // Inverted time keys order our entries most recent first in the LevelDB key space.
-        // By using unshift(), we are filling our working array with the oldest results first,
-        // in order to iterate minting/fulfillment in the order received.
-        requestEntries.unshift(entry);
+        // Append while scanning and reverse once below, so building oldest-first order stays
+        // linear instead of shifting every collected entry on each insert.
+        requestEntries.push(entry);
 
         // Stop reading once the page limit is reached so we never materialize the
         // whole dataset. We keep the most recent entries, since iteration runs
@@ -109,6 +109,9 @@ export async function mintRequestsByTimeKeys(
         `startKey ${startKey}, endKey ${endKey}: ${e?.message ?? e}`
     );
   }
+
+  // Reverse once to iterate minting/fulfillment in the order received (oldest first).
+  requestEntries.reverse();
 
   return requestEntries;
 }

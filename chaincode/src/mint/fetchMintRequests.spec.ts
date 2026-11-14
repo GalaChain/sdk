@@ -69,6 +69,20 @@ describe("mintRequestsByTimeRange", () => {
     expect(results.map((r) => r.created)).toEqual([1000, 2000, 3000]);
   });
 
+  it("keeps the most recent requests under a limit, ordered oldest first", async () => {
+    // Given
+    const requests = [1000, 2000, 3000, 4000, 5000, 6000].map((created) =>
+      mintRequest(created, users.testUser1.identityKey)
+    );
+    const { ctx } = fixture(GalaChainTokenContract).savedRangeState(requests);
+
+    // When
+    const results = await mintRequestsByTimeRange(ctx as GalaChainContext, tokenClassKey, 0, 7000, 3);
+
+    // Then
+    expect(results.map((r) => r.created)).toEqual([4000, 5000, 6000]);
+  });
+
   it("rejects a limit above the permitted maximum", async () => {
     // Given
     const { ctx } = fixture(GalaChainTokenContract).savedRangeState([]);
