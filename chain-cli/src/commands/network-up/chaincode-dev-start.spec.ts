@@ -95,4 +95,51 @@ fi`
     const compilerPid = Number(fs.readFileSync(pidFile, "utf-8").trim());
     expect(isAlive(compilerPid)).toBe(false);
   }, 20000);
+
+  it("should exit with the watcher's failure status instead of reporting success", async () => {
+    // Given a network dir with stubbed binaries, where the foreground watcher fails
+    const networkDir = path.join(tmpRoot, "network");
+    const chaincodeDir = path.join(networkDir, "cc");
+    const binDir = path.join(tmpRoot, "bin");
+    fs.mkdirSync(chaincodeDir, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+
+    fs.copyFileSync(scriptPath, path.join(networkDir, "chaincode-dev-start.sh"));
+    fs.chmodSync(path.join(networkDir, "chaincode-dev-start.sh"), 0o755);
+    fs.writeFileSync(
+      path.join(networkDir, "fablo-config.json"),
+      JSON.stringify({ chaincodes: [{ name: "test-cc", directory: "cc" }] })
+    );
+
+    // npm stub: "npm run build:watch" just keeps running
+    writeStub(
+      binDir,
+      "npm",
+      `if [ "$1" = "run" ] && [ "$2" = "build:watch" ]; then
+  while true; do sleep 1; done
+fi`
+    );
+    // npx stub: simulates nodemon failing instead of a clean exit
+    writeStub(binDir, "npx", `exit 7`);
+    // galachain stub: no-op network prune
+    writeStub(binDir, "galachain", `exit 0`);
+
+    // When the watch-mode script runs and its foreground watcher fails
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(
+        "bash",
+        [path.join(networkDir, "chaincode-dev-start.sh"), "watch", "test-cc", networkDir],
+        {
+          cwd: networkDir,
+          env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+          stdio: "ignore"
+        }
+      );
+      child.on("error", reject);
+      child.on("exit", (code) => resolve(code));
+    });
+
+    // Then the script reports the watcher's failure instead of a successful exit
+    expect(exitCode).toBe(7);
+  }, 20000);
 });

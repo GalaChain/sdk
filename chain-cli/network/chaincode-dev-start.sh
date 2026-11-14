@@ -59,7 +59,7 @@ function networkDown() {
     npx nodemon \
       --watch "$chaincode_path/lib" \
       --verbose \
-      --exec "$current_script" start "${2:-""}" || true
+      --exec "$current_script" start "${2:-""}"
 
   elif [ "$mode" = "start" ]; then
     echo "Starting chaincode $chaincode_id from $chaincode_path"
@@ -71,16 +71,20 @@ function networkDown() {
 
     # starting assets for peer0.curator.org (in front)
     log_level=info
-    (
+    if (
       CORE_CHAINCODE_LOGGING_LEVEL=$log_level npm start --inspect -- \
         --peer.address "$LOCALHOST_NAME:8541" \
         --chaincode-id-name "$chaincode_id" \
         --tls.enabled false |
         tee -a logs/curator.log |
         awk '{ print "[\033[34mcurator\033[0m]  "$0 }'
-    ) &&
-      echo "Chaincode stopped" ||
-      echo "Chaincode stopped with $? signal"
+    ); then
+      echo "Chaincode stopped"
+    else
+      curator_status=$?
+      echo "Chaincode stopped with status $curator_status"
+      exit "$curator_status"
+    fi
 
   else
     echo "Unrecognized mode $mode, assuming $mode is a chaincode name"
