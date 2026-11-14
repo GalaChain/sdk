@@ -20,6 +20,16 @@ import { ChainKey } from "../utils";
 import { ChainObject } from "./ChainObject";
 import { OraclePriceAssertion } from "./OraclePriceAssertion";
 
+// Durable record of a cross-rate assertion. It keeps the identifiers and the two
+// leg price assertions only; it does not declare the submitted comparator token
+// (crossRateToken / externalCrossRateToken), the asserted crossRate value, or a
+// wrapper-level source/timestamp that the originating DTO may have carried. Any
+// such fields assigned onto an instance before it is written are discarded on
+// read-back: ChainObject.deserialize keeps only properties declared on this class
+// (see stripUnknownProperties). Consumers that need the asserted cross rate can
+// recompute it from baseTokenCrossRate.exchangeRate and quoteTokenCrossRate.exchangeRate;
+// consumers that need the originally submitted comparator token or wrapper
+// source/timestamp must correlate with the originating DTO by txid.
 export class OraclePriceCrossRateAssertion extends ChainObject {
   public static INDEX_KEY = "GCOC"; // GalaChain Oracle Cross-rate
 
