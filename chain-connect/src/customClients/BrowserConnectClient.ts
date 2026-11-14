@@ -226,7 +226,7 @@ export class BrowserConnectClient extends WebSigner {
       return {
         ...body,
         ...(prefix !== undefined ? { prefix } : {}),
-        types,
+        types: messageTypes,
         domain,
         multisig: [...existing, signature]
       };
