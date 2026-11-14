@@ -52,16 +52,18 @@ function scalarEip712Type(value: unknown): string {
 
 function numericArrayType(values: unknown[]): string {
   let type = "uint256";
+  let hasString = false;
   for (const value of values) {
+    // Check every element before deciding the common type, so a later
+    // non-finite value is still rejected regardless of element order.
     const valueType = numericEip712Type(value as number);
     if (valueType === "string") {
-      return "string";
-    }
-    if (valueType === "int256") {
+      hasString = true;
+    } else if (valueType === "int256") {
       type = "int256";
     }
   }
-  return type;
+  return hasString ? "string" : type;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

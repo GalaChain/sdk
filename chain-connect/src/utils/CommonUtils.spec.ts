@@ -251,6 +251,20 @@ describe("EIP-712 Signing", () => {
     expect(ethers.verifyTypedData(domain, types, signingValue, signature)).toBe(wallet.address);
   });
 
+  it("rejects a non-finite numeric array element regardless of its position", () => {
+    // Given
+    const paramsWithFiniteFirst = { values: [0.5, Infinity] };
+    const paramsWithFiniteLast = { values: [Infinity, 0.5] };
+
+    // When & Then
+    expect(() => generateEIP712Types("Values", paramsWithFiniteFirst)).toThrow(
+      "Unsupported type, number, value: Infinity"
+    );
+    expect(() => generateEIP712Types("Values", paramsWithFiniteLast)).toThrow(
+      "Unsupported type, number, value: Infinity"
+    );
+  });
+
   it("does not treat inherited property names as existing types", async () => {
     const params = {
       constructor: { label: "kept" },
