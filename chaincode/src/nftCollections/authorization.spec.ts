@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { NftCollectionAuthorization, NftCollectionNameReservation } from "@gala-chain/api";
+import { NftCollectionAuthorization, NftCollectionNameReservation, UserRef } from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
 import { plainToInstance } from "class-transformer";
 
@@ -101,6 +101,31 @@ describe("grantNftCollectionAuthorization", () => {
     // Then
     expect(result).toEqual(new UserNotAuthorizedForCollectionError(users.testUser2.identityKey, collection));
     expect(getWrites()).toEqual({});
+  });
+
+  it("should resolve a user reference to the registered alias before storing it", async () => {
+    // Given: testUser2 is registered, so its eth-address reference resolves to its client alias
+    const saved = existingAuthorization([users.testUser1.identityKey]);
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved, existingReservation(collection));
+
+    const expectedAuthorization = existingAuthorization(
+      [users.testUser1.identityKey, users.testUser2.identityKey].sort()
+    );
+
+    // When: a direct caller grants the eth-address form of the same user
+    const result = await grantNftCollectionAuthorization(
+      ctx,
+      collection,
+      `eth|${users.testUser2.ethAddress}` as UserRef
+    ).then((res) => ctx.stub.flushWrites().then(() => res));
+
+    // Then: the canonical alias is stored, not the unresolved reference
+    expect(result.authorizedUsers).toEqual(expectedAuthorization.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expectedAuthorization));
   });
 
   it("should not duplicate a user already in the list (idempotent) for an authorized caller", async () => {
@@ -360,6 +385,29 @@ describe("revokeNftCollectionAuthorization", () => {
     );
 
     // Then
+    expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expected));
+  });
+
+  it("should resolve a user reference to the registered alias before removing it", async () => {
+    // Given: testUser2 is a stored member and is registered, so its eth-address reference resolves
+    const saved = existingAuthorization([users.testUser1.identityKey, users.testUser2.identityKey].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved);
+
+    const expected = existingAuthorization([users.testUser1.identityKey]);
+
+    // When: a direct caller revokes the eth-address form of the stored member
+    const result = await revokeNftCollectionAuthorization(
+      ctx,
+      collection,
+      `eth|${users.testUser2.ethAddress}` as UserRef
+    ).then((res) => ctx.stub.flushWrites().then(() => res));
+
+    // Then: the resolved member is removed
     expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
     expect(getWrites()).toEqual(writesMap(expected));
   });

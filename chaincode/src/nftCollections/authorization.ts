@@ -12,9 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { NftCollectionAuthorization, NftCollectionNameReservation, UserAlias } from "@gala-chain/api";
+import {
+  NftCollectionAuthorization,
+  NftCollectionNameReservation,
+  UserAlias,
+  UserRef
+} from "@gala-chain/api";
 
-import { PublicKeyService } from "../services";
+import { PublicKeyService, resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, objectExists, putChainObject } from "../utils";
 import {
@@ -31,8 +36,12 @@ export const MAX_AUTHORIZED_USERS_PER_COLLECTION = 1000;
 export async function grantNftCollectionAuthorization(
   ctx: GalaChainContext,
   collection: string,
-  authorizedUser: UserAlias
+  authorizedUser: UserRef
 ): Promise<NftCollectionAuthorization> {
+  // Resolve the reference to its canonical alias so membership is stored in the same
+  // form the user authenticates with, keeping grants and later revocations consistent.
+  const resolvedUser = await resolveUserAlias(ctx, authorizedUser);
+
   const authorizationKey = NftCollectionAuthorization.getCompositeKeyFromParts(
     NftCollectionAuthorization.INDEX_KEY,
     [collection]
@@ -54,11 +63,11 @@ export async function grantNftCollectionAuthorization(
     await reconcileNftCollectionNameReservation(ctx, collection);
 
     // Add user if not already in the list
-    if (!authorization.authorizedUsers.includes(authorizedUser)) {
+    if (!authorization.authorizedUsers.includes(resolvedUser)) {
       if (authorization.authorizedUsers.length >= MAX_AUTHORIZED_USERS_PER_COLLECTION) {
         throw new TooManyCollectionUsersError(collection, MAX_AUTHORIZED_USERS_PER_COLLECTION);
       }
-      authorization.authorizedUsers.push(authorizedUser);
+      authorization.authorizedUsers.push(resolvedUser);
       authorization.authorizedUsers.sort(); // Keep sorted for consistency
     }
   } else {
@@ -67,7 +76,7 @@ export async function grantNftCollectionAuthorization(
     // Create new authorization object
     authorization = new NftCollectionAuthorization();
     authorization.collection = collection;
-    authorization.authorizedUsers = [authorizedUser];
+    authorization.authorizedUsers = [resolvedUser];
   }
 
   await putChainObject(ctx, authorization);
@@ -112,8 +121,12 @@ async function fetchNftCollectionNameReservation(
 export async function revokeNftCollectionAuthorization(
   ctx: GalaChainContext,
   collection: string,
-  authorizedUser: UserAlias
+  authorizedUser: UserRef
 ): Promise<NftCollectionAuthorization> {
+  // Resolve the reference to its canonical alias so the removal matches the stored form,
+  // keeping it consistent with how the user was granted.
+  const resolvedUser = await resolveUserAlias(ctx, authorizedUser);
+
   const authorizationKey = NftCollectionAuthorization.getCompositeKeyFromParts(
     NftCollectionAuthorization.INDEX_KEY,
     [collection]
@@ -126,7 +139,7 @@ export async function revokeNftCollectionAuthorization(
     throw new UserNotAuthorizedForCollectionError(ctx.callingUser, collection);
   }
 
-  const index = authorization.authorizedUsers.indexOf(authorizedUser);
+  const index = authorization.authorizedUsers.indexOf(resolvedUser);
   if (index === -1) {
     // User not in list, return authorization as-is (idempotent)
     // Don't write if nothing changed
@@ -141,8 +154,8 @@ export async function revokeNftCollectionAuthorization(
   // so membership stays recoverable. A stored alias may be one that cannot authenticate (for
   // example a key that was never registered), which would strand the collection even though
   // the list is not empty. Require a remaining member that has a registered public key.
-  if (authorizedUser === ctx.callingUser) {
-    const remaining = authorization.authorizedUsers.filter((user) => user !== authorizedUser);
+  if (resolvedUser === ctx.callingUser) {
+    const remaining = authorization.authorizedUsers.filter((user) => user !== resolvedUser);
     if (!(await anyMemberHasRegisteredKey(ctx, remaining))) {
       throw new CannotRevokeLastCollectionUserError(collection);
     }
