@@ -64,12 +64,15 @@ export class GalaChainResponseError<T> extends Error {
   public readonly ErrorCode: number;
   /** Structured details from the response, when present */
   public readonly ErrorPayload?: unknown;
+  /** Transaction id from the response headers, when the gateway returned one */
+  public readonly Hash?: string;
 
   /**
    * Creates a new error response.
    * @param data - The error data to construct the response from
+   * @param hash - Optional transaction id from the response headers
    */
-  constructor(data: GalaChainError<T>) {
+  constructor(data: GalaChainError<T>, hash?: string) {
     const details = readResponseError(data);
     super(details.message);
     this.name = "GalaChainResponseError";
@@ -78,6 +81,7 @@ export class GalaChainResponseError<T> extends Error {
     this.Message = details.message;
     this.ErrorCode = details.code;
     this.ErrorPayload = details.payload;
+    this.Hash = hash;
   }
 }
 

@@ -25,7 +25,7 @@ import { instanceToPlain, plainToInstance } from "class-transformer";
 import { BrowserProvider } from "ethers";
 
 import { eip712DomainName } from "./eip712DomainName";
-import { fetchWithTimeout } from "./fetchWithTimeout";
+import { FetchWithTimeoutError, fetchWithTimeout } from "./fetchWithTimeout";
 import { EventEmitter, Listener, MetaMaskEvents, recoverPublicKeyFromPersonalSign } from "./helpers";
 import { GalaChainResponseError, GalaChainResponseSuccess, SigningType } from "./types";
 import { ConstructorArgs } from "./types/utils";
@@ -172,15 +172,25 @@ export abstract class GalaChainProvider {
     }
 
     const fullUrl = `${url}/${method}`;
-    const { response, body } = await fetchWithTimeout(
-      fullUrl,
-      {
-        method: "POST",
-        body: serialize(newPayload),
-        headers: this.requestHeaders(headers)
-      },
-      { timeoutMs: this.options?.timeoutMs, maxResponseBytes: this.options?.maxResponseBytes, signal }
-    );
+    let response: Response;
+    let body: string;
+    try {
+      ({ response, body } = await fetchWithTimeout(
+        fullUrl,
+        {
+          method: "POST",
+          body: serialize(newPayload),
+          headers: this.requestHeaders(headers)
+        },
+        { timeoutMs: this.options?.timeoutMs, maxResponseBytes: this.options?.maxResponseBytes, signal }
+      ));
+    } catch (error: unknown) {
+      if (error instanceof FetchWithTimeoutError && error.response) {
+        const failureHash = error.response.headers.get("x-transaction-id") ?? undefined;
+        throw Object.assign(new Error(error.message), { Hash: failureHash });
+      }
+      throw error;
+    }
 
     const hash = response.headers.get("x-transaction-id") ?? undefined;
 
@@ -190,12 +200,12 @@ export abstract class GalaChainProvider {
       try {
         data = JSON.parse(body);
       } catch (error) {
-        throw new Error("Invalid JSON response");
+        throw Object.assign(new Error("Invalid JSON response"), { Hash: hash });
       }
       if (!response.ok || data?.error || data?.Status === GalaChainResponseType.Error) {
-        throw new GalaChainResponseError<T>(data);
+        throw new GalaChainResponseError<T>(data, hash);
       } else if (data?.Status !== GalaChainResponseType.Success) {
-        throw new Error("Chain response is missing a status");
+        throw Object.assign(new Error("Chain response is missing a status"), { Hash: hash });
       } else {
         const transformedDataResponse = responseConstructor
           ? plainToInstance(responseConstructor, data.Data)
@@ -203,7 +213,9 @@ export abstract class GalaChainProvider {
         return new GalaChainResponseSuccess<T>({ ...data, Data: transformedDataResponse }, hash);
       }
     }
-    throw new Error(`Unable to get data. Received response: ${JSON.stringify(response)}`);
+    throw Object.assign(new Error(`Unable to get data. Received response: ${JSON.stringify(response)}`), {
+      Hash: hash
+    });
   }
 }
 

@@ -36,6 +36,22 @@ export interface FetchedResponse {
 }
 
 /**
+ * Thrown when the request is aborted or times out. If the response headers had
+ * already arrived, they are attached so a caller can still read a transaction
+ * id for correlation, even though the body was never read.
+ */
+export class FetchWithTimeoutError extends Error {
+  constructor(
+    message: string,
+    public readonly response?: Response
+  ) {
+    super(message);
+    this.name = "FetchWithTimeoutError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+/**
  * Sends a request and reads its body under one deadline and size limit.
  * The response body is returned as text, so callers do not read the stream again.
  */
@@ -72,16 +88,17 @@ export async function fetchWithTimeout(
     options.signal?.addEventListener("abort", onCallerAbort);
   }
 
+  let response: Response | undefined;
   try {
     if (abortError) {
       throw abortError;
     }
-    const response = await Promise.race([fetch(url, { ...init, signal: controller.signal }), aborted]);
+    response = await Promise.race([fetch(url, { ...init, signal: controller.signal }), aborted]);
     const body = await Promise.race([readBody(response, maxBytes), aborted]);
     return { response, body };
   } catch (error) {
     if (abortError) {
-      throw abortError;
+      throw new FetchWithTimeoutError(abortError.message, response);
     }
     controller.abort();
     throw error;

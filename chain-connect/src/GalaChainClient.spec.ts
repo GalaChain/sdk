@@ -220,7 +220,8 @@ describe("BrowserConnectClient", () => {
         ErrorKey: "TOKEN_CLASS_NOT_FOUND"
       }
     };
-    mockFetch(mockResponse);
+    const mockHash = createRandomHash();
+    mockFetch(mockResponse, { "x-transaction-id": mockHash });
 
     // send dto payload in send function
     await expect(
@@ -234,7 +235,8 @@ describe("BrowserConnectClient", () => {
       Error: mockResponse.error.ErrorKey,
       Message: mockResponse.message,
       ErrorCode: mockResponse.error.ErrorCode,
-      ErrorPayload: mockResponse.error.ErrorPayload
+      ErrorPayload: mockResponse.error.ErrorPayload,
+      Hash: mockHash
     });
   });
 
@@ -655,6 +657,34 @@ describe("submit response envelope", () => {
     await expect(
       client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
     ).rejects.toThrow("Chain response is missing a status");
+  });
+
+  it("keeps the transaction id when the status is missing", async () => {
+    const mockHash = createRandomHash();
+    mockFetch({}, { "x-transaction-id": mockHash });
+    const client = new BrowserConnectClient();
+
+    await expect(
+      client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
+    ).rejects.toMatchObject({ Hash: mockHash });
+  });
+
+  it("keeps the transaction id when the body is not valid JSON", async () => {
+    const mockHash = createRandomHash();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        text: () => Promise.resolve("not json"),
+        headers: {
+          get: (key: string) => (key === "x-transaction-id" ? mockHash : null)
+        }
+      })
+    ) as jest.Mock;
+    const client = new BrowserConnectClient();
+
+    await expect(
+      client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
+    ).rejects.toMatchObject({ message: "Invalid JSON response", Hash: mockHash });
   });
 });
 

@@ -104,6 +104,42 @@ describe("fetchWithTimeout", () => {
     await assertion;
   });
 
+  it("keeps the transaction id from the headers when the body stalls after they arrive", async () => {
+    // Given
+    jest.useFakeTimers();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (key: string) => (key === "x-transaction-id" ? "abc123" : null) },
+        text: () => new Promise<string>(() => undefined)
+      } as unknown as Response)
+    ) as typeof fetch;
+    const client = new TestProvider({ timeoutMs: 5_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+    const assertion = expect(pending).rejects.toMatchObject({ Hash: "abc123" });
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    // Then
+    await assertion;
+  });
+
+  it("does not attach a transaction id when the timeout happens before any response arrives", async () => {
+    // Given
+    jest.useFakeTimers();
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as typeof fetch;
+    const client = new TestProvider({ timeoutMs: 5_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+    const assertion = expect(pending).rejects.not.toHaveProperty("Hash");
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    // Then
+    await assertion;
+  });
+
   it("times out when a streamed body stops sending", async () => {
     // Given
     jest.useFakeTimers();
