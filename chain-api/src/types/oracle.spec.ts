@@ -191,6 +191,48 @@ describe("oracle.ts", () => {
     ).resolves.toBeInstanceOf(OraclePriceCrossRateAssertionDto);
   });
 
+  test("cross-rate external token matching accepts a shared symbol with a different name", async () => {
+    // Given: two external denominations that share the "usd" symbol but describe different assets
+    const officialUsd = plainToInstance(ExternalToken, {
+      name: "US Dollar",
+      symbol: "usd"
+    });
+    const wrappedUsd = plainToInstance(ExternalToken, {
+      name: "Wrapped USD Stablecoin",
+      symbol: "usd"
+    });
+
+    const baseTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      externalBaseToken: tonDetails,
+      externalQuoteToken: officialUsd,
+      exchangeRate: new BigNumber("5.5"),
+      timestamp: 0
+    });
+
+    const quoteTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseToken: galaTokenInstanceKey,
+      externalQuoteToken: wrappedUsd,
+      exchangeRate: new BigNumber("0.025"),
+      timestamp: 0
+    });
+
+    // When & Then: validation only compares the symbol, so the differently-named quote tokens pass
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        oracle: mockOracle,
+        identity: mockOracleIdentity,
+        baseTokenCrossRate,
+        quoteTokenCrossRate,
+        externalCrossRateToken: officialUsd,
+        crossRate: new BigNumber("220")
+      })
+    ).resolves.toBeInstanceOf(OraclePriceCrossRateAssertionDto);
+  });
+
   test("FetchOracleDefinitionsDto accepts optional name filter", async () => {
     await expect(createValidDTO(FetchOracleDefinitionsDto, {})).resolves.toBeInstanceOf(
       FetchOracleDefinitionsDto

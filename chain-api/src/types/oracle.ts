@@ -404,6 +404,9 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
           `quoteToken cross-quoted in ${quoteTokenCrossRateToken?.toStringKey()}`
       );
     } else if (
+      // ExternalToken carries no canonical chain/asset identifier, so this only compares
+      // the symbol string. Two external assets sharing a ticker are accepted as the same
+      // denomination even when their names differ.
       externalCrossRateToken !== undefined &&
       (baseTokenExternalCrossRateToken === undefined ||
         quoteTokenExternalCrossRateToken === undefined ||

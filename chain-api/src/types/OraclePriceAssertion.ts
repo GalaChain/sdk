@@ -79,6 +79,11 @@ export class ExactlyOneQuoteTokenConstraint implements ValidatorConstraintInterf
   }
 }
 
+// Carries only a display name and symbol; it has no canonical chain/asset identifier.
+// Code that compares two ExternalToken values for the same denomination (for example
+// OraclePriceCrossRateAssertionDto.validateCrossRateTokenKeys) matches on the symbol string
+// alone, so two external assets that use the same ticker are treated as the same
+// denomination even if their names differ.
 @JSONSchema({
   description:
     "External token/currency definition. Use to specify an external currency that does not have a TokenClass defined on GalaChain."
