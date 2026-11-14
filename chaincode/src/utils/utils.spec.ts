@@ -65,4 +65,15 @@ describe("takeUntilUndefined", () => {
     // When & Then
     expect(() => takeUntilUndefined(...parts)).toThrow(ValidationFailedError);
   });
+
+  it("should handle a long list of defined parts without exhausting the stack", () => {
+    // Given
+    const parts = new Array(20000).fill("a");
+
+    // When
+    const result = takeUntilUndefined(...parts);
+
+    // Then
+    expect(result).toEqual(parts);
+  });
 });

@@ -80,30 +80,24 @@ export function generateInverseTimeKey(height: number): string {
   return inverse;
 }
 
-function takeUntilUndefinedRecursive(
-  args: (string | undefined)[],
-  originalArray: (string | undefined)[]
-): string[] {
-  if (args.length === 0) {
-    return [];
-  } else if (args[0] === undefined) {
-    // expect all remaining fields to be undefined
-    const definedField = args.find((a) => a !== undefined);
-
-    if (definedField === undefined) {
-      return [];
-    } else {
-      const arrStr = `[${originalArray.join(",")}]`;
-      const message = `Expected all remaining fields to be undefined, but found: ${definedField} in [${arrStr}]`;
-      throw new ValidationFailedError(message);
-    }
-  } else {
-    return [args[0], ...takeUntilUndefinedRecursive(args.slice(1), originalArray)];
-  }
-}
-
 export function takeUntilUndefined(...args: (string | undefined)[]): string[] {
-  return takeUntilUndefinedRecursive(args, args);
+  const result: string[] = [];
+  let gapFound = false;
+
+  for (const arg of args) {
+    if (arg === undefined) {
+      // expect all remaining fields to be undefined
+      gapFound = true;
+    } else if (gapFound) {
+      const arrStr = `[${args.join(",")}]`;
+      const message = `Expected all remaining fields to be undefined, but found: ${arg} in [${arrStr}]`;
+      throw new ValidationFailedError(message);
+    } else {
+      result.push(arg);
+    }
+  }
+
+  return result;
 }
 
 export interface dateIndexKeys {
