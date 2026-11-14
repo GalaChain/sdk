@@ -16,6 +16,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
+import { generateSchema } from "../utils/generate-schema";
 import { OracleDefinition } from "./OracleDefinition";
 import { ExternalToken, OraclePriceAssertion } from "./OraclePriceAssertion";
 import { TokenClassKey } from "./TokenClass";
@@ -23,6 +24,7 @@ import { TokenInstanceKey } from "./TokenInstance";
 import { createValidChainObject } from "./createValidChainObject";
 import { createValidDTO, createValidSubmitDTO } from "./dtos";
 import {
+  DeleteOracleAssertionsDto,
   FetchOracleAssertionsDto,
   FetchOracleDefinitionsDto,
   OracleBridgeFeeAssertionDto,
@@ -414,6 +416,17 @@ describe("oracle.ts", () => {
 
     // Then
     expect(errors.map((e) => e.property)).toEqual(["authorities"]);
+  });
+
+  test("DeleteOracleAssertionsDto documents that deletion authorization is not enforced by the DTO", () => {
+    // Given
+    const schema = generateSchema(DeleteOracleAssertionsDto);
+
+    // When
+    const description = schema.description;
+
+    // Then
+    expect(description).toContain("no oracle-authority or per-assertion ownership check");
   });
 
   test.each([

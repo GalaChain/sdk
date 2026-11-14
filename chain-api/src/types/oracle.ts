@@ -498,6 +498,14 @@ export class FetchOraclePriceCrossRateAssertionsResponse extends ChainCallDTO {
   bookmark?: string;
 }
 
+@JSONSchema({
+  description:
+    "Delete the given Oracle price assertions by chain key, up to " +
+    "DeleteOracleAssertionsDto.MAX_LIMIT keys per call. This DTO only limits the number of " +
+    "keys; it carries no oracle-authority or per-assertion ownership check. Any contract " +
+    "method that exposes this delete must enforce the required authorization itself before " +
+    "deleting a row."
+})
 export class DeleteOracleAssertionsDto extends SubmitCallDTO {
   public static MAX_LIMIT = 1000;
 
