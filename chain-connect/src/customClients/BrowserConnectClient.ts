@@ -190,7 +190,8 @@ export class BrowserConnectClient extends WebSigner {
 
       if (existing.length > 0) {
         assertMultisigReady(record);
-        return (await this.appendSignature(signer, record, existing)) as T & {
+        const appended = await this.appendSignature(signer, record, existing);
+        return withRestoredTrace(record, appended) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
@@ -210,7 +211,7 @@ export class BrowserConnectClient extends WebSigner {
           types,
           valueForTypedDataSigning(types, method, prefixedPayload)
         );
-        return { ...prefixedPayload, types, domain, signature } as T & {
+        return withRestoredTrace(record, { ...prefixedPayload, types, domain, signature }) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
@@ -220,7 +221,7 @@ export class BrowserConnectClient extends WebSigner {
         const personalMessage = signatures.personalSignMessage(body);
         const prefix = this.calculatePersonalSignPrefix(body);
         const signature = await signer.signMessage(personalMessage);
-        return { ...body, prefix, signature } as T & {
+        return withRestoredTrace(record, { ...body, prefix, signature }) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
@@ -281,6 +282,15 @@ export class BrowserConnectClient extends WebSigner {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Restores the trace field dropped by omitVerificationMetadata onto a signed result. Trace
+ * stays out of the signed preimage but is not part of the signature, so it is safe to carry
+ * through on the returned DTO unchanged.
+ */
+function withRestoredTrace<T extends object>(source: Record<string, unknown>, result: T): T {
+  return source.trace !== undefined ? ({ ...result, trace: source.trace } as T) : result;
 }
 
 function existingSignatures(payload: object): string[] {

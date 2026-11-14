@@ -203,6 +203,67 @@ describe("BrowserConnectClient multisig", () => {
     ).rejects.toThrow("Cannot add a wallet signature");
   });
 
+  it("restores the trace context onto a fresh typed-data signature", async () => {
+    // Given
+    const wallet = new Wallet(firstKey);
+    const trace = { traceId: "0123456789abcdef0123456789abcdef", spanId: "0123456789abcdef" };
+    const client = new BrowserConnectClient(walletProvider(wallet), { network: "STG" });
+    await client.connect();
+
+    // When
+    const signed = await client.sign("TransferToken", { ...multisigPayload, trace });
+
+    // Then
+    expect(signed.trace).toEqual(trace);
+    expect(recoveredAddress(signed.signature as string, signed)).toBe(wallet.address);
+  });
+
+  it("restores the trace context onto a fresh personal-sign signature", async () => {
+    // Given
+    const wallet = new Wallet(firstKey);
+    const trace = { traceId: "0123456789abcdef0123456789abcdef", spanId: "0123456789abcdef" };
+    const client = new BrowserConnectClient(walletProvider(wallet));
+    await client.connect();
+
+    // When
+    const signed = await client.sign(
+      "TransferToken",
+      { ...multisigPayload, trace },
+      SigningType.PERSONAL_SIGN
+    );
+
+    // Then
+    expect(signed.trace).toEqual(trace);
+    expect(recoveredAddress(signed.signature as string, signed)).toBe(wallet.address);
+  });
+
+  it("restores the trace context onto an appended multisig signature", async () => {
+    // Given
+    const first = new Wallet(firstKey);
+    const second = new Wallet(secondKey);
+    const trace = { traceId: "0123456789abcdef0123456789abcdef", spanId: "0123456789abcdef" };
+    const types = generateEIP712Types("TransferToken", multisigPayload);
+    const domain = { name: "GalaChainDev" };
+    const firstSignature = await first.signTypedData(domain, types, multisigPayload);
+    const signedOnce = {
+      ...multisigPayload,
+      types,
+      domain,
+      prefix: "first-prefix",
+      signature: firstSignature,
+      trace
+    };
+    const client = new BrowserConnectClient(walletProvider(second), { network: "STG" });
+    await client.connect();
+
+    // When
+    const signed = await client.sign("TransferToken", signedOnce);
+
+    // Then
+    expect(signed.trace).toEqual(trace);
+    expect(recoveredAddress(signed.multisig?.[0] as string, signed)).toBe(first.address);
+  });
+
   it("rejects signing when the wallet's default signer differs from the connected account", async () => {
     // Given
     const connected = new Wallet(firstKey);
