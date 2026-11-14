@@ -69,6 +69,43 @@ it("should serve proper API", async () => {
   expect(response).toMatchSnapshot();
 });
 
+describe("published response schemas", () => {
+  const dataSchemaOf = (methodName: string) => {
+    // Given
+    const { contract } = fixture(PublicKeyContract);
+    const method = contract.getContractAPI().methods.find((m) => m.methodName === methodName);
+    return method?.responseSchema?.properties?.Data;
+  };
+
+  it("declares an array of per-operation responses for BatchSubmit", () => {
+    // When
+    const dataSchema = dataSchemaOf("BatchSubmit");
+
+    // Then
+    expect(dataSchema).toEqual({ type: "array", items: { type: "object" } });
+  });
+
+  it("declares an array of per-operation responses for BatchEvaluate", () => {
+    // When
+    const dataSchema = dataSchemaOf("BatchEvaluate");
+
+    // Then
+    expect(dataSchema).toEqual({ type: "array", items: { type: "object" } });
+  });
+
+  it("declares the profile object for GetMyProfile", () => {
+    // When
+    const dataSchema = dataSchemaOf("GetMyProfile") as {
+      type?: string;
+      properties?: Record<string, unknown>;
+    };
+
+    // Then
+    expect(dataSchema?.type).toEqual("object");
+    expect(dataSchema?.properties?.alias).toBeDefined();
+  });
+});
+
 describe("RegisterUser", () => {
   it("should register user", async () => {
     // Given

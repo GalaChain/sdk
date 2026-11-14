@@ -55,6 +55,7 @@ export class PublicKeyContract extends GalaContract {
 
   @Evaluate({
     in: GetMyProfileDto,
+    out: UserProfile,
     description:
       "Returns profile for the calling user. " +
       "Since the profile contains also eth address of the user, this method is supported only for signature based authentication."

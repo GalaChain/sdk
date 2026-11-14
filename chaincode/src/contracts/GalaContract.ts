@@ -332,7 +332,7 @@ export abstract class GalaContract extends Contract {
   @GalaTransaction({
     type: SUBMIT,
     in: BatchDto,
-    out: "object",
+    out: { arrayOf: "object" },
     enforceUniqueKey: true,
     description: "Submit a batch of transactions",
     allowedOrgs: [process.env.CURATOR_ORG_MSP ?? "CuratorOrg"]
@@ -442,7 +442,7 @@ export abstract class GalaContract extends Contract {
   @GalaTransaction({
     type: EVALUATE,
     in: BatchDto,
-    out: "object",
+    out: { arrayOf: "object" },
     description: "Evaluate a batch of transactions"
   })
   public async BatchEvaluate(
