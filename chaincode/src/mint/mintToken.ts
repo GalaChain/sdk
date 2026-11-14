@@ -74,7 +74,50 @@ export function parseMintTokenParams(plain: Record<string, unknown>): MintTokenP
   };
 }
 
+// Two mints of the same token class sharing one context could otherwise read the same supply
+// and reserve the same NFT instance numbers before either writes. Keep a per-context chain of
+// pending mints per token class so same-class mints run one after another within a context.
+const contextMintChains = new WeakMap<GalaChainContext, Map<string, Promise<unknown>>>();
+
+function runSequentiallyPerTokenClass<T>(
+  ctx: GalaChainContext,
+  lockKey: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  let chains = contextMintChains.get(ctx);
+  if (chains === undefined) {
+    chains = new Map();
+    contextMintChains.set(ctx, chains);
+  }
+
+  const previous = chains.get(lockKey) ?? Promise.resolve();
+  const result = previous.then(fn, fn);
+
+  // Keep the chain going even if a mint fails, without resurfacing that error to the next caller.
+  chains.set(
+    lockKey,
+    result.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+
+  return result;
+}
+
 export async function mintToken(
+  ctx: GalaChainContext,
+  params: MintTokenParams
+): Promise<Array<TokenInstanceKey>> {
+  const lockKey = TokenClass.getCompositeKeyFromParts(
+    TokenClass.INDEX_KEY,
+    TokenClass.buildClassKeyList(params.tokenClassKey)
+  );
+
+  return runSequentiallyPerTokenClass(ctx, lockKey, () => mintTokenInternal(ctx, params));
+}
+
+async function mintTokenInternal(
   ctx: GalaChainContext,
   { tokenClassKey, owner, quantity, authorizedOnBehalf, knownTotalSupply }: MintTokenParams
 ): Promise<Array<TokenInstanceKey>> {

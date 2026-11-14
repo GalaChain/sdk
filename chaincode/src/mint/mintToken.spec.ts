@@ -38,8 +38,10 @@ import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { MintCapacityExceededError, TotalSupplyExceededError } from "../allowances/AllowanceError";
 import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError } from "../token";
+import { GalaChainContext } from "../types";
 import { inverseEpoch, inverseTime } from "../utils";
 import { InsufficientMintAllowanceError } from "./MintError";
+import { MintTokenParams, mintToken } from "./mintToken";
 
 describe("MintToken", () => {
   test("mints currency, i.e. FTs", async () => {
@@ -323,6 +325,38 @@ describe("MintToken", () => {
       .filter(([key]) => key.startsWith(`\u0000${TokenClass.INDEX_KEY}\u0000`))
       .map(([, value]) => JSON.parse(value) as { totalSupply: string });
     expect(savedClass).toEqual([expect.objectContaining({ totalSupply: "16" })]);
+  });
+
+  test("reserves distinct NFT instance numbers for concurrent mints sharing a context", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const tokenAllowance = nft.tokenMintAllowance();
+    tokenAllowance.uses = new BigNumber("2");
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .callingUser(users.admin)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const mintParams = (owner: UserAlias): MintTokenParams => ({
+      tokenClassKey: nft.tokenClassKey(),
+      owner,
+      quantity: new BigNumber("1"),
+      authorizedOnBehalf: undefined
+    });
+
+    // When - two mints of the same class run concurrently on one context
+    const [firstKeys, secondKeys] = await Promise.all([
+      mintToken(ctx as GalaChainContext, mintParams(users.testUser1.identityKey)),
+      mintToken(ctx as GalaChainContext, mintParams(users.testUser2.identityKey))
+    ]);
+
+    // Then - each mint reserves its own instance number instead of the same one
+    const mintedInstances = [...firstKeys, ...secondKeys]
+      .map((key) => key.instance.toNumber())
+      .sort((a, b) => a - b);
+    expect(mintedInstances).toEqual([1, 2]);
   });
 
   test("refuses to mint an NFT whose instance number already exists", async () => {
