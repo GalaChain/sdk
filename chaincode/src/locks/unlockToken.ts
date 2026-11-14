@@ -26,7 +26,7 @@ import { fetchOrCreateBalance } from "../balances";
 import { fetchTokenClass, fetchTokenInstance } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
-import { NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
+import { MissingLockError, NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
 
 export interface UnlockTokenParams {
   tokenInstanceKey: TokenInstanceKey;
@@ -76,7 +76,17 @@ export async function unlockToken(
   }
 
   if (applicableHold === undefined) {
-    // we assume lock may have expired or been unlocked already
+    // No hold matches the requested name. If another active hold still locks
+    // this instance, reject so that a name mismatch is not reported as success.
+    const stillLocked = balance
+      .getUnexpiredLockedHolds(ctx.txUnixTime)
+      .some((h) => h.instanceId.isEqualTo(tokenInstanceKey.instance) && !h.isVestingStarted(ctx.txUnixTime));
+
+    if (stillLocked) {
+      throw new MissingLockError(tokenInstanceKey.instance, name);
+    }
+
+    // otherwise we assume the lock may have expired or been unlocked already
     return balance;
   }
 

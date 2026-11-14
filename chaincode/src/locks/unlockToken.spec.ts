@@ -18,7 +18,7 @@ import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
-import { NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
+import { MissingLockError, NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
 
 describe("UnlockToken", () => {
   test(`UnlockToken removes a "lock" hold from a user's GalaChainTokenBalance`, async () => {
@@ -231,6 +231,84 @@ describe("UnlockToken", () => {
         new UnlockForbiddenUserError(users.attacker.identityKey, nftInstanceKey.toStringKey())
       )
     );
+    expect(getWrites()).toEqual({});
+  });
+
+  test("rejects an NFT unlock when the requested name does not match a still-active hold", async () => {
+    // Given
+    const nftInstance = nft.tokenInstance1();
+    const nftInstanceKey = nft.tokenInstance1Key();
+    const nftClass = nft.tokenClass();
+    const lockedHoldName = "some test locked hold name";
+
+    const balanceWithLockedHold = nft.tokenBalance();
+    expect(balanceWithLockedHold.getNftInstanceIds()).toContainEqual(nftInstance.instance);
+    balanceWithLockedHold.lockInstance(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        instanceId: nftInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        name: lockedHoldName
+      }),
+      1
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(nftClass, nftInstance, balanceWithLockedHold);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, {
+      tokenInstance: nftInstanceKey,
+      lockedHoldName: "a different name"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(new MissingLockError(nftInstance.instance, "a different name"))
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  test("rejects an NFT default unlock when a named hold still locks the instance", async () => {
+    // Given
+    const nftInstance = nft.tokenInstance1();
+    const nftInstanceKey = nft.tokenInstance1Key();
+    const nftClass = nft.tokenClass();
+    const lockedHoldName = "some test locked hold name";
+
+    const balanceWithLockedHold = nft.tokenBalance();
+    balanceWithLockedHold.lockInstance(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        instanceId: nftInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        name: lockedHoldName
+      }),
+      1
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(nftClass, nftInstance, balanceWithLockedHold);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, { tokenInstance: nftInstanceKey })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Error(new MissingLockError(nftInstance.instance, undefined)));
     expect(getWrites()).toEqual({});
   });
 
