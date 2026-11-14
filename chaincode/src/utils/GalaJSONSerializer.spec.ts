@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import * as Logger from "fabric-contract-api/lib/logger";
+
 import GalaJSONSerializer from "./GalaJSONSerializer";
 
 function schemaFor(items: Record<string, unknown>) {
@@ -49,6 +51,28 @@ describe("GalaJSONSerializer arrays", () => {
         items: { type: "string" }
       }).value
     ).toEqual([["alice"]]);
+  });
+});
+
+describe("GalaJSONSerializer unparsable input", () => {
+  const serializer = new GalaJSONSerializer();
+  // Schema without a declared type reaches the JSON.parse fallback.
+  const untypedSchema = { properties: { prop: {} } };
+
+  it("does not log the unparsable input content", () => {
+    // Given
+    const secret = "not-json secret-value-123";
+    const errorSpy = jest.spyOn(Logger.getLogger("GalaJSONSerializer"), "error").mockImplementation();
+
+    // When
+    serializer.fromBuffer(Buffer.from(secret), untypedSchema, "test");
+
+    // Then
+    const loggedArgs = errorSpy.mock.calls.flat();
+    expect(loggedArgs).not.toContain(secret);
+    expect(loggedArgs).toContain(`input length: ${secret.length}`);
+
+    errorSpy.mockRestore();
   });
 });
 
