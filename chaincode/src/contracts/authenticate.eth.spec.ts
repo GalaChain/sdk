@@ -55,6 +55,12 @@ const _wrongKey = labeled<PublicKey>("wrong signer key")((dto) => (dto.signerPub
 const signerAdd = labeled<PublicKey>("signer address")(
   (dto, u) => (dto.signerAddress = asValidUserRef(u.ethAddress))
 );
+const signerAdd0xLower = labeled<PublicKey>("signer address (0x-prefixed, lowercase)")(
+  (dto, u) => (dto.signerAddress = asValidUserRef(`0x${u.ethAddress.toLowerCase()}`))
+);
+const signerAddAlias = labeled<PublicKey>("signer address (client alias)")(
+  (dto, u) => (dto.signerAddress = asValidUserRef(u.alias))
+);
 const _wrongAdd = labeled<PublicKey>("wrong signer address")(
   (dto) => (dto.signerAddress = asValidUserRef(otherAdd))
 );
@@ -148,6 +154,8 @@ test.each([
   [__validDER, _wrongKey, ___registered, Error("PK_INVALID_SIGNATURE")],
   [__validDER, signerKey, notRegistered, SuccessNoCustomAlias],
   [__validDER, signerAdd, ___registered, Success],
+  [__validDER, signerAdd0xLower, ___registered, Success],
+  [__validDER, signerAddAlias, ___registered, Success],
   [__validDER, _wrongAdd, ___registered, Error("USER_NOT_REGISTERED")],
   [__validDER, signerAdd, notRegistered, Error("USER_NOT_REGISTERED")],
   [invalid___, _________, ___registered, SuccessUnknownKey], // it's just recovered to a different key

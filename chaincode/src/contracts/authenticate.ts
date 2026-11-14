@@ -21,8 +21,11 @@ import {
   UserAlias,
   UserProfileStrict,
   UserRef,
+  UserRefValidationResult,
   ValidationFailedError,
-  signatures
+  asValidUserAlias,
+  signatures,
+  validateUserRef
 } from "@gala-chain/api";
 
 import { PkInvalidSignatureError, PublicKeyService, resolveUserAlias } from "../services";
@@ -303,13 +306,32 @@ async function getUserProfileAndPublicKey(
   ctx: GalaChainContext,
   signerAddress: string
 ): Promise<{ profile: UserProfileStrict; publicKey: PublicKey }> {
-  // it is allowed to use prefixed address
-  let addr = signerAddress;
-  if (addr.startsWith("eth|")) {
-    addr = addr.slice(4);
-  }
+  const result = validateUserRef(signerAddress);
+  const isClientAlias =
+    result === UserRefValidationResult.VALID_USER_ALIAS && !signerAddress.startsWith("eth|");
 
-  const profile = await PublicKeyService.getUserProfile(ctx, addr);
+  // it is allowed to use a prefixed or noncanonical eth address spelling
+  const addr =
+    result === UserRefValidationResult.VALID_ETH_ADDRESS
+      ? signatures.normalizeEthAddress(signerAddress)
+      : result === UserRefValidationResult.VALID_USER_ALIAS && signerAddress.startsWith("eth|")
+        ? signatures.normalizeEthAddress(signerAddress.slice(4))
+        : signerAddress;
+
+  let profile = await PublicKeyService.getUserProfile(ctx, addr);
+
+  if (profile === undefined && isClientAlias) {
+    // A client alias registered with its own public key (not a multisig roster)
+    // is keyed on chain by its derived eth address, not by the alias itself.
+    // Resolve it through the registered public key before giving up.
+    const aliasPublicKey = await PublicKeyService.getPublicKey(ctx, asValidUserAlias(signerAddress));
+    if (aliasPublicKey !== undefined) {
+      profile = await PublicKeyService.getUserProfile(
+        ctx,
+        PublicKeyService.getUserAddress(aliasPublicKey.publicKey)
+      );
+    }
+  }
 
   if (profile === undefined) {
     throw new UserNotRegisteredError(addr);
