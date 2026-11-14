@@ -15,7 +15,7 @@
 import { TokenBalance, TokenClassKey } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
-import { fetchTokenClass } from "../token";
+import { InvalidDecimalError, fetchTokenClass } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 import { fetchOrCreateBalance } from "./fetchOrCreateBalance";
@@ -30,6 +30,12 @@ export async function updateBalanceQuantityLimit(
   { tokenClass, quantityLimit }: UpdateBalanceQuantityLimitParams
 ): Promise<TokenBalance> {
   const token = await fetchTokenClass(ctx, tokenClass);
+
+  const decimalPlaces = quantityLimit.decimalPlaces() ?? 0;
+  if (decimalPlaces > token.decimals) {
+    throw new InvalidDecimalError(quantityLimit, token.decimals);
+  }
+
   const balance = await fetchOrCreateBalance(ctx, ctx.callingUser, tokenClass);
 
   balance.setQuantityLimit(quantityLimit, ctx.txUnixTime, token.quantityLimit);

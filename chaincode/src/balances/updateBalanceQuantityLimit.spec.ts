@@ -26,6 +26,7 @@ import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
+import { InvalidDecimalError } from "../token";
 
 it("should apply an owner quantityLimit immediately when it is not higher than the class limit", async () => {
   // Given
@@ -50,6 +51,31 @@ it("should apply an owner quantityLimit immediately when it is not higher than t
   expect(balance.limit?.quantity).toEqual(new BigNumber("5"));
   expect(balance.limit?.pendingQuantity).toBeUndefined();
   expect(Object.keys(getWrites()).length).toBeGreaterThan(0);
+});
+
+it("should reject an owner quantityLimit finer than the class precision", async () => {
+  // Given
+  const savedTokenClass = currency.tokenClass((c) => ({ ...c, quantityLimit: new BigNumber("10") }));
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .registeredUsers(users.testUser1)
+    .savedState(savedTokenClass);
+
+  const overPreciseLimit = new BigNumber("1.00000000001"); // 11 decimals, class allows 10
+  const dto = await createValidSubmitDTO(UpdateBalanceQuantityLimitDto, {
+    tokenClass: currency.tokenClassKey(),
+    quantityLimit: overPreciseLimit
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:UpdateBalanceQuantityLimit")
+    .signed(users.testUser1.privateKey);
+
+  // When
+  const response = await contract.UpdateBalanceQuantityLimit(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    GalaChainResponse.Error(new InvalidDecimalError(overPreciseLimit, savedTokenClass.decimals))
+  );
+  expect(Object.keys(getWrites()).length).toEqual(0);
 });
 
 it("should delay an owner quantityLimit that is higher than the class limit", async () => {
