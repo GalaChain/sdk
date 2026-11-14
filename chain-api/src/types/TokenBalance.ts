@@ -320,6 +320,8 @@ export class TokenBalance extends ChainObject {
     );
   }
 
+  // Matches vesting holds regardless of whether their vesting start has been reached, so the
+  // authorized releaser (see isNftHoldReleasableBy) can cancel an NFT vesting hold early.
   public findLockedHold(
     instanceId: BigNumber,
     name: string | undefined,
@@ -621,7 +623,10 @@ export class TokenBalance extends ChainObject {
     let remainingQuantityToUnlock = quantity;
 
     for (const hold of unexpiredLockedHolds) {
-      // don't try to unlock vesting holds
+      // Fungible vesting holds are irrevocable: they are always skipped here, before the
+      // name/authority check below, so no caller (including the token authority) can unlock
+      // or reduce one early. This differs from NFT vesting holds, which findLockedHold still
+      // matches and the authorized releaser can cancel before the vesting start.
       if (hold.isVestingHold()) {
         updated.push(hold);
         continue;

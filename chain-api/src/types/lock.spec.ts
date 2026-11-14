@@ -39,6 +39,21 @@ describe("LockTokenDto", () => {
     expect(description).toContain("the allowance only authorizes the locked quantity and does not");
     expect(description).toContain("bind or limit lockAuthority");
   });
+
+  it("documents that vesting hold cancellation differs between NFTs and fungible tokens", () => {
+    // Given
+    const schema = generateSchema(LockTokenDto);
+
+    // When
+    const vestingPeriodStartSchema = schema.properties?.vestingPeriodStart as { description?: string };
+    const description = vestingPeriodStartSchema?.description;
+
+    // Then
+    expect(description).toContain("on an NFT, the owner, lock creator, lockAuthority, or token authority");
+    expect(description).toContain(
+      "on a fungible token, the normal unlock operation always skips vesting holds"
+    );
+  });
 });
 
 describe("LockTokensDto", () => {

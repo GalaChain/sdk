@@ -64,6 +64,8 @@ export async function unlockToken(
   }
 
   const balance = await fetchOrCreateBalance(ctx, tokenInstance.owner, tokenInstanceKey.getTokenClassKey());
+  // Unlike unlockFungibleToken, this matches a vesting hold even before its vesting start, so
+  // the authorized releaser can cancel an NFT vesting hold early.
   const applicableHold = balance.findLockedHold(tokenInstanceKey.instance, name, ctx.txUnixTime);
 
   // determine if user is authorized to unlock

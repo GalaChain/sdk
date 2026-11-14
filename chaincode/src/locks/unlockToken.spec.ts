@@ -12,7 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { GalaChainResponse, TokenHold, UnlockTokenDto, createValidSubmitDTO } from "@gala-chain/api";
+import {
+  GalaChainResponse,
+  TokenHold,
+  TokenQuantityNotUnlockedError,
+  UnlockTokenDto,
+  createValidSubmitDTO
+} from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 
@@ -386,6 +392,96 @@ describe("UnlockToken", () => {
     // Then
     expect(response).toEqual(
       GalaChainResponse.Error(new NonFungibleUnlockQuantityError(nftInstanceZeroKey.toStringKey()))
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  test("lets the lock authority cancel an NFT vesting hold before its vesting start", async () => {
+    // Given
+    const nftInstance = nft.tokenInstance1();
+    const nftInstanceKey = nft.tokenInstance1Key();
+    const nftClass = nft.tokenClass();
+    const vestingPeriodStart = 9_999_999_999_999; // far in the future: vesting has not started
+
+    const balanceNoLockedHolds = nft.tokenBalance();
+    const balanceWithLockedHold = balanceNoLockedHolds.copy();
+    balanceWithLockedHold.lockInstance(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        lockAuthority: users.testUser1.identityKey,
+        instanceId: nftInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        vestingPeriodStart
+      }),
+      1
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(nftClass, nftInstance, balanceWithLockedHold);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, { tokenInstance: nftInstanceKey })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then: the lock authority cancels the hold even though vestingPeriodStart has not been reached
+    expect(response).toEqual(GalaChainResponse.Success(balanceNoLockedHolds));
+    expect(getWrites()).toEqual(writesMap(balanceNoLockedHolds));
+  });
+
+  test("keeps a fungible vesting hold locked for the token authority before its vesting start", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const currencyClass = currency.tokenClass();
+    const balanceNoLockedHolds = currency.tokenBalance();
+    const vestingPeriodStart = 9_999_999_999_999; // far in the future: vesting has not started
+    const testLockedHoldName = "vesting hold";
+
+    const balanceWithLockedHold = balanceNoLockedHolds.copy();
+    balanceWithLockedHold.lockQuantity(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        instanceId: currencyInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        name: testLockedHoldName,
+        vestingPeriodStart
+      })
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, balanceWithLockedHold);
+
+    const dto = await createValidSubmitDTO(UnlockTokenDto, {
+      tokenInstance: currencyInstanceKey,
+      quantity: new BigNumber("1"),
+      lockedHoldName: testLockedHoldName,
+      owner: users.testUser1.identityKey
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:UnlockToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.UnlockToken(ctx, dto);
+
+    // Then: vesting holds are always skipped, so even the token authority cannot unlock it early
+    expect(response).toEqual(
+      GalaChainResponse.Error(
+        new TokenQuantityNotUnlockedError(
+          balanceWithLockedHold.owner,
+          balanceWithLockedHold,
+          new BigNumber("1"),
+          testLockedHoldName
+        )
+      )
     );
     expect(getWrites()).toEqual({});
   });

@@ -75,7 +75,12 @@ export class LockTokenDto extends SubmitCallDTO {
   quantity: BigNumber;
 
   @JSONSchema({
-    description: "When set, the locked quantity becomes spendable at this time."
+    description:
+      "When set, the locked quantity becomes spendable at this time. " +
+      "Cancellation of a vesting hold before this time differs by token kind: on an NFT, the " +
+      "owner, lock creator, lockAuthority, or token authority can still unlock it early through " +
+      "the normal unlock operation; on a fungible token, the normal unlock operation always " +
+      "skips vesting holds, so none of those parties can unlock or reduce it before this time."
   })
   @Min(0)
   @IsInt()
