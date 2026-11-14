@@ -418,6 +418,31 @@ describe("PublicKeyContract Multisignature", () => {
       expect(resp1).toEqual(transactionErrorMessageContains("Duplicate signer in"));
     });
 
+    it("should reject a duplicate signer before processing later entries", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [keys1] = keys;
+      const operationId = "asset-channel_basic-asset_PublicKeyContract:GetMyProfile";
+
+      // an unregistered key follows a repeated valid key
+      const wrongKey = signatures.genKeyPair();
+      const dto1 = new GetMyProfileDto()
+        .expiresInMs(60_000)
+        .withOperation(operationId)
+        .withSigner(alias)
+        .signed(keys1.privateKey)
+        .signed(keys1.privateKey)
+        .signed(wrongKey.privateKey);
+
+      // When
+      const resp1 = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto1);
+
+      // Then
+      expect(resp1).toEqual(transactionErrorKey("DUPLICATE_SIGNER"));
+      expect(resp1).toEqual(transactionErrorMessageContains("Duplicate signer in"));
+    });
+
     it("should fail when missing signer address", async () => {
       // Given
       const chaincode = new TestChaincode([PublicKeyContract]);

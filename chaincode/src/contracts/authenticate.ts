@@ -264,7 +264,8 @@ async function authenticateMultipleSignatures(
     throw new UnauthorizedError("Multisig profile does not have signers.");
   }
 
-  const signerProfiles: UserProfileStrict[] = [];
+  const signedBy: UserAlias[] = [];
+  const signedBySet = new Set<UserAlias>();
 
   assertEip712DomainName(dto);
   for (const [index, signature] of dto.multisig.entries()) {
@@ -279,13 +280,12 @@ async function authenticateMultipleSignatures(
       throw new UnauthorizedError(msg, { signer: profile.alias, signerAddress: dto.signerAddress });
     }
 
-    signerProfiles.push(profile);
-  }
+    if (signedBySet.has(profile.alias)) {
+      throw new DuplicateSignerError([...signedBy, profile.alias]);
+    }
 
-  const signedBy = signerProfiles.map((p) => p.alias);
-  const signedBySet = new Set(signedBy);
-  if (signedBySet.size !== signedBy.length) {
-    throw new DuplicateSignerError(signedBy);
+    signedBySet.add(profile.alias);
+    signedBy.push(profile.alias);
   }
 
   return multisigAuthResult(multisigProfile, signedBy);
