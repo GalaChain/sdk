@@ -208,4 +208,47 @@ describe("batch swap records", () => {
     expect(response.noOp).toEqual(false);
     expect(response.writes.map((write) => write.getCompositeKey())).toContain(wanted.getCompositeKey());
   });
+
+  it("indexes a legacy request by the key it is stored under", async () => {
+    // Given: a legacy swap stored under a key that differs from the current
+    // composite key derivation, with no swapRequestId recorded.
+    const swap = plainToInstance(TokenSwapRequest, {
+      created: 1,
+      txid: "legacy-tx-id",
+      offered: [leg(currency.tokenInstanceKey(), "1")],
+      wanted: [leg(nft.tokenInstance1Key(), "1")],
+      offeredBy: users.testUser1.identityKey,
+      fillIds: [],
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("1"),
+      expires: 0
+    });
+    const storedKey = TokenSwapRequest.getCompositeKeyFromParts(TokenSwapRequest.INDEX_KEY, [
+      `${swap.created}`,
+      swap.txid,
+      "legacy-ordinal"
+    ]);
+    expect(storedKey).not.toEqual(swap.getCompositeKey());
+
+    const { ctx } = fixture(GalaChainTokenContract).savedKVState({
+      key: storedKey,
+      value: swap.serialize()
+    });
+
+    // When
+    const response = await ensureTokenSwapIndexing(ctx, { swapRequestIds: [storedKey] });
+
+    // Then: the index references the stored key, not the recomputed composite key.
+    const wantedByStoredKey = plainToInstance(TokenSwapRequestInstanceWanted, {
+      ...nft.tokenInstance1Key(),
+      swapRequestId: storedKey
+    });
+    const wantedByRecomputedKey = plainToInstance(TokenSwapRequestInstanceWanted, {
+      ...nft.tokenInstance1Key(),
+      swapRequestId: swap.getCompositeKey()
+    });
+    const writeKeys = response.writes.map((write) => write.getCompositeKey());
+    expect(writeKeys).toContain(wantedByStoredKey.getCompositeKey());
+    expect(writeKeys).not.toContain(wantedByRecomputedKey.getCompositeKey());
+  });
 });
