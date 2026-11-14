@@ -148,6 +148,69 @@ describe("fetchWithTimeout", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  it("cancels the response body when a streamed body exceeds the limit even if cancellation never settles", async () => {
+    // Given
+    const chunks = [new Uint8Array(600), new Uint8Array(600)];
+    const streamed = {
+      getReader: () => ({
+        read: () => Promise.resolve(chunks.length ? { done: false, value: chunks.shift() } : { done: true }),
+        cancel: () => new Promise(() => undefined)
+      })
+    };
+    global.fetch = jest.fn(() =>
+      Promise.resolve({ ok: true, headers: { get: () => null }, body: streamed } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" }, { maxResponseBytes: 1_000 });
+
+    // Then
+    await expect(pending).rejects.toThrow("Response exceeds 1000 bytes");
+  });
+
+  it("cancels the response body when the declared content-length exceeds the limit", async () => {
+    // Given
+    const cancel = jest.fn(() => Promise.resolve());
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: {
+          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
+        },
+        body: { cancel }
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("aborts the request controller when the response body is rejected for size", async () => {
+    // Given
+    let fetchSignal: AbortSignal | undefined;
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return Promise.resolve({
+        ok: true,
+        headers: {
+          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
+        },
+        body: { cancel: () => Promise.resolve() }
+      } as unknown as Response);
+    }) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
+    expect(fetchSignal?.aborted).toBe(true);
+  });
+
   it("falls back to the default byte limit when maxResponseBytes is NaN", async () => {
     // Given
     const text = jest.fn();

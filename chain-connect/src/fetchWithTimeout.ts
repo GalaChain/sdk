@@ -83,6 +83,7 @@ export async function fetchWithTimeout(
     if (abortError) {
       throw abortError;
     }
+    controller.abort();
     throw error;
   } finally {
     clearTimeout(timer);
@@ -106,6 +107,7 @@ function utf8ByteLength(text: string): number {
 async function readBody(response: Response, maxBytes: number): Promise<string> {
   const declared = Number(response.headers?.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
+    response.body?.cancel().catch(() => undefined);
     throw tooLarge(maxBytes);
   }
 
@@ -128,7 +130,7 @@ async function readBody(response: Response, maxBytes: number): Promise<string> {
     }
     received += value.byteLength;
     if (received > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      reader.cancel().catch(() => undefined);
       throw tooLarge(maxBytes);
     }
     text += decoder.decode(value, { stream: true });
