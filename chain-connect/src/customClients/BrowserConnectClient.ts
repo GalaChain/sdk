@@ -143,7 +143,7 @@ export class BrowserConnectClient extends WebSigner {
       this.ethereumAddress = getAddress(accounts[0]);
       return this.galaChainAddress;
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 

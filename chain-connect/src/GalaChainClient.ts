@@ -386,7 +386,7 @@ export abstract class WebSigner extends CustomClient {
       const signature = await signer.signMessage(message);
       return signature;
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 }
