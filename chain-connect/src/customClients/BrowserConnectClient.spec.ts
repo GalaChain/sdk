@@ -295,6 +295,51 @@ describe("BrowserConnectClient multisig", () => {
   });
 });
 
+describe("BrowserConnectClient signing errors", () => {
+  it("preserves a wallet rejection's structured code instead of wrapping it in a generic Error", async () => {
+    // Given
+    const wallet = new Wallet(firstKey);
+    const provider: Eip1193Provider & { on: jest.Mock; removeListener: jest.Mock } = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      async request({ method }: { method: string }) {
+        switch (method) {
+          case "eth_requestAccounts":
+          case "eth_accounts":
+            return [wallet.address];
+          case "eth_chainId":
+            return "0x1";
+          case "eth_signTypedData_v4": {
+            const rejection = new Error("User rejected the request");
+            (rejection as Error & { code: number }).code = 4001;
+            throw rejection;
+          }
+          default:
+            throw new Error(`Method not mocked: ${method}`);
+        }
+      }
+    };
+    const client = new BrowserConnectClient(provider, {
+      network: "STG",
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await client.connect();
+
+    // When
+    const result = client.sign("TransferToken", { quantity: "1" });
+
+    // Then: ethers normalizes the raw rejection into its own ACTION_REJECTED error,
+    // but the original wallet code (4001) must survive inside it rather than being
+    // discarded by a `new Error(message)` wrapper.
+    await expect(result).rejects.toMatchObject({
+      code: "ACTION_REJECTED",
+      info: { error: { code: 4001 } }
+    });
+  });
+});
+
 /** A client whose eth_requestAccounts resolution is controlled directly by the test. */
 function clientWithControlledConnect() {
   const client = new BrowserConnectClient({

@@ -113,3 +113,17 @@ export class EventEmitter<Events extends Record<string, any>> {
     return true;
   }
 }
+
+/**
+ * Rethrows a value caught from a signing operation without discarding its identity.
+ * An Error instance (for example a wallet RPC rejection carrying a structured `code`)
+ * is rethrown as-is so its prototype, name and fields reach the caller unchanged; any
+ * other thrown value is wrapped in a new Error that keeps it as the `cause`.
+ * @param error - The value caught from a signing operation
+ */
+export function rethrowSigningError(error: unknown): never {
+  if (error instanceof Error) {
+    throw error;
+  }
+  throw Object.assign(new Error("Signing failed"), { cause: error });
+}

@@ -23,7 +23,7 @@ import {
 } from "ethers";
 
 import { GalaChainProviderOptions, WebSigner } from "../GalaChainClient";
-import { ExtendedEip1193Provider } from "../helpers";
+import { ExtendedEip1193Provider, rethrowSigningError } from "../helpers";
 import { SigningType } from "../types";
 import { generateEIP712Types, valueForTypedDataSigning } from "../utils";
 
@@ -230,7 +230,7 @@ export class BrowserConnectClient extends WebSigner {
         throw new Error("Unsupported signing type");
       }
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 

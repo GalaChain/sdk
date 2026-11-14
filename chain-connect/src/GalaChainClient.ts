@@ -26,7 +26,13 @@ import { BrowserProvider } from "ethers";
 
 import { eip712DomainName } from "./eip712DomainName";
 import { FetchWithTimeoutError, fetchWithTimeout } from "./fetchWithTimeout";
-import { EventEmitter, Listener, MetaMaskEvents, recoverPublicKeyFromPersonalSign } from "./helpers";
+import {
+  EventEmitter,
+  Listener,
+  MetaMaskEvents,
+  recoverPublicKeyFromPersonalSign,
+  rethrowSigningError
+} from "./helpers";
 import { GalaChainResponseError, GalaChainResponseSuccess, SigningType } from "./types";
 import { ConstructorArgs } from "./types/utils";
 import { ethereumToGalaChainAddress, galaChainToEthereumAddress } from "./utils";
@@ -167,7 +173,7 @@ export abstract class GalaChainProvider {
       try {
         newPayload = await this.sign(method, newPayload, signingType);
       } catch (error: unknown) {
-        throw new Error((error as Error).message);
+        rethrowSigningError(error);
       }
     }
 

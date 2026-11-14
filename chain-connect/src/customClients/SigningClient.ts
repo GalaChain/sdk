@@ -16,7 +16,11 @@ import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-c
 import { TypedDataEncoder, TypedDataField, ethers } from "ethers";
 
 import { CustomClient, GalaChainProviderOptions } from "../GalaChainClient";
-import { calculatePersonalSignPrefix, recoverPublicKeyFromPersonalSign } from "../helpers";
+import {
+  calculatePersonalSignPrefix,
+  recoverPublicKeyFromPersonalSign,
+  rethrowSigningError
+} from "../helpers";
 import { SigningType } from "../types";
 import { ethereumToGalaChainAddress, generateEIP712Types, valueForTypedDataSigning } from "../utils";
 
@@ -92,7 +96,7 @@ export class SigningClient extends CustomClient {
         throw new Error("Unsupported signing type");
       }
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 
