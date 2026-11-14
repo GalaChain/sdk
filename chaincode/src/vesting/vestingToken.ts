@@ -145,13 +145,15 @@ export async function createVestingToken(
     throw new VestingNonFungibleError();
   }
 
-  // allocations add up to total supply/max cap
+  // allocations add up to whatever of max supply remains unminted after the
+  // supplied initial supply, since each allocation is minted on top of it
+  const mintableSupply = params.maxSupply.minus(params.totalSupply);
   const allocationTotal = params.allocations.reduce(
     (sum, allocation) => sum.plus(allocation.quantity),
     new BigNumber(0)
   );
-  if (!allocationTotal.isEqualTo(params.maxSupply)) {
-    throw new VestingAllocationError(params.maxSupply, allocationTotal);
+  if (!allocationTotal.isEqualTo(mintableSupply)) {
+    throw new VestingAllocationError(params.maxSupply, params.totalSupply, allocationTotal);
   }
 
   const tokenClassParams: CreateTokenClassParams = {

@@ -626,7 +626,142 @@ describe("Token Hold Helpers", () => {
 
     // Then
     // Allocation total error
-    expect(response).toEqual(transactionError("Vesting Allocation total is not equal to token Max Supply"));
+    expect(response).toEqual(
+      transactionError(
+        "Vesting Allocation total is not equal to the mintable supply remaining after the " +
+          "requested initial totalSupply (maxSupply - totalSupply)"
+      )
+    );
+  });
+
+  test("Create Vesting Token rejects an allocation total that ignores a positive initial supply", async () => {
+    // Given
+    const createTokenClassDto = new CreateTokenClassDto();
+    const tokenClassKey = new TokenClassKey();
+    tokenClassKey.collection = randomize("TEST");
+    tokenClassKey.category = "Unit";
+    tokenClassKey.type = "none";
+    tokenClassKey.additionalKey = "none";
+
+    createTokenClassDto.network = currency.tokenClass().network;
+    createTokenClassDto.decimals = currency.tokenClass().decimals;
+    createTokenClassDto.maxCapacity = new BigNumber(1000);
+    createTokenClassDto.maxSupply = new BigNumber(1000);
+    createTokenClassDto.totalSupply = new BigNumber(100);
+    createTokenClassDto.tokenClass = tokenClassKey;
+    createTokenClassDto.name = currency.tokenClass().name;
+    createTokenClassDto.symbol = currency.tokenClass().symbol;
+    createTokenClassDto.description = currency.tokenClass().description;
+    createTokenClassDto.totalMintAllowance = currency.tokenClass().totalMintAllowance;
+    createTokenClassDto.totalBurned = currency.tokenClass().totalBurned;
+    createTokenClassDto.contractAddress = currency.tokenClass().contractAddress;
+    createTokenClassDto.metadataAddress = currency.tokenClass().metadataAddress;
+    createTokenClassDto.rarity = currency.tokenClass().rarity;
+    createTokenClassDto.image = currency.tokenClass().image;
+    createTokenClassDto.isNonFungible = currency.tokenClass().isNonFungible;
+    createTokenClassDto.authorities = currency.tokenClass().authorities;
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(users.admin);
+
+    // Allocations sum to the full maxSupply, on top of a positive initial totalSupply.
+    const vestingTokenDto: CreateVestingTokenDto = await createValidSubmitDTO(CreateVestingTokenDto, {
+      tokenClass: createTokenClassDto,
+      startDate: ctx.txUnixTime + 1000 * 60,
+      vestingName: "SuperTokenTGE",
+      allocations: [
+        {
+          name: "allocation1",
+          owner: users.admin.identityKey,
+          quantity: new BigNumber(1000),
+          cliff: 0,
+          vestingDays: 1
+        }
+      ]
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreateVestingToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.CreateVestingToken(ctx, vestingTokenDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionError(
+        "Vesting Allocation total is not equal to the mintable supply remaining after the " +
+          "requested initial totalSupply (maxSupply - totalSupply)"
+      )
+    );
+  });
+
+  test("Create Vesting Token accepts an allocation total equal to the remaining mintable supply", async () => {
+    // Given
+    const createTokenClassDto = new CreateTokenClassDto();
+    const tokenClassKey = new TokenClassKey();
+    tokenClassKey.collection = randomize("TEST");
+    tokenClassKey.category = "Unit";
+    tokenClassKey.type = "none";
+    tokenClassKey.additionalKey = "none";
+
+    createTokenClassDto.network = currency.tokenClass().network;
+    createTokenClassDto.decimals = currency.tokenClass().decimals;
+    createTokenClassDto.maxCapacity = new BigNumber(1000);
+    createTokenClassDto.maxSupply = new BigNumber(1000);
+    createTokenClassDto.totalSupply = new BigNumber(100);
+    createTokenClassDto.tokenClass = tokenClassKey;
+    createTokenClassDto.name = currency.tokenClass().name;
+    createTokenClassDto.symbol = currency.tokenClass().symbol;
+    createTokenClassDto.description = currency.tokenClass().description;
+    createTokenClassDto.totalMintAllowance = currency.tokenClass().totalMintAllowance;
+    createTokenClassDto.totalBurned = currency.tokenClass().totalBurned;
+    createTokenClassDto.contractAddress = currency.tokenClass().contractAddress;
+    createTokenClassDto.metadataAddress = currency.tokenClass().metadataAddress;
+    createTokenClassDto.rarity = currency.tokenClass().rarity;
+    createTokenClassDto.image = currency.tokenClass().image;
+    createTokenClassDto.isNonFungible = currency.tokenClass().isNonFungible;
+    createTokenClassDto.authorities = currency.tokenClass().authorities;
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(users.admin);
+
+    // Allocations sum to maxSupply minus the positive initial totalSupply.
+    const vestingTokenDto: CreateVestingTokenDto = await createValidSubmitDTO(CreateVestingTokenDto, {
+      tokenClass: createTokenClassDto,
+      startDate: ctx.txUnixTime + 1000 * 60,
+      vestingName: "SuperTokenTGE",
+      allocations: [
+        {
+          name: "allocation1",
+          owner: users.admin.identityKey,
+          quantity: new BigNumber(900),
+          cliff: 0,
+          vestingDays: 1
+        }
+      ]
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreateVestingToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.CreateVestingToken(ctx, vestingTokenDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(getWrites()).toMatchObject(
+      writesMap(
+        plainToInstance(TokenClass, {
+          ...currency.tokenClass(),
+          collection: tokenClassKey.collection,
+          category: tokenClassKey.category,
+          type: tokenClassKey.type,
+          totalSupply: new BigNumber(1000),
+          maxCapacity: new BigNumber(1000),
+          maxSupply: new BigNumber(1000)
+        })
+      )
+    );
   });
 
   test("Create Vesting Token rejects non-fungible token class", async () => {
