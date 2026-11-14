@@ -1009,6 +1009,69 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual({});
   });
 
+  it("carries the claim sequence forward when replacing a fully spent allowance at the same key", async () => {
+    // Given
+    const nftInstance = await createValidChainObject(TokenInstance, {
+      ...nft.tokenInstance1(),
+      owner: users.testUser2.identityKey
+    });
+    const nftClass = nft.tokenClass();
+    const nftInstanceQueryKey = await createValidDTO(TokenInstanceQueryKey, nft.tokenInstance1KeyPlain());
+
+    const nftBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...nft.tokenClassKey() });
+    nftBalance.addInstance(new BigNumber("1"));
+
+    const f = fixture(GalaChainTokenContract).registeredUsers(users.testUser2);
+
+    // This allowance already recorded one claim (usesSpent reached uses) and is no longer useable,
+    // so GrantAllowance is allowed to replace it at the same key. It must share the replacement's
+    // created time (ctx.txUnixTime) to land on the same TokenAllowance composite key.
+    const exhaustedAllowance = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...nft.tokenInstance1KeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: f.ctx.txUnixTime,
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("1"),
+      expires: 0,
+      quantity: new BigNumber("1"),
+      quantitySpent: new BigNumber("1")
+    });
+
+    const { ctx, contract, getWrites } = f.savedState(nftClass, nftInstance, exhaustedAllowance, nftBalance);
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: nftInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("1") }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    const replacement = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...nft.tokenInstance1KeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: ctx.txUnixTime,
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0"),
+      expires: 0,
+      quantity: new BigNumber("1"),
+      quantitySpent: new BigNumber("0"),
+      priorClaims: new BigNumber("1")
+    });
+
+    expect(response).toEqual(GalaChainResponse.Success([replacement]));
+    expect(getWrites()).toEqual(writesMap(replacement));
+  });
+
   it("writes TokenMintAllowanceRequest chain objects for mint allowances", async () => {
     // Given
     const nftInstance = await createValidChainObject(TokenInstance, {

@@ -690,9 +690,20 @@ async function preventAllowanceOverwrite(ctx: GalaChainContext, tokenAllowance: 
     throw e;
   });
 
-  if (existing !== undefined && allowanceIsUseable(ctx, existing)) {
+  if (existing === undefined) {
+    return;
+  }
+
+  if (allowanceIsUseable(ctx, existing)) {
     throw new DuplicateAllowanceError(key, instanceToPlain(tokenAllowance));
   }
+
+  // The allowance being replaced already recorded claims under this same key. Carry its total
+  // forward so the replacement's claims keep a non-repeating sequence instead of restarting at
+  // 1 and overwriting the earlier claim records.
+  tokenAllowance.priorClaims = (existing.priorClaims ?? new BigNumber(0)).plus(
+    existing.usesSpent ?? new BigNumber(0)
+  );
 }
 
 export async function preventDuplicateAllowance(

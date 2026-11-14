@@ -90,6 +90,10 @@ export class TokenClaim extends ChainObject {
   @IsInt()
   public allowanceCreated: number;
 
+  // A non-repeating ordinal for claims made under the same owner/issuer/allowanceCreated key.
+  // When a fully spent allowance is replaced at that same key, the replacement carries its
+  // TokenAllowance.priorClaims forward so this keeps counting up instead of restarting at 1
+  // and reusing an earlier claim's key.
   @ChainKey({ position: 9 })
   @BigNumberIsNotNegative()
   @BigNumberIsInteger()

@@ -105,4 +105,16 @@ export class TokenAllowance extends ChainObject {
   @BigNumberProperty()
   @IsOptional()
   public quantitySpent?: BigNumber;
+
+  @JSONSchema({
+    description:
+      "Total TokenClaim count already recorded under this same allowance key by a prior, now " +
+      "replaced allowance. Carried forward so a replacement allowance's claim sequence keeps " +
+      "counting up instead of restarting at 1 and reusing an earlier claim's key."
+  })
+  @BigNumberIsNotNegative()
+  @BigNumberIsInteger()
+  @BigNumberProperty()
+  @IsOptional()
+  public priorClaims?: BigNumber;
 }

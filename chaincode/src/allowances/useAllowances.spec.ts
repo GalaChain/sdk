@@ -89,4 +89,36 @@ describe("useAllowances", () => {
     expect(finite.quantitySpent).toEqual(new BigNumber("0"));
     expect(finite.usesSpent).toEqual(new BigNumber("0"));
   });
+
+  it("offsets the recorded claim sequence by priorClaims carried from a replaced allowance", async () => {
+    // Given - an allowance that replaced an earlier, now-exhausted one at the same key
+    const { ctx, getWrites } = fixture(GalaChainTokenContract).registeredUsers(
+      users.testUser1,
+      users.tokenHolder
+    );
+
+    const allowance = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(ctx.txUnixTime),
+      grantedTo: users.testUser1.identityKey,
+      grantedBy: users.tokenHolder.identityKey,
+      allowanceType: AllowanceType.Lock,
+      quantity: new BigNumber("100"),
+      quantitySpent: new BigNumber("0"),
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0"),
+      priorClaims: new BigNumber("5")
+    });
+
+    // When
+    const result = await useAllowances(ctx, new BigNumber("50"), [allowance], AllowanceType.Lock);
+    await ctx.stub.flushWrites();
+
+    // Then - the claim continues the sequence instead of restarting at 1
+    expect(result).toBe(true);
+    const claimEntry = Object.entries(getWrites()).find(([key]) => key.includes(TokenClaim.INDEX_KEY));
+    expect(claimEntry).toBeDefined();
+    const [, claimValue] = claimEntry as [string, string];
+    const claim = TokenClaim.deserialize(TokenClaim, claimValue);
+    expect(claim.claimSequence).toEqual(new BigNumber("6"));
+  });
 });
