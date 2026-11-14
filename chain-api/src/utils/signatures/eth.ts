@@ -218,6 +218,10 @@ export interface Secp256k1Signature {
   r: BN;
   s: BN;
   recoveryParam: number | undefined;
+  // Effective EIP-712 domain chain id carried by the signature wrapper, if any.
+  // A numeric value overrides the chain id in the DTO's `domain` when the signed
+  // payload is reconstructed for verification; "delete" clears it; `undefined`
+  // leaves the DTO's own `domain.chainId` in place. See `parseSecp256k1Signature`.
   chainId?: number | string | "delete";
 }
 
@@ -285,6 +289,16 @@ function parsePrefixChainId(prefix: string): number | string | "delete" {
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value.toString();
 }
 
+// A signature may be wrapped with an optional chain-id prefix separated from the
+// signature body by a single colon: `<chainId>:<signatureBody>`. The prefix carries
+// the EIP-712 domain chain id of the signed payload (an empty prefix clears it). When
+// present it becomes the effective chain id used to reconstruct the signed payload for
+// verification, so the domain actually verified can differ from the `domain.chainId`
+// visible on the DTO. Verification only succeeds when the signature matches that
+// effective domain; the prefix cannot authorize a different signer. The chain id is the
+// wallet's Ethereum network, not an authenticated policy value — the deployment is bound
+// by the domain name instead (see `assertEip712DomainName`). Reconstruction works on a
+// copy of the DTO, so the caller's DTO keeps reporting its original domain.
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
   if (s.length > MAX_SIGNATURE_LENGTH) {
     throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, { signature: s });

@@ -209,6 +209,12 @@ export function ethereumPersonalSignPrefix(message: string): string {
   return "\u0019Ethereum Signed Message:\n" + Buffer.byteLength(message, "utf8");
 }
 
+// `obj` is the plain copy built by `getPayloadToSign`, never the caller's DTO. Applying
+// the chain-id override from a signature wrapper here therefore changes only the domain
+// used to reconstruct the signed payload; the caller's DTO keeps reporting its original
+// `domain.chainId`. The effective domain that is actually verified can differ from the
+// DTO's visible domain for this reason. See `parseSecp256k1Signature` for the wrapper
+// format and semantics.
 function getEIP712PayloadToSign(
   obj: EIP712Object,
   eipOverride: { chainId?: number | string | "delete" }

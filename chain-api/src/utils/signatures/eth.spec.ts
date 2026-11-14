@@ -740,6 +740,50 @@ describe("EIP-712", () => {
     expect(recovered).toEqual(keyPair.publicKey);
   });
 
+  it("should keep the caller's domain intact when a chainId prefix overrides it", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+
+    const dto = sampleDto();
+    dto.domain.chainId = 1;
+    const signatureChainId1 = signatures.getSignature(dto, privateKey);
+
+    // the DTO visible to the verifier reports a different chain id than the one signed
+    dto.domain.chainId = 42;
+
+    // When
+    const isValid = signatures.isValid(`1:${signatureChainId1}`, dto, keyPair.publicKey);
+    const recovered = signatures.recoverPublicKey(`1:${signatureChainId1}`, dto);
+
+    // Then
+    expect(isValid).toEqual(true);
+    expect(recovered).toEqual(keyPair.publicKey);
+    // the override is applied to a copy, so the caller's DTO still reports its own domain
+    expect(dto.domain.chainId).toEqual(42);
+  });
+
+  it("should keep the caller's domain intact when a chainId prefix clears it", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+
+    const dtoNoChainId = sampleDto();
+    delete dtoNoChainId.domain.chainId;
+    const signatureNoChainId = signatures.getSignature(dtoNoChainId, privateKey);
+
+    const dto = sampleDto();
+    dto.domain.chainId = 7;
+
+    // When
+    const isValid = signatures.isValid(`:${signatureNoChainId}`, dto, keyPair.publicKey);
+
+    // Then
+    expect(isValid).toEqual(true);
+    // clearing the chain id for verification does not remove it from the caller's DTO
+    expect(dto.domain.chainId).toEqual(7);
+  });
+
   it("should reject a signature with a malformed chainId prefix", () => {
     // Given
     const keyPair = sampleKeyPair();
