@@ -360,14 +360,15 @@ export async function fillTokenSwap(
       }
     }
 
-    const newSwapFillId: string = newSwapFill.getCompositeKey();
-
     tokenSwap.usesSpent = tokenSwap.usesSpent.plus(uses);
 
+    // Fill records are kept as independently indexed TokenSwapFill objects
+    // (keyed by swapRequestId), so the request keeps only bounded metadata
+    // instead of embedding every historical fill key and rewriting an
+    // ever-growing list on each fill.
     if (!tokenSwap.fillIds) {
       tokenSwap.fillIds = [];
     }
-    tokenSwap.fillIds.push(newSwapFillId);
 
     // Put the new swap fill
     await putChainObject(ctx, newSwapFill);

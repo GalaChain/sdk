@@ -156,7 +156,7 @@ describe("FillTokenSwap", () => {
         expectedResponse,
         plainToInstance(TokenSwapRequest, {
           ...expectedCurrencySwap,
-          fillIds: [expectedResponse.getCompositeKey()],
+          fillIds: [],
           usesSpent: new BigNumber("1")
         })
       )
