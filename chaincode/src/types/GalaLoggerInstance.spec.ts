@@ -13,9 +13,11 @@
  * limitations under the License.
  */
 import { fixture } from "@gala-chain/test";
+import { Writable } from "stream";
+import * as winston from "winston";
 
 import TestGalaContract from "../__test__/TestGalaContract";
-import { GalaLoggerInstanceImpl } from "./GalaLoggerInstance";
+import { GalaLoggerInstanceImpl, createReadableLogger } from "./GalaLoggerInstance";
 
 it("should not throw when timeline metadata cannot be serialized", () => {
   // Given
@@ -104,4 +106,57 @@ it("should build a timeline record when its level is enabled", () => {
 
   // Then
   expect(logSpy).toHaveBeenCalled();
+});
+
+it("should record a valid wall-clock creation date", () => {
+  // Given
+  const before = Date.now();
+  const { ctx } = fixture(TestGalaContract);
+  const instance = (ctx.logger as GalaLoggerInstanceImpl).instance;
+  instance.level = "debug";
+  const records: Record<string, unknown>[] = [];
+  jest.spyOn(instance, "log").mockImplementation((record: unknown) => {
+    records.push(record as unknown as Record<string, unknown>);
+    return instance;
+  });
+
+  // When
+  ctx.logger.logTimeline("Begin Transaction", "ctx", [{ dto: "item" }]);
+
+  // Then
+  const after = Date.now();
+  const logged = JSON.parse(records[0].message as string);
+  const createdAt = new Date(logged.info.context.createdAt);
+  expect(Number.isNaN(createdAt.getTime())).toBe(false);
+  expect(createdAt.getTime()).toBeGreaterThanOrEqual(before);
+  expect(createdAt.getTime()).toBeLessThanOrEqual(after);
+});
+
+it("should print a string error stack in readable output", () => {
+  // Given
+  const chunks: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding: string, callback: () => void) {
+      chunks.push(chunk.toString());
+      callback();
+    }
+  });
+  const logger = winston.createLogger({
+    level: "error",
+    format: createReadableLogger().format,
+    transports: [new winston.transports.Stream({ stream })]
+  });
+
+  // When
+  logger.log({
+    level: "error",
+    message: "short",
+    context: "ctx",
+    stack: "Error: boom\n    at somewhere"
+  });
+
+  // Then
+  const output = chunks.join("");
+  expect(output).toContain("Error: boom");
+  expect(output).toContain("at somewhere");
 });

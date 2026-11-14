@@ -32,11 +32,16 @@ const print = winston.format.printf((param: winston.Logform.TransformableInfo) =
   const { level, message } = param;
   const timestamp = param.timestamp as string;
   const context = param.context as string;
-  const stack = param.stack as string[] | undefined;
+  const stack = param.stack as string | string[] | undefined;
 
-  // If an error and has a stack trace
+  // If an error and has a stack trace, print it whether it arrives as an array
+  // (winston's errors format) or as a plain string (supplied by logTimeline).
   if (stack instanceof Array && stack.length) {
     return `${timestamp} ${level} [${context}] ${stack[0]}`;
+  }
+
+  if (typeof stack === "string" && stack.length) {
+    return `${timestamp} ${level} [${context}] ${stack}`;
   }
 
   return `${timestamp} ${level} [${context}] ${message}`;
@@ -120,6 +125,7 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
 
   private readonly uniqueId: string = nanoid();
   private readonly createdAt: bigint = hrtime.bigint();
+  private readonly createdAtEpochMs: number = Date.now();
 
   constructor(ctx: GalaChainContext) {
     this.ctx = ctx;
@@ -175,7 +181,10 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
   }
 
   private get createdAtDate(): Date {
-    return new Date(Date.parse((this.createdAt / BigInt(1e6)).toString()));
+    // createdAt is a monotonic hrtime counter with no epoch relationship, so it
+    // cannot be converted to a wall-clock date. Use the separately captured
+    // creation time instead and keep createdAt for elapsed-duration math.
+    return new Date(this.createdAtEpochMs);
   }
 
   setLevel(level: string): void {
