@@ -22,6 +22,13 @@ import { FeeReceiptStatus } from "./FeeReceiptStatus";
 import { UserAlias } from "./UserAlias";
 
 // Customer receipt. Indexed owner-first, look up payments by user.
+//
+// Keyed by payer, date and transaction id only, with no fee code. writeUserPaymentReceipt
+// adds quantities whenever these components match, so a transaction that charges more than
+// one fee code settles into a single quantity here. Any feeCode passed to the writer is not
+// declared on this class and is removed on read-back; it does not describe a mixed aggregate.
+// A per-code breakdown is still available by correlating the FeeChannelPaymentReceipt
+// records for the same payer, date and transaction id, which do keep the fee code.
 export class FeeUserPaymentReceipt extends ChainObject {
   public static INDEX_KEY = "GCUR"; // UR = User Receipt
 
