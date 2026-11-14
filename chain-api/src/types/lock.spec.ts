@@ -15,7 +15,8 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
-import { LockTokensDto, UnlockTokensDto } from "./lock";
+import { generateSchema } from "../utils/generate-schema";
+import { LockTokenDto, LockTokensDto, UnlockTokensDto } from "./lock";
 
 const tokenInstance = {
   collection: "CC",
@@ -25,7 +26,48 @@ const tokenInstance = {
   instance: "0"
 };
 
+describe("LockTokenDto", () => {
+  it("documents that lockAuthority is chosen by the caller and not bound by the Lock allowance", () => {
+    // Given
+    const schema = generateSchema(LockTokenDto);
+
+    // When
+    const lockAuthoritySchema = schema.properties?.lockAuthority as { description?: string };
+    const description = lockAuthoritySchema?.description;
+
+    // Then
+    expect(description).toContain("the allowance only authorizes the locked quantity and does not");
+    expect(description).toContain("bind or limit lockAuthority");
+  });
+});
+
 describe("LockTokensDto", () => {
+  it("documents that lockAuthority is chosen by the caller and not bound by the Lock allowance", () => {
+    // Given
+    const schema = generateSchema(LockTokensDto);
+
+    // When
+    const lockAuthoritySchema = schema.properties?.lockAuthority as { description?: string };
+    const description = lockAuthoritySchema?.description;
+
+    // Then
+    expect(description).toContain("the allowance only authorizes the locked quantity and does not");
+    expect(description).toContain("bind or limit lockAuthority");
+  });
+
+  it("documents that expires is chosen by the caller and not bound by the Lock allowance", () => {
+    // Given
+    const schema = generateSchema(LockTokensDto);
+
+    // When
+    const expiresSchema = schema.properties?.expires as { description?: string };
+    const description = expiresSchema?.description;
+
+    // Then
+    expect(description).toContain("the allowance only authorizes the locked quantity and does not");
+    expect(description).toContain("bind or limit the expiration");
+  });
+
   it("rejects more token instances than the max array size", async () => {
     // Given
     const tokenInstances = new Array(LockTokensDto.MAX_ARR_SIZE + 1).fill({

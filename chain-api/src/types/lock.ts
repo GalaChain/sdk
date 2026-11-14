@@ -48,7 +48,10 @@ export class LockTokenDto extends SubmitCallDTO {
     description:
       "User who will be able to unlock token. " +
       "If the value is missing, then token owner and lock creator can unlock " +
-      "in all cases token authority can unlock token."
+      "in all cases token authority can unlock token. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit lockAuthority."
   })
   @IsOptional()
   @IsUserRef()
@@ -90,7 +93,10 @@ export class LockTokensDto extends SubmitCallDTO {
     description:
       "User who will be able to unlock token. " +
       "If the value is missing, then token owner and lock creator can unlock " +
-      "in all cases token authority can unlock token."
+      "in all cases token authority can unlock token. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit lockAuthority."
   })
   @IsOptional()
   @IsUserRef()
@@ -120,7 +126,10 @@ export class LockTokensDto extends SubmitCallDTO {
   @JSONSchema({
     description:
       "Unix epoch timestamp in milliseconds (ms) when token holds created by this lock expire. " +
-      "0 means no expiration. The optional name applies to all holds from this lock."
+      "0 means no expiration. The optional name applies to all holds from this lock. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit the expiration."
   })
   @Min(0)
   @IsInt()
