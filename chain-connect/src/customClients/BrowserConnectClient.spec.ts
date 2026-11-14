@@ -52,6 +52,40 @@ function recoveredAddress(signature: string, dto: object): string {
   return "0x" + signatures.getEthAddress(signatures.recoverPublicKey(signature, dto));
 }
 
+/**
+ * EIP-1193 provider whose connected account (`eth_requestAccounts`) differs from the
+ * account its default signer would use (`eth_accounts`), simulating a wallet whose
+ * default signer was reassigned after connecting.
+ */
+function mismatchedSignerProvider(
+  connected: Wallet,
+  defaultSigner: Wallet
+): Eip1193Provider & { on: jest.Mock; removeListener: jest.Mock } {
+  return {
+    on: jest.fn(),
+    removeListener: jest.fn(),
+    async request({ method, params }: { method: string; params?: Array<unknown> }) {
+      switch (method) {
+        case "eth_requestAccounts":
+          return [connected.address];
+        case "eth_accounts":
+          return [defaultSigner.address];
+        case "eth_chainId":
+          return "0x1";
+        case "personal_sign":
+          return defaultSigner.signMessage(getBytes(params?.[0] as string));
+        case "eth_signTypedData_v4": {
+          const typedData = JSON.parse(params?.[1] as string);
+          const { EIP712Domain: _domainType, ...types } = typedData.types as Record<string, TypedDataField[]>;
+          return defaultSigner.signTypedData(typedData.domain, types, typedData.message);
+        }
+        default:
+          throw new Error(`Method not mocked: ${method}`);
+      }
+    }
+  };
+}
+
 const multisigPayload = {
   quantity: "1",
   tokenInstances: [{ collection: "GALA", instance: "0" }],
@@ -167,6 +201,36 @@ describe("BrowserConnectClient multisig", () => {
     await expect(
       client.sign("TransferToken", { ...multisigPayload, prefix: "0x1234", signature: "0xexisting" })
     ).rejects.toThrow("Cannot add a wallet signature");
+  });
+
+  it("rejects signing when the wallet's default signer differs from the connected account", async () => {
+    // Given
+    const connected = new Wallet(firstKey);
+    const defaultSigner = new Wallet(secondKey);
+    const client = new BrowserConnectClient(mismatchedSignerProvider(connected, defaultSigner), {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await client.connect();
+
+    // When & Then
+    await expect(client.sign("TransferToken", { quantity: "1", uniqueKey: "k" })).rejects.toThrow(
+      "Wallet signer does not match the connected account"
+    );
+  });
+
+  it("rejects message signing when the wallet's default signer differs from the connected account", async () => {
+    // Given
+    const connected = new Wallet(firstKey);
+    const defaultSigner = new Wallet(secondKey);
+    const client = new BrowserConnectClient(mismatchedSignerProvider(connected, defaultSigner));
+    await client.connect();
+
+    // When & Then
+    await expect(client.signMessage("hello")).rejects.toThrow(
+      "Wallet signer does not match the connected account"
+    );
   });
 });
 

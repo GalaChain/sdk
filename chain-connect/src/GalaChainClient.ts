@@ -337,6 +337,19 @@ export abstract class WebSigner extends CustomClient {
   }
 
   /**
+   * Confirms the wallet's signer is the account this client reports as connected. A
+   * provider's default signer (index 0) is not guaranteed to be that account, so an
+   * explicit check keeps a signature from being attributed to the wrong address.
+   * @throws {Error} If the signer's address does not match the connected account
+   */
+  protected async requireConnectedSigner(signer: { getAddress(): Promise<string> }): Promise<void> {
+    const signerAddress = await signer.getAddress();
+    if (signerAddress.toLowerCase() !== this.address.toLowerCase()) {
+      throw new Error("Wallet signer does not match the connected account");
+    }
+  }
+
+  /**
    * Signs a message using the connected wallet.
    * @param message - The message to sign
    * @returns Promise resolving to the signature
@@ -351,6 +364,7 @@ export abstract class WebSigner extends CustomClient {
     }
     try {
       const signer = await this.provider.getSigner();
+      await this.requireConnectedSigner(signer);
       const signature = await signer.signMessage(message);
       return signature;
     } catch (error: unknown) {

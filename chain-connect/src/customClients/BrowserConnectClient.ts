@@ -186,6 +186,7 @@ export class BrowserConnectClient extends WebSigner {
       const record = stamped as T & Record<string, unknown>;
       const existing = existingSignatures(record);
       const signer = await this.provider.getSigner();
+      await this.requireConnectedSigner(signer);
 
       if (existing.length > 0) {
         assertMultisigReady(record);
