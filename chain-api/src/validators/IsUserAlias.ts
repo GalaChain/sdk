@@ -58,31 +58,36 @@ export function validateUserAlias(value: unknown): UserAliasValidationResult {
     return UserAliasValidationResult.INVALID_FORMAT;
   }
 
-  const parts = value.split("|");
+  // Only the first two '|'-separated components are ever meaningful, so look for at most
+  // two separators instead of splitting the whole string into every component.
+  const firstSeparator = value.indexOf("|");
 
-  if (parts.length === 1) {
-    if (isValidSystemUser(parts[0])) {
-      return UserAliasValidationResult.VALID_SYSTEM_USER;
-    } else {
-      return UserAliasValidationResult.INVALID_FORMAT;
-    }
+  if (firstSeparator === -1) {
+    return isValidSystemUser(value)
+      ? UserAliasValidationResult.VALID_SYSTEM_USER
+      : UserAliasValidationResult.INVALID_FORMAT;
   }
 
-  if (parts.length === 2) {
-    if (
-      (parts[0] === "client" || parts[0] === "service") &&
-      parts[1].length > 0 &&
-      !containsInvalidUserIdCharacters(parts[1])
-    ) {
-      return UserAliasValidationResult.VALID_USER_ALIAS;
-    }
+  if (value.indexOf("|", firstSeparator + 1) !== -1) {
+    return UserAliasValidationResult.INVALID_FORMAT;
+  }
 
-    if (parts[0] === "eth") {
-      if (signatures.isChecksumedEthAddress(parts[1]) && !parts[1].startsWith("0x")) {
-        return UserAliasValidationResult.VALID_USER_ALIAS;
-      } else {
-        return UserAliasValidationResult.INVALID_ETH_USER_ALIAS;
-      }
+  const prefix = value.slice(0, firstSeparator);
+  const suffix = value.slice(firstSeparator + 1);
+
+  if (
+    (prefix === "client" || prefix === "service") &&
+    suffix.length > 0 &&
+    !containsInvalidUserIdCharacters(suffix)
+  ) {
+    return UserAliasValidationResult.VALID_USER_ALIAS;
+  }
+
+  if (prefix === "eth") {
+    if (signatures.isChecksumedEthAddress(suffix) && !suffix.startsWith("0x")) {
+      return UserAliasValidationResult.VALID_USER_ALIAS;
+    } else {
+      return UserAliasValidationResult.INVALID_ETH_USER_ALIAS;
     }
   }
 
@@ -137,11 +142,18 @@ function excerptRejectedValue(value: unknown): string {
 
 @ValidatorConstraint({ async: false })
 class IsUserAliasConstraint implements ValidatorConstraintInterface {
+  // Set by validate() right before class-validator calls defaultMessage() for the same value,
+  // so the failure message can reuse the already-computed result instead of parsing it again.
+  private lastValidatedValue: unknown;
+  private lastValidationResult: UserAliasValidationResult | undefined;
+
   validate(value: unknown, args: ValidationArguments): boolean {
     if (Array.isArray(value)) {
       return false;
     }
     const result = validateUserAlias(value);
+    this.lastValidatedValue = value;
+    this.lastValidationResult = result;
 
     if (requiresClientAliasOnly(args)) {
       return meansValidUserAlias(result) && (value as string)?.startsWith("client|");
@@ -161,10 +173,11 @@ class IsUserAliasConstraint implements ValidatorConstraintInterface {
       const shownText = omitted > 0 ? `${shown.join(", ")}, and ${omitted} more` : shown.join(", ");
       return `${args.property} property with values ${shownText} are not valid GalaChain user aliases. ${defaultMessage}`;
     }
-    const result = validateUserAlias(args.value);
+    const cachedResult = value === this.lastValidatedValue ? this.lastValidationResult : undefined;
+    const result = cachedResult ?? validateUserAlias(value);
     const details = customMessages[result] ?? defaultMessage;
     return (
-      `${args.property} property with value ${excerptRejectedValue(args.value)} is not a valid ` +
+      `${args.property} property with value ${excerptRejectedValue(value)} is not a valid ` +
       `GalaChain user alias. ${details}`
     );
   }

@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { ChainCallDTO, UserAlias, createValidDTO } from "../types";
-import { generateSchema } from "../utils";
+import { generateSchema, signatures } from "../utils";
 import { IsUserAlias } from "./IsUserAlias";
 
 class TestDto extends ChainCallDTO {
@@ -134,6 +134,20 @@ it("should cap the number of invalid values listed for an array", async () => {
   // Then
   await expect(failed).rejects.toThrow("bad1, bad2, bad3, bad4, bad5, and 2 more");
   await expect(failed).rejects.not.toThrow("bad6");
+});
+
+it("should check the eth alias format only once when building the error message", async () => {
+  // Given
+  const checksumSpy = jest.spyOn(signatures, "isChecksumedEthAddress");
+  const plain = { user: `eth|${lowerCasedEth}` as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+  await expect(failed).rejects.toThrow("'eth|' must end with valid checksumed");
+
+  // Then
+  expect(checksumSpy).toHaveBeenCalledTimes(1);
+  checksumSpy.mockRestore();
 });
 
 it("should validate client alias only", async () => {
