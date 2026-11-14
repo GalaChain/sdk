@@ -81,10 +81,13 @@ export async function useAllowances(
     const quantityIsFinite = tokenAllowance.quantity.isFinite();
     const usesAreFinite = tokenAllowance.uses.isFinite();
 
-    // An allowance with both unlimited quantity and unlimited uses needs no accounting.
+    // An allowance with both unlimited quantity and unlimited uses authorizes the
+    // full remaining quantity on its own. Clear the remaining amount and stop so
+    // that later finite grants are not charged for quantity already authorized here.
     if (!quantityIsFinite && !usesAreFinite) {
       hasInfiniteAllowances = true;
-      continue;
+      quantityRemaining = new BigNumber(0);
+      break;
     }
 
     // Consume from this allowance, capped by its remaining quantity when the quantity is finite.

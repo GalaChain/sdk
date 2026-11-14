@@ -54,4 +54,39 @@ describe("useAllowances", () => {
     // When & Then - a second operation is rejected because the single use is already spent
     await expect(useAllowances(ctx, new BigNumber("50"), [allowance], AllowanceType.Lock)).rejects.toThrow();
   });
+
+  it("does not charge later finite grants once an unlimited grant covers the quantity", async () => {
+    // Given - an unlimited grant followed by a finite grant for the same action
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1, users.tokenHolder);
+
+    const unlimited = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(ctx.txUnixTime),
+      grantedTo: users.testUser1.identityKey,
+      grantedBy: users.tokenHolder.identityKey,
+      allowanceType: AllowanceType.Lock,
+      quantity: new BigNumber(Infinity),
+      quantitySpent: new BigNumber("0"),
+      uses: new BigNumber(Infinity),
+      usesSpent: new BigNumber("0")
+    });
+
+    const finite = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(ctx.txUnixTime),
+      grantedTo: users.testUser1.identityKey,
+      grantedBy: users.tokenHolder.identityKey,
+      allowanceType: AllowanceType.Lock,
+      quantity: new BigNumber("100"),
+      quantitySpent: new BigNumber("0"),
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0")
+    });
+
+    // When - the quantity is satisfied by the unlimited grant first
+    const result = await useAllowances(ctx, new BigNumber("50"), [unlimited, finite], AllowanceType.Lock);
+
+    // Then - the finite grant is left untouched
+    expect(result).toBe(true);
+    expect(finite.quantitySpent).toEqual(new BigNumber("0"));
+    expect(finite.usesSpent).toEqual(new BigNumber("0"));
+  });
 });
