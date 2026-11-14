@@ -104,6 +104,7 @@ export class GlobalRestApiConfig {
   private authorizedFabloRest: Record<string, string> = {};
   private usesFabloRestByUrl: Record<string, boolean> = {};
   private publishedBuilderScopes = new Set<string>();
+  private publishingBuilderScopes: Record<string, Promise<void>> = {};
 
   public getStatus(apiUrl: string): RestApiStatus {
     const result = this.isRestApiInitializedAndHealthy[apiUrl];
@@ -239,6 +240,28 @@ export class GlobalRestApiConfig {
 
   public markBuilderScopePublished(scope: string) {
     this.publishedBuilderScopes.add(scope);
+  }
+
+  // Shares one in-flight publish call between concurrent callers for the same scope,
+  // so that overlapping publication attempts issue a single discovery sweep.
+  public publishBuilderScope(scope: string, publish: () => Promise<void>): Promise<void> {
+    if (this.hasPublishedBuilderScope(scope)) {
+      return Promise.resolve();
+    }
+
+    const current = this.publishingBuilderScopes[scope];
+    if (current !== undefined) {
+      return current;
+    }
+
+    const pending = publish().finally(() => {
+      if (this.publishingBuilderScopes[scope] === pending) {
+        delete this.publishingBuilderScopes[scope];
+      }
+    });
+
+    this.publishingBuilderScopes[scope] = pending;
+    return pending;
   }
 
   public invalidateBuilderScope(scope: string) {

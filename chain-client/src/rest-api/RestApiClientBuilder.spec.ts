@@ -169,6 +169,35 @@ describe("chain REST client", () => {
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.NONE);
   });
 
+  it("coalesces concurrent discovery for the same builder scope once the REST URL is already initialized", async () => {
+    // Given a REST URL already initialized through one builder scope
+    const url = "https://coalesce-scope.example";
+    let discoveryCalls = 0;
+    jest.spyOn(axios, "post").mockImplementation((requestUrl: unknown) => {
+      if (String(requestUrl).includes("GetContractAPI")) {
+        discoveryCalls++;
+      }
+      return Promise.resolve({
+        data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+      });
+    });
+
+    const firstBuilder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+    await firstBuilder.forContract(contract).evaluateTransaction("Ping");
+    expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
+    discoveryCalls = 0;
+
+    // When two clients for a different, unpublished scope at that same URL start concurrently
+    const otherCredentials = { adminKey: "admin", adminSecret: "other-scope" };
+    const secondBuilder = new RestApiClientBuilder(url, "Org1", otherCredentials, restConfig);
+    const clientA = secondBuilder.forContract(contract);
+    const clientB = secondBuilder.forContract(contract);
+    await Promise.all([clientA.evaluateTransaction("Ping"), clientB.evaluateTransaction("Ping")]);
+
+    // Then discovery for that scope runs only once instead of once per concurrent caller
+    expect(discoveryCalls).toBe(1);
+  });
+
   it("aborts discovery when an initialization waiter times out", async () => {
     jest.useFakeTimers();
     const url = "https://slow-init.example";
