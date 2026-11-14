@@ -15,7 +15,7 @@
 import { DeleteOracleAssertionsDto, OraclePriceAssertion, ValidationFailedError } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
-import { deleteChainObject, getObjectsByKeys } from "../utils";
+import { deleteChainObject, getObjectsByKeysMatching } from "../utils";
 
 export interface IDeleteOraclePriceAssertions {
   chainKeys: string[];
@@ -28,7 +28,7 @@ export async function deleteOraclePriceAssertions(ctx: GalaChainContext, data: I
     );
   }
 
-  const assertions = await getObjectsByKeys(ctx, OraclePriceAssertion, data.chainKeys);
+  const assertions = await getObjectsByKeysMatching(ctx, OraclePriceAssertion, data.chainKeys);
 
   for (const assertion of assertions) {
     await deleteChainObject(ctx, assertion);
