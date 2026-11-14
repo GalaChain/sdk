@@ -33,11 +33,14 @@ export interface UnlockTokenParams {
   name: string | undefined;
   quantity: BigNumber | undefined;
   owner: UserAlias | undefined;
+  // When false, the token class authority bypass is not used, so only holds the
+  // calling user created or locks as authority are released. Defaults to true.
+  useTokenAuthority?: boolean;
 }
 
 export async function unlockToken(
   ctx: GalaChainContext,
-  { tokenInstanceKey, name, quantity, owner }: UnlockTokenParams
+  { tokenInstanceKey, name, quantity, owner, useTokenAuthority }: UnlockTokenParams
 ): Promise<TokenBalance> {
   if (tokenInstanceKey.isFungible()) {
     const tokenClass = await fetchTokenClass(ctx, tokenInstanceKey);
@@ -46,7 +49,11 @@ export async function unlockToken(
       throw new NonFungibleUnlockQuantityError(tokenInstanceKey.toStringKey());
     }
 
-    return unlockFungibleToken(ctx, { tokenInstanceKey, name, quantity, owner }, tokenClass);
+    return unlockFungibleToken(
+      ctx,
+      { tokenInstanceKey, name, quantity, owner, useTokenAuthority },
+      tokenClass
+    );
   }
 
   const tokenInstance = await fetchTokenInstance(ctx, tokenInstanceKey);
@@ -99,7 +106,7 @@ export async function unlockToken(
 
 export async function unlockFungibleToken(
   ctx: GalaChainContext,
-  { tokenInstanceKey, name, quantity, owner }: UnlockTokenParams,
+  { tokenInstanceKey, name, quantity, owner, useTokenAuthority }: UnlockTokenParams,
   tokenClass: TokenClass
 ): Promise<TokenBalance> {
   owner = owner ?? ctx.callingUser;
@@ -115,8 +122,9 @@ export async function unlockFungibleToken(
   }
 
   // determine if user is authorized to unlock
-  // if calling user is not authorized, always token class authority can unlock
-  const isTokenAuthority = tokenClass.authorities.includes(ctx.callingUser);
+  // if calling user is not authorized, the token class authority can unlock, unless
+  // the caller opted out of that bypass to release only its own named holds
+  const isTokenAuthority = (useTokenAuthority ?? true) && tokenClass.authorities.includes(ctx.callingUser);
 
   const balance = await fetchOrCreateBalance(ctx, owner, tokenInstanceKey.getTokenClassKey());
 
