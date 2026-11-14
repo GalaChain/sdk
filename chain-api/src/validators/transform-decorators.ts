@@ -14,7 +14,7 @@
  */
 import BigNumber from "bignumber.js";
 import { Transform, Type } from "class-transformer";
-import { IsIn, ValidateBy, ValidationOptions, buildMessage } from "class-validator";
+import { IsArray, IsIn, ValidateBy, ValidationOptions, buildMessage } from "class-validator";
 import "reflect-metadata";
 
 import {
@@ -98,11 +98,43 @@ export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
   };
 };
 
-export const BigNumberArrayProperty = ApplyConstructor(
-  BigNumber,
-  (values: string[]) => values.map((value) => parseBigNumber(value)),
-  (values: BigNumber[]) => values.map((value) => value.toFixed())
-);
+export const BigNumberArrayProperty = (opts?: { allowInfinity: boolean }) => {
+  const type = Type(() => BigNumber);
+
+  // Leave non-array input unchanged so IsArray() reports it, instead of throwing in .map().
+  const from = Transform(
+    ({ value }) => (Array.isArray(value) ? value.map((element) => parseBigNumber(element)) : value),
+    { toClassOnly: true }
+  );
+
+  // Only convert elements that are already BigNumbers, so a raw Number (whose toFixed()
+  // rounds fractional values without a precision argument) is kept as-is and fails validation
+  // instead of being silently serialized as a different value.
+  const to = Transform(
+    ({ value }) =>
+      Array.isArray(value)
+        ? value.map((element) => (BigNumber.isBigNumber(element) ? element.toFixed() : element))
+        : value,
+    { toPlainOnly: true }
+  );
+
+  // eslint-disable-next-line @typescript-eslint/ban-types
+  return function (target: Object, propertyKey: string) {
+    type(target, propertyKey);
+    from(target, propertyKey);
+    to(target, propertyKey);
+
+    IsArray()(target, propertyKey);
+    IsBigNumber({ each: true })(target, propertyKey);
+    BigNumberIsNotNaN({ each: true })(target, propertyKey);
+    BigNumberIsNotTooLong({ each: true })(target, propertyKey);
+    if (!opts?.allowInfinity) {
+      BigNumberIsNotInfinity({ each: true })(target, propertyKey);
+    } else {
+      BigNumberIsPositiveInfinityOrFinite({ each: true })(target, propertyKey);
+    }
+  };
+};
 
 /*
  * Mark this field has enum value. Works only for standard enums (numbers as values).

@@ -18,7 +18,7 @@ import { IsOptional } from "class-validator";
 import { ChainCallDTO } from "../types";
 import { deserialize, serialize } from "../utils";
 import { BigNumberIsInteger, BigNumberIsNotNegative } from "./decorators";
-import { BigNumberProperty } from "./transform-decorators";
+import { BigNumberArrayProperty, BigNumberProperty } from "./transform-decorators";
 
 describe("infinity", () => {
   it("validation should give errors when BigNumber is Infinity and has no flag", async () => {
@@ -222,5 +222,80 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
     expect(message.length).toBeLessThan(500);
     expect(message).not.toContain("0000000000");
+  });
+});
+
+describe("BigNumberArrayProperty", () => {
+  class MockArrayDto extends ChainCallDTO {
+    @BigNumberArrayProperty()
+    amounts: BigNumber[];
+  }
+
+  it("validation should give no errors for a valid array of canonical decimal strings", async () => {
+    // Given
+    const deserialized = deserialize(MockArrayDto, `{"amounts":["1","2.5"]}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(output).toEqual([]);
+    expect(deserialized.amounts.every((v) => BigNumber.isBigNumber(v))).toBe(true);
+    expect(serialize(deserialized)).toBe(`{"amounts":["1","2.5"]}`);
+  });
+
+  it("validation should reject a non-array value instead of throwing", async () => {
+    // Given
+    const deserialized = deserialize(MockArrayDto, `{"amounts":"5"}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          isArray: expect.any(String)
+        })
+      })
+    ]);
+  });
+
+  it("validation should reject a raw Number element instead of rounding it on serialization", async () => {
+    // Given
+    const dto = new MockArrayDto();
+    dto.amounts = [1.5 as unknown as BigNumber];
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          IsBigNumber: expect.any(String)
+        })
+      })
+    ]);
+    // the raw Number is left unconverted rather than being silently rounded by Number.toFixed()
+    expect(serialize(dto)).toBe(`{"amounts":[1.5]}`);
+  });
+
+  it("validation should reject a non-finite element when infinity is not allowed", async () => {
+    // Given
+    const dto = new MockArrayDto();
+    dto.amounts = [new BigNumber(Infinity)];
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          BigNumberIsNotInfinity: expect.any(String)
+        })
+      })
+    ]);
   });
 });
