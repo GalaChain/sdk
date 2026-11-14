@@ -37,6 +37,7 @@ import { instanceToPlain } from "class-transformer";
 import { fetchBalances } from "../balances";
 import { fetchKnownBurnCount } from "../burns/fetchBurns";
 import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import { readMintSupply } from "../mint/fetchMintSupply";
 import { resolveUserAlias } from "../services";
 import { fetchTokenInstance } from "../token";
 import {
@@ -618,6 +619,11 @@ export async function grantAllowance(
     // historical baseline seeded on the class at creation before checking cumulative capacity,
     // otherwise a positive seeded total is ignored and later grants can exceed it.
     const totalKnownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
+
+    // The minted-supply check below reads tokenClass.totalSupply directly. Reconcile it with the
+    // mint-request history first, using the same baseline redemption uses, so a grant is not
+    // admitted against a stale lower total that redemption would later reject.
+    tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
 
     ensureQuantityCanBeMinted(tokenClass, totalQuantity, totalKnownMintAllowanceSupply, knownBurnsCount);
 

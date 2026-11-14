@@ -275,6 +275,57 @@ describe("MintToken", () => {
     expect(fulfillments).toHaveLength(2);
   });
 
+  test("records the reconciled supply as the request baseline when the class total leads", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    // A migrated class whose stored total leads the mint-request history.
+    const currencyClass = currency.tokenClass();
+    currencyClass.totalSupply = new BigNumber("50");
+    const tokenAllowance = currency.tokenAllowance();
+
+    const testFixture = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, tokenAllowance);
+    const { ctx, contract, getWrites } = testFixture;
+
+    // Request records reconstruct to a lower total than the class leads with.
+    const priorRequest = await createValidRangedChainObject(TokenMintRequest, {
+      id: "prior-mint",
+      collection: currencyClass.collection,
+      category: currencyClass.category,
+      type: currencyClass.type,
+      additionalKey: currencyClass.additionalKey,
+      timeKey: inverseTime(ctx, 2000),
+      totalKnownMintsCount: new BigNumber("0"),
+      requestor: users.admin.identityKey,
+      owner: users.testUser1.identityKey,
+      created: ctx.txUnixTime - 2000,
+      quantity: new BigNumber("13"),
+      state: TokenMintStatus.Minted,
+      epoch: inverseEpoch(ctx, 0)
+    });
+    testFixture.savedRangeState([priorRequest]);
+
+    const dto = await createValidSubmitDTO(MintTokenDto, {
+      tokenClass: currency.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.MintToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success([currency.tokenInstanceKey()]));
+
+    const newRequests = Object.entries(getWrites())
+      .filter(([key]) => key.startsWith(TokenMintRequest.INDEX_KEY))
+      .map(([, value]) => JSON.parse(value) as { totalKnownMintsCount: string });
+    expect(newRequests).toEqual([expect.objectContaining({ totalKnownMintsCount: "50" })]);
+  });
+
   test("numbers new NFTs after the larger of the class total and the mint requests", async () => {
     // Given
     const nftClass = nft.tokenClass();

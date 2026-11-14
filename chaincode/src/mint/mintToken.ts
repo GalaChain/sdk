@@ -187,6 +187,10 @@ async function mintTokenInternal(
   // Start from the larger of the class total and the request records, then add this mint.
   tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
 
+  // Keep the request checkpoint on the same reconciled baseline. Recording only the request-only
+  // total would leave a baseline below a class-leading supply for a migrated class.
+  const reconciledSupplyBeforeMint = tokenClass.totalSupply;
+
   // check that mint is valid based on max supply, max capacity, etc.
   // Pass the known minted supply so the max capacity check reconciles the cumulative
   // issuance as a backstop, instead of comparing only this single mint quantity.
@@ -272,7 +276,7 @@ async function mintTokenInternal(
       callingUser: callingOnBehalf,
       owner,
       quantity,
-      knownTotalSupply: knownTotalSupply
+      knownTotalSupply: knownTotalSupply ?? reconciledSupplyBeforeMint
     });
 
     return returnKeys;
@@ -294,7 +298,7 @@ async function mintTokenInternal(
       callingUser: callingOnBehalf,
       owner,
       quantity,
-      knownTotalSupply
+      knownTotalSupply: knownTotalSupply ?? reconciledSupplyBeforeMint
     });
 
     return [dtoInstanceKey];

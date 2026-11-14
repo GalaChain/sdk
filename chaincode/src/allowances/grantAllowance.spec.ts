@@ -24,6 +24,7 @@ import {
   TokenInstanceQueryKey,
   TokenMintAllowance,
   TokenMintAllowanceRequest,
+  TokenMintRequest,
   TokenMintStatus,
   asValidUserAlias,
   createValidChainObject,
@@ -40,7 +41,12 @@ import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
 import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError, NotATokenAuthorityError } from "../token/TokenError";
 import { inverseEpoch, inverseTime } from "../utils";
-import { DuplicateAllowanceError, DuplicateUserError, MintCapacityExceededError } from "./AllowanceError";
+import {
+  DuplicateAllowanceError,
+  DuplicateUserError,
+  MintCapacityExceededError,
+  TotalSupplyExceededError
+} from "./AllowanceError";
 import { grantAllowance, putMintAllowanceRequestsOnChain, putMintAllowancesOnChain } from "./grantAllowance";
 
 describe("GrantAllowance", () => {
@@ -835,6 +841,69 @@ describe("GrantAllowance", () => {
         new MintCapacityExceededError(
           currencyClass.getCompositeKey(),
           currencyClass.maxCapacity,
+          new BigNumber("30")
+        )
+      )
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  it("rejects a mint allowance grant against the reconciled supply when the stored total lags", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    // A migrated class whose stored total lags the historical mint records.
+    const currencyClass = currency.tokenClass((t) => ({
+      ...t,
+      maxSupply: new BigNumber("100"),
+      totalSupply: new BigNumber("10")
+    }));
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const { ctx: seedCtx } = fixture(GalaChainTokenContract);
+    // Mint-request history shows a higher reconciled supply than the stored class total.
+    const priorMint = await createValidRangedChainObject(TokenMintRequest, {
+      id: "prior-mint",
+      collection: currencyClass.collection,
+      category: currencyClass.category,
+      type: currencyClass.type,
+      additionalKey: currencyClass.additionalKey,
+      timeKey: inverseTime(seedCtx, 0),
+      totalKnownMintsCount: new BigNumber("0"),
+      requestor: users.admin.identityKey,
+      owner: users.testUser1.identityKey,
+      created: seedCtx.txUnixTime,
+      quantity: new BigNumber("90"),
+      state: TokenMintStatus.Minted,
+      epoch: inverseEpoch(seedCtx, 0)
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance)
+      .savedRangeState([priorMint]);
+
+    // A grant that fits the stored total but overflows maxSupply against the reconciled supply.
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("30") }],
+      allowanceType: AllowanceType.Mint,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(
+        new TotalSupplyExceededError(
+          currencyClass.getCompositeKey(),
+          currencyClass.maxSupply,
           new BigNumber("30")
         )
       )
