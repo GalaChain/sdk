@@ -614,7 +614,12 @@ export async function grantAllowance(
     const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 1);
     const knownBurnsCount = await fetchKnownBurnCount(ctx, tokenClass);
 
-    ensureQuantityCanBeMinted(tokenClass, totalQuantity, knownMintAllowanceSupply, knownBurnsCount);
+    // The reconstruction only counts grants recorded since the first request row, so add the
+    // historical baseline seeded on the class at creation before checking cumulative capacity,
+    // otherwise a positive seeded total is ignored and later grants can exceed it.
+    const totalKnownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
+
+    ensureQuantityCanBeMinted(tokenClass, totalQuantity, totalKnownMintAllowanceSupply, knownBurnsCount);
 
     const tokenAllowances = await putAllowancesOnChain(
       ctx,

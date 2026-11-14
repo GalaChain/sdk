@@ -42,9 +42,12 @@ export async function fetchTokenClassWithKnownSupply(
     throw new TokenClassNotFoundError(tokenClassKey.toStringKey());
   });
 
+  // The reconstruction only counts grants recorded since the first request row, so add it to
+  // the class's own baseline rather than replacing it, keeping any historical mint allowance
+  // total the class was created with.
   const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
 
-  tokenClass.knownMintAllowanceSupply = knownMintAllowanceSupply;
+  tokenClass.knownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
 
   const knownMintSupply = await readMintSupply(ctx, tokenClass);
 

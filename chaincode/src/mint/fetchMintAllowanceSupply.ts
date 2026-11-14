@@ -125,7 +125,10 @@ export async function fetchMintAllowanceSupplyForToken(ctx: GalaChainContext, da
   const compositeKey = ChainObject.getCompositeKeyFromParts(TokenClass.INDEX_KEY, keyList);
   const tokenClass: TokenClass = await getObjectByKey(ctx, TokenClass, compositeKey);
 
-  const supply = await fetchMintAllowanceSupply(ctx, tokenClass);
+  // The reconstruction only counts grants recorded since the first request row, so add the
+  // historical baseline seeded on the class at creation rather than reporting it as zero.
+  const knownSupply = await fetchMintAllowanceSupply(ctx, tokenClass);
+  const supply = tokenClass.totalMintAllowance.plus(knownSupply);
 
   const response = await createValidDTO(FetchTokenSupplyResponse, { supply });
 

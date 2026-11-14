@@ -798,6 +798,50 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual({});
   });
 
+  it("counts the seeded historical allowance against mint capacity", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    // A class seeded with a historical allowance baseline close to its capacity.
+    const currencyClass = currency.tokenClass((t) => ({
+      ...t,
+      maxCapacity: new BigNumber("100"),
+      totalMintAllowance: new BigNumber("80")
+    }));
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance);
+
+    // A grant that fits the record-based count alone but overflows the seeded baseline plus it.
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("30") }],
+      allowanceType: AllowanceType.Mint,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(
+        new MintCapacityExceededError(
+          currencyClass.getCompositeKey(),
+          currencyClass.maxCapacity,
+          new BigNumber("30")
+        )
+      )
+    );
+    expect(getWrites()).toEqual({});
+  });
+
   it("grants a finite-quantity mint allowance with unlimited uses", async () => {
     // Given
     const nftInstance = await createValidChainObject(TokenInstance, {

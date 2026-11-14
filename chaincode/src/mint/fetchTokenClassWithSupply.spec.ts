@@ -12,14 +12,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenBurnCounter } from "@gala-chain/api";
-import { fixture } from "@gala-chain/test";
+import {
+  TokenBurnCounter,
+  TokenMintAllowanceRequest,
+  TokenMintStatus,
+  UserAlias,
+  createValidRangedChainObject
+} from "@gala-chain/api";
+import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
-import { inverseTime, lookbackTimeOffset } from "../utils";
+import { inverseEpoch, inverseTime, lookbackTimeOffset } from "../utils";
 import { fetchTokenClassWithKnownSupply } from "./fetchTokenClassWithSupply";
 
 describe("fetchTokenClassWithKnownSupply", () => {
@@ -63,5 +69,55 @@ describe("fetchTokenClassWithKnownSupply", () => {
 
     // Then
     expect(result.totalBurned.isEqualTo("8")).toBe(true);
+  });
+
+  it("keeps the class's seeded historical mint allowance when no request records exist", async () => {
+    // Given
+    const tokenClass = currency.tokenClass((plain) => ({
+      ...plain,
+      totalMintAllowance: new BigNumber(100)
+    }));
+    const { ctx } = fixture(GalaChainTokenContract).savedState(tokenClass);
+
+    // When
+    const result = await fetchTokenClassWithKnownSupply(ctx, currency.tokenClassKey());
+
+    // Then
+    expect(result.knownMintAllowanceSupply?.isEqualTo("100")).toBe(true);
+  });
+
+  it("adds recorded mint allowances on top of the class's seeded historical mint allowance", async () => {
+    // Given
+    const tokenClass = currency.tokenClass((plain) => ({
+      ...plain,
+      totalMintAllowance: new BigNumber(100)
+    }));
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+
+    const request = await createValidRangedChainObject(TokenMintAllowanceRequest, {
+      collection: tokenClass.collection,
+      category: tokenClass.category,
+      type: tokenClass.type,
+      additionalKey: tokenClass.additionalKey,
+      timeKey: inverseTime(ctx, 0),
+      grantedTo: users.testUser1.identityKey as UserAlias,
+      totalKnownMintAllowancesCount: new BigNumber(0),
+      created: ctx.txUnixTime,
+      grantedBy: users.admin.identityKey,
+      quantity: new BigNumber(5),
+      state: TokenMintStatus.Minted,
+      id: "request-1",
+      uses: new BigNumber("1"),
+      epoch: inverseEpoch(ctx, 0)
+    });
+
+    testFixture.savedRangeState([request]);
+
+    // When
+    const result = await fetchTokenClassWithKnownSupply(ctx, currency.tokenClassKey());
+
+    // Then
+    expect(result.knownMintAllowanceSupply?.isEqualTo("105")).toBe(true);
   });
 });
