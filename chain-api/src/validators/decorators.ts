@@ -383,6 +383,11 @@ export function IsStringOrNumber(maxStringLength?: number, validationOptions?: V
  */
 export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string): void {
+    // Set by validate() right before class-validator calls defaultMessage() for the same value,
+    // so the failure message can reuse the nested errors instead of validating the subtree again.
+    let lastValidatedValue: unknown;
+    let lastErrors: ReturnType<typeof validateSync> | undefined;
+
     registerDecorator({
       name: "validateNestedAllowUnknown",
       target: object.constructor,
@@ -393,13 +398,18 @@ export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions
           if (value == null || typeof value !== "object") {
             return false;
           }
-          return validateSync(value, PERMISSIVE_VALIDATION_OPTIONS).length === 0;
+          const errors = validateSync(value, PERMISSIVE_VALIDATION_OPTIONS);
+          lastValidatedValue = value;
+          lastErrors = errors;
+          return errors.length === 0;
         },
         defaultMessage(args: ValidationArguments) {
+          const cachedErrors = args.value === lastValidatedValue ? lastErrors : undefined;
           const errors =
-            args.value != null && typeof args.value === "object"
+            cachedErrors ??
+            (args.value != null && typeof args.value === "object"
               ? validateSync(args.value, PERMISSIVE_VALIDATION_OPTIONS)
-              : [];
+              : []);
           const messages = getValidationErrorMessages(errors);
           return messages.length ? messages.join(", ") : `${args.property} nested validation failed`;
         }

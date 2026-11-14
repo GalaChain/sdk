@@ -12,10 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ArrayNotEmpty, IsOptional } from "class-validator";
+import { ArrayNotEmpty, IsOptional, registerDecorator } from "class-validator";
 
 import { ChainCallDTO } from "../types";
-import { ArrayUniqueObjects, IsBoundedObject, IsWholeNumber } from "./decorators";
+import { ArrayUniqueObjects, IsBoundedObject, IsWholeNumber, ValidateNestedAllowUnknown } from "./decorators";
 
 describe("ArrayUniqueObject", () => {
   it("validation should give errors when two users have the same id", async () => {
@@ -138,6 +138,47 @@ describe("IsWholeNumber", () => {
         })
       })
     ]);
+  });
+});
+
+describe("ValidateNestedAllowUnknown", () => {
+  const makeCountingValidator = (counter: { calls: number }) =>
+    function (object: object, propertyName: string): void {
+      registerDecorator({
+        name: "countingValidator",
+        target: object.constructor,
+        propertyName,
+        validator: {
+          validate(value: unknown) {
+            counter.calls += 1;
+            return typeof value === "string" && value.length > 0;
+          }
+        }
+      });
+    };
+
+  it("should validate the nested value only once when building the error message", async () => {
+    // Given
+    const counter = { calls: 0 };
+    class Nested extends ChainCallDTO {
+      @(makeCountingValidator(counter) as PropertyDecorator)
+      field?: unknown;
+    }
+    class Outer extends ChainCallDTO {
+      @ValidateNestedAllowUnknown()
+      nested?: unknown;
+    }
+    const nested = new Nested();
+    nested.field = ""; // invalid, so the nested validation fails and a message is built
+    const outer = new Outer();
+    outer.nested = nested;
+
+    // When
+    const output = await outer.validate();
+
+    // Then
+    expect(output.length).toBeGreaterThan(0);
+    expect(counter.calls).toBe(1);
   });
 });
 
