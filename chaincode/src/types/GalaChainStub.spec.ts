@@ -142,6 +142,35 @@ describe("updates/flush", () => {
     expect(unhandled).not.toContain(putError);
   });
 
+  it("should wait for every operation to settle before propagating a flush failure", async () => {
+    // Given - a mixed flush where the delete rejects immediately while the put
+    // finishes on a later tick.
+    const { internalStub, gcStub } = setupTest();
+    const deleteError = new Error("delete failed");
+    let putSettled = false;
+
+    internalStub.deleteState = jest.fn(() => Promise.reject(deleteError));
+    internalStub.putState = jest.fn(
+      () =>
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            putSettled = true;
+            resolve();
+          }, 0)
+        )
+    );
+
+    await gcStub.deleteState("toDelete");
+    await gcStub.putState("toPut", Buffer.from("value"));
+
+    // When
+    const flushResult = gcStub.flushWrites();
+
+    // Then - the delete failure surfaces only after the put has settled.
+    await expect(flushResult).rejects.toThrow("delete failed");
+    expect(putSettled).toBe(true);
+  });
+
   it("should not flush writes in read-only mode", async () => {
     // Given
     const isReadOnly = true;

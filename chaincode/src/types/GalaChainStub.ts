@@ -413,11 +413,15 @@ class StubCache {
             this.activeOtelSpan
           )
         );
-        // Await deletes and puts together so a rejection handler is attached to every
-        // started operation immediately. Awaiting the groups one after another would let
-        // a delete failure propagate before the put promises are awaited, leaving an
-        // already-started put rejection unhandled.
-        await Promise.all([...deleteOps, ...putOps]);
+        // Wait for every started operation to settle before propagating any failure.
+        // allSettled attaches a handler to each promise immediately, so a rejection
+        // from one operation cannot leak while another is still running. Once all have
+        // finished, rethrow the first failure so a flush error still surfaces.
+        const results = await Promise.allSettled([...deleteOps, ...putOps]);
+        const firstFailure = results.find((result) => result.status === "rejected");
+        if (firstFailure !== undefined) {
+          throw (firstFailure as PromiseRejectedResult).reason;
+        }
       },
       this.activeOtelSpan
     );
