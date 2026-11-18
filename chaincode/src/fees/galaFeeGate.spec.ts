@@ -1187,7 +1187,7 @@ describe("feeGate", () => {
     expect(result.feeAmount.isEqualTo(0)).toBe(true);
   });
 
-  it("rejects a logarithmic fee whose argument exceeds the native range instead of charging the base", () => {
+  it("charges the real logarithmic fee when the argument exceeds the native range", () => {
     // Given
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,
@@ -1205,8 +1205,42 @@ describe("feeGate", () => {
       cumulativeFeeQuantity: new BigNumber("0")
     });
 
-    // When & Then
-    expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(/usable amount/);
+    // chargeableUses is 1, so the log argument is 1e400, whose exact natural log is 400 * ln(10).
+    const expectedFeeAmount = definition.baseQuantity
+      .plus(400 * Math.LN10)
+      .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(expectedFeeAmount)).toBe(true);
+  });
+
+  it("caps a logarithmic fee only when its real value exceeds the cap", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("100"),
+      feeAccelerationRateType: FeeAccelerationRateType.Logarithmic,
+      feeAccelerationRate: new BigNumber("1e400")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    // The real fee is 5 + 400 * ln(10) ≈ 926, which exceeds the cap of 100.
+    expect(result.feeAmount.isEqualTo(100)).toBe(true);
   });
 
   it("does not treat a zero cap as a free fee", () => {

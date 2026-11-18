@@ -277,20 +277,15 @@ function calculateFeeAmountBasedOnAccelerationRateType(
         const logArgument = chargeableUses.isZero()
           ? billableCode.feeAccelerationRate
           : chargeableUses.multipliedBy(billableCode.feeAccelerationRate);
-        const nativeLogArgument = logArgument.toNumber();
-        if (logArgument.isGreaterThan(0) && !Number.isFinite(nativeLogArgument)) {
-          // The argument is a usable positive amount but exceeds the range a native logarithm
-          // can represent. Keep the fee non-finite so the cap or the validation below handles
-          // it, rather than treating the failed conversion as zero growth and charging the base.
-          feeAmount = new BigNumber(Infinity);
-        } else {
-          const logValue = logArgument.isGreaterThan(0) ? Math.log(nativeLogArgument) : Number.NaN;
-          feeAmount = BigNumber.maximum(
-            billableCode.baseQuantity,
-            billableCode.baseQuantity.plus(Number.isFinite(logValue) ? logValue : 0)
-          );
-          feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
-        }
+        // Compute the logarithm without first converting the argument to a native number, whose
+        // range is narrower than the argument's. A large but finite argument therefore yields its
+        // real, modest logarithm instead of overflowing to a non-finite value that gets capped.
+        const logValue = logArgument.isGreaterThan(0) ? naturalLogarithm(logArgument) : Number.NaN;
+        feeAmount = BigNumber.maximum(
+          billableCode.baseQuantity,
+          billableCode.baseQuantity.plus(Number.isFinite(logValue) ? logValue : 0)
+        );
+        feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
         break;
       }
       case FeeAccelerationRateType.Custom:
@@ -337,6 +332,15 @@ function calculateFeeAmountBasedOnAccelerationRateType(
   }
 
   return { feeAmount, selectedDefinition };
+}
+
+function naturalLogarithm(value: BigNumber): number {
+  // ln(m * 10^e) = ln(m) + e * ln(10). Splitting a positive value into a mantissa in [1, 10)
+  // and its power of ten keeps both parts within the native number range, so the logarithm
+  // stays correct even when the value itself is too large or small to convert directly.
+  const exponent = value.e ?? 0;
+  const mantissa = value.dividedBy(new BigNumber(10).pow(exponent));
+  return Math.log(mantissa.toNumber()) + exponent * Math.LN10;
 }
 
 function feeAtThresholdOrBase(
