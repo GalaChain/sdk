@@ -403,6 +403,36 @@ test("calculateAmounts() normalizes a near-unit percentage sum so allocated amou
   expect(transferQuantity.transferQuantity.toFixed()).toBe("1000000009");
 });
 
+test("calculateAmounts() keeps exact decimal percentages exact on a high-decimal token", () => {
+  // Given
+  // 0.7 + 0.1 + 0.1 + 0.1 sums to 0.9999999999999999 in binary floating point, so a float
+  // normalization would inflate the shares above the fee. BigNumber arithmetic keeps the sum
+  // at exactly 1, so the split must conserve the fee down to the smallest unit.
+  const transferPercentages = Array.from({ length: 3 }, (_, index) =>
+    plainToInstance(FeeCodeTransferPercentage, {
+      transferToUser: `client|recipient-${index}`,
+      transferPercentage: 0.1
+    })
+  );
+
+  const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+    feeCode: "TestFeeCode",
+    burnPercentage: 0.7,
+    transferPercentages
+  });
+
+  const fee = new BigNumber("1000");
+
+  // When
+  const [burnQuantity, transfers] = splitFormula.calculateAmounts(fee, 18);
+
+  // Then
+  const distributed = transfers.reduce((sum, t) => sum.plus(t.transferQuantity), burnQuantity);
+  expect(distributed.toFixed()).toBe(fee.toFixed());
+  expect(burnQuantity.toFixed()).toBe("700");
+  transfers.forEach((t) => expect(t.transferQuantity.toFixed()).toBe("100"));
+});
+
 test("validatePercentages() accepts shares that sum to 1 within binary floating-point error", async () => {
   // Given
   const transferPercentages = Array.from({ length: 10 }, (_, index) =>

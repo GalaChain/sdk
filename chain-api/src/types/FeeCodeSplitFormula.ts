@@ -171,13 +171,17 @@ export class FeeCodeSplitFormula extends ChainObject {
     // The declared percentages are only required to sum to 1 within PERCENTAGE_TOLERANCE, so
     // scale them to an exact unit sum here. Without this, a declared total that is merely close
     // to 1 would carry its residual drift into every recipient's share instead of just absorbing
-    // it as floating-point noise.
+    // it as floating-point noise. The scaling is done in BigNumber so percentages that already
+    // sum to exactly 1 stay exact (their binary-float sum would otherwise inflate every share
+    // above the fee).
     const declaredPercentages = [burnPercentage, ...transferPercentages.map((t) => t.transferPercentage)];
-    const totalDeclaredPercentage = declaredPercentages.reduce((sum, percentage) => sum + percentage, 0);
+    const totalDeclaredPercentage = declaredPercentages.reduce(
+      (sum, percentage) => sum.plus(percentage),
+      new BigNumber(0)
+    );
 
     const shares = declaredPercentages.map((percentage) => {
-      const normalizedPercentage = percentage / totalDeclaredPercentage;
-      const exactUnits = totalUnits.times(normalizedPercentage);
+      const exactUnits = totalUnits.times(percentage).dividedBy(totalDeclaredPercentage);
       const flooredUnits = exactUnits.decimalPlaces(0, BigNumber.ROUND_DOWN);
       return { units: flooredUnits, remainder: exactUnits.minus(flooredUnits) };
     });
