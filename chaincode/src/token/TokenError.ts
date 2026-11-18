@@ -69,3 +69,9 @@ export class FractionalNftBoundError extends ValidationFailedError {
     });
   }
 }
+
+export class NonFungibleQuantityLimitError extends ValidationFailedError {
+  constructor() {
+    super("A quantity limit cannot be set for a non-fungible token class.");
+  }
+}

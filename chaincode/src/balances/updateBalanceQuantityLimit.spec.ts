@@ -25,8 +25,8 @@ import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { currency } from "../testdata/index";
-import { InvalidDecimalError } from "../token";
+import { currency, nft } from "../testdata/index";
+import { InvalidDecimalError, NonFungibleQuantityLimitError } from "../token";
 
 it("should apply an owner quantityLimit immediately when it is not higher than the class limit", async () => {
   // Given
@@ -51,6 +51,28 @@ it("should apply an owner quantityLimit immediately when it is not higher than t
   expect(balance.limit?.quantity).toEqual(new BigNumber("5"));
   expect(balance.limit?.pendingQuantity).toBeUndefined();
   expect(Object.keys(getWrites()).length).toBeGreaterThan(0);
+});
+
+it("should reject an owner quantityLimit on an empty balance of a non-fungible class", async () => {
+  // Given
+  const savedTokenClass = nft.tokenClass();
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .registeredUsers(users.testUser1)
+    .savedState(savedTokenClass);
+
+  const dto = await createValidSubmitDTO(UpdateBalanceQuantityLimitDto, {
+    tokenClass: nft.tokenClassKey(),
+    quantityLimit: new BigNumber("5")
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:UpdateBalanceQuantityLimit")
+    .signed(users.testUser1.privateKey);
+
+  // When
+  const response = await contract.UpdateBalanceQuantityLimit(ctx, dto);
+
+  // Then
+  expect(response).toEqual(GalaChainResponse.Error(new NonFungibleQuantityLimitError()));
+  expect(Object.keys(getWrites()).length).toEqual(0);
 });
 
 it("should reject an owner quantityLimit finer than the class precision", async () => {

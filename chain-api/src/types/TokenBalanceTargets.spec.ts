@@ -354,8 +354,8 @@ describe("TokenBalance targets", () => {
     balance.freezeTargets();
 
     // When
-    const transfer = () => balance.removeInstance(new BigNumber(1), now, undefined, alice);
-    balance.removeInstance(new BigNumber(2), now, undefined, "burn");
+    const transfer = () => balance.removeInstance(new BigNumber(1), now, alice);
+    balance.removeInstance(new BigNumber(2), now, "burn");
 
     // Then
     expect(transfer).toThrow("not allowed");
@@ -370,12 +370,12 @@ describe("TokenBalance targets", () => {
     balance.restrictTargets([alice], now);
 
     // When
-    balance.removeInstance(new BigNumber(1), now + delay - 1, undefined, bob);
-    const atDelayWrong = () => balance.removeInstance(new BigNumber(2), now + delay, undefined, bob);
+    balance.removeInstance(new BigNumber(1), now + delay - 1, bob);
+    const atDelayWrong = () => balance.removeInstance(new BigNumber(2), now + delay, bob);
 
     // Then
     expect(atDelayWrong).toThrow("not allowed");
-    balance.removeInstance(new BigNumber(2), now + delay, undefined, alice);
+    balance.removeInstance(new BigNumber(2), now + delay, alice);
     expect(balance.getNftInstanceCount()).toEqual(0);
   });
 

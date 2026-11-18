@@ -26,7 +26,12 @@ import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
 import { objectExists, putChainObject } from "../utils";
-import { FractionalNftBoundError, InvalidDecimalError, NftDecimalError } from "./TokenError";
+import {
+  FractionalNftBoundError,
+  InvalidDecimalError,
+  NftDecimalError,
+  NonFungibleQuantityLimitError
+} from "./TokenError";
 import { TokenAlreadyExistsError } from "./TokenError";
 
 export interface CreateTokenClassParams {
@@ -56,6 +61,11 @@ export async function createTokenClass(
 ): Promise<TokenClassKey> {
   if (params.isNonFungible && params.decimals !== 0) {
     throw new NftDecimalError(params.decimals);
+  }
+
+  // A quantity limit applies only to fungible subtractions; reject it for NFT classes.
+  if (params.isNonFungible && params.quantityLimit !== undefined) {
+    throw new NonFungibleQuantityLimitError();
   }
 
   // NFT supply and capacity bounds count whole tokens; zero and Infinity stay unlimited.

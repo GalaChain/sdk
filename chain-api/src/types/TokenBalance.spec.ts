@@ -458,69 +458,10 @@ describe("non-fungible", () => {
 
     // When
     balance.addInstance(new BigNumber(1));
-    balance.removeInstance(new BigNumber(1), Date.now(), undefined, to);
+    balance.removeInstance(new BigNumber(1), Date.now(), to);
 
     // Then
     expect(balance.getNftInstanceCount()).toEqual(0);
-  });
-
-  it("should remove nft instance within the class quantity limit", () => {
-    // Given
-    const balance = emptyBalance();
-    balance.addInstance(new BigNumber(1));
-    balance.addInstance(new BigNumber(2));
-
-    // When
-    balance.removeInstance(new BigNumber(1), Date.now(), new BigNumber(2), to);
-    balance.removeInstance(new BigNumber(2), Date.now(), new BigNumber(2), to);
-
-    // Then
-    expect(balance.getNftInstanceCount()).toEqual(0);
-  });
-
-  it("should fail to remove nft instance beyond the class quantity limit", () => {
-    // Given
-    const balance = emptyBalance();
-    balance.addInstance(new BigNumber(1));
-    balance.addInstance(new BigNumber(2));
-
-    // When
-    balance.removeInstance(new BigNumber(1), Date.now(), new BigNumber(1), to);
-    const error = () => balance.removeInstance(new BigNumber(2), Date.now(), new BigNumber(1), to);
-
-    // Then
-    expect(error).toThrow("exceeds quantity limit");
-    expect(balance.getNftInstanceIds()).toEqual([new BigNumber(2)]);
-  });
-
-  it("should record each nft removal against the quantity limit bucket", () => {
-    // Given
-    const now = Date.now();
-    const balance = emptyBalance();
-    balance.addInstance(new BigNumber(1));
-    balance.addInstance(new BigNumber(2));
-
-    // When
-    balance.removeInstance(new BigNumber(1), now, new BigNumber(5), to);
-    balance.removeInstance(new BigNumber(2), now, new BigNumber(5), to);
-
-    // Then
-    expect(balance.limit?.spent(now)).toEqual(new BigNumber(2));
-  });
-
-  it("should fail to remove nft instance beyond an empty-balance owner limit set before the first nft", () => {
-    // Given
-    const balance = emptyBalance();
-    balance.setQuantityLimit(new BigNumber(1), Date.now(), undefined);
-    balance.addInstance(new BigNumber(1));
-    balance.addInstance(new BigNumber(2));
-
-    // When
-    balance.removeInstance(new BigNumber(1), Date.now(), undefined, to);
-    const error = () => balance.removeInstance(new BigNumber(2), Date.now(), undefined, to);
-
-    // Then
-    expect(error).toThrow("exceeds quantity limit");
   });
 
   it("should fail to remove nft instance not in balance", () => {
@@ -528,7 +469,7 @@ describe("non-fungible", () => {
     const balance = emptyBalance();
 
     // When
-    const error = () => balance.removeInstance(new BigNumber(1), Date.now(), undefined, to);
+    const error = () => balance.removeInstance(new BigNumber(1), Date.now(), to);
 
     // Then
     expect(error).toThrow("not found in balance");
@@ -542,7 +483,7 @@ describe("non-fungible", () => {
     // When
     balance.addInstance(new BigNumber(1));
     balance.lockInstance(unexpiredHold, Date.now());
-    const error = () => balance.removeInstance(new BigNumber(1), Date.now(), undefined, to);
+    const error = () => balance.removeInstance(new BigNumber(1), Date.now(), to);
 
     // Then
     expect(error).toThrow("is locked");
@@ -564,13 +505,13 @@ describe("non-fungible", () => {
     balance.lockInstance(vestingHold, 1);
 
     // When
-    const beforeStart = () => balance.removeInstance(new BigNumber(1), vestingStart - 1, undefined, to);
+    const beforeStart = () => balance.removeInstance(new BigNumber(1), vestingStart - 1, to);
     const spendableAtStart = balance.isInstanceSpendable(new BigNumber(1), vestingStart);
 
     // Then
     expect(beforeStart).toThrow("is locked");
     expect(spendableAtStart).toBe(true);
-    balance.removeInstance(new BigNumber(1), vestingStart, undefined, to);
+    balance.removeInstance(new BigNumber(1), vestingStart, to);
     expect(balance.getNftInstanceIds()).toEqual([]);
   });
 
@@ -590,7 +531,7 @@ describe("non-fungible", () => {
     balance.lockInstance(vestingHold, 1);
 
     // When
-    balance.removeInstance(new BigNumber(1), vestingStart, undefined, to);
+    balance.removeInstance(new BigNumber(1), vestingStart, to);
 
     // Then
     expect(balance.getUnexpiredLockedHolds(vestingStart)).toEqual([]);

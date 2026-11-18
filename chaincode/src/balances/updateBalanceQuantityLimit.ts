@@ -15,7 +15,7 @@
 import { TokenBalance, TokenClassKey } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
-import { InvalidDecimalError, fetchTokenClass } from "../token";
+import { InvalidDecimalError, NonFungibleQuantityLimitError, fetchTokenClass } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
 import { fetchOrCreateBalance } from "./fetchOrCreateBalance";
@@ -30,6 +30,12 @@ export async function updateBalanceQuantityLimit(
   { tokenClass, quantityLimit }: UpdateBalanceQuantityLimitParams
 ): Promise<TokenBalance> {
   const token = await fetchTokenClass(ctx, tokenClass);
+
+  // A quantity limit applies only to fungible subtractions; reject it for NFT classes,
+  // including on an empty balance that holds no instance yet.
+  if (token.isNonFungible) {
+    throw new NonFungibleQuantityLimitError();
+  }
 
   const decimalPlaces = quantityLimit.decimalPlaces() ?? 0;
   if (decimalPlaces > token.decimals) {

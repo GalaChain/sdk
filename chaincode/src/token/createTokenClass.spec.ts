@@ -292,6 +292,44 @@ it("should reject a non-fungible token class with non-zero decimals", async () =
   expect(getWrites()).toEqual({});
 });
 
+it("should reject a non-fungible token class with a quantity limit", async () => {
+  // Given
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("test-admin", "CuratorOrg")
+    .registeredUsers(users.admin);
+
+  const tokenClassKey = currency.tokenClassKey();
+
+  const dto: CreateTokenClassDto = await createValidSubmitDTO(CreateTokenClassDto, {
+    tokenClass: tokenClassKey,
+    maxCapacity: new BigNumber("1000000000"),
+    maxSupply: new BigNumber("10000000000"),
+    name: "TESTNFT",
+    description: "A mock NFT for automated tests.",
+    decimals: 0,
+    network: "GC",
+    image: "http://app.gala.games/some-test-image-url",
+    symbol: "AUTOTESTNFT",
+    isNonFungible: true,
+    authorities: [users.admin.identityKey],
+    quantityLimit: new BigNumber("5")
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:CreateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.CreateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(
+    expect.objectContaining({
+      Status: 0,
+      Message: expect.stringContaining("quantity limit cannot be set for a non-fungible token class")
+    })
+  );
+  expect(getWrites()).toEqual({});
+});
+
 it("should allow zero and Infinity NFT supply and capacity bounds", async () => {
   // Given
   const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
