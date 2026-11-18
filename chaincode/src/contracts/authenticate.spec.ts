@@ -67,32 +67,28 @@ describe("authenticate", () => {
     await expect(result).rejects.toThrow(expectedErrorMessage);
   });
 
-  it("authenticates as origin chaincode from the signed proposal despite a configured id override", async () => {
+  it("ignores the environment override when authenticating as origin chaincode", async () => {
     // Given
     const savedOverride = process.env.GC_CHAINCODE_ID;
     process.env.GC_CHAINCODE_ID = "configured-destination";
 
     try {
-      const { ctx, chaincodeId } = mockedContext();
+      const { ctx } = mockedContext();
 
+      // The signer claims the configured override, not the proposal's chaincode id.
       const dto = new SubmitCallDTO();
-      dto.signerAddress = asValidUserRef(`service|${chaincodeId}`);
+      dto.signerAddress = asValidUserRef(`service|configured-destination`);
       dto.signature = undefined;
 
-      const expectedUserData = {
-        alias: `service|${chaincodeId}`,
-        roles: [],
-        signedBy: [],
-        signatureQuorum: 0,
-        allowedSigners: [],
-        isMultisig: false
-      };
+      const expectedErrorMessage =
+        "Chaincode authorization failed. Got DTO with signerAddress: " +
+        `${dto.signerAddress}, but signed proposal has chaincodeId: basic-asset`;
 
       // When
-      const result = await authenticate(ctx, dto, undefined);
+      const result = authenticate(ctx, dto, undefined);
 
       // Then
-      expect(result).toEqual(expectedUserData);
+      await expect(result).rejects.toThrow(expectedErrorMessage);
     } finally {
       if (savedOverride === undefined) {
         delete process.env.GC_CHAINCODE_ID;

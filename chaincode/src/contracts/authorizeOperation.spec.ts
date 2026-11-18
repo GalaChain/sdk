@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { protos } from "fabric-protos";
+
 import { GalaChainContext, GalaChainStub } from "../types";
 import { ensureCorrectMethodIsUsed } from "./authorize";
 
@@ -84,13 +86,15 @@ describe("ensureCorrectMethodIsUsed", () => {
 
   it("accepts a DTO signed for Contract:Method when the call has no contract prefix", () => {
     // Given
-    const previousChaincodeId = process.env.GC_CHAINCODE_ID;
-    process.env.GC_CHAINCODE_ID = chaincode;
+    const invocationSpec = protos.ChaincodeInvocationSpec.encode({
+      chaincode_spec: { chaincode_id: { name: chaincode } }
+    }).finish();
 
     const ctx = new GalaChainContext({});
     ctx.stub = {
       getChannelID: () => channel,
-      getFunctionAndParameters: () => ({ fcn: "TransferToken", params: [] })
+      getFunctionAndParameters: () => ({ fcn: "TransferToken", params: [] }),
+      getSignedProposal: () => ({ proposal: { payload: { getInput_asU8: () => invocationSpec } } })
     } as unknown as GalaChainStub;
     ctx.callingUserData = {
       roles: [],
@@ -101,16 +105,8 @@ describe("ensureCorrectMethodIsUsed", () => {
     };
     ctx.setContractName("GalaChainToken");
 
-    try {
-      // When & Then
-      expect(ctx.operationCtx.fullOperationId).toEqual(operation);
-      expect(() => ensureCorrectMethodIsUsed(ctx, signedDto(operation))).not.toThrow();
-    } finally {
-      if (previousChaincodeId === undefined) {
-        delete process.env.GC_CHAINCODE_ID;
-      } else {
-        process.env.GC_CHAINCODE_ID = previousChaincodeId;
-      }
-    }
+    // When & Then
+    expect(ctx.operationCtx.fullOperationId).toEqual(operation);
+    expect(() => ensureCorrectMethodIsUsed(ctx, signedDto(operation))).not.toThrow();
   });
 });

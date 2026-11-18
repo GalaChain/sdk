@@ -89,7 +89,7 @@ describe("getChaincodeId", () => {
     expect(chaincodeId).toEqual("product-chaincode");
   });
 
-  it("prefers the environment override", () => {
+  it("ignores the environment override and reads from the proposal", () => {
     // Given
     const ctx = shimContext("product-chaincode", "TokenContract:TransferToken");
     process.env.GC_CHAINCODE_ID = "configured-chaincode";
@@ -98,7 +98,7 @@ describe("getChaincodeId", () => {
     const chaincodeId = getChaincodeId(ctx);
 
     // Then
-    expect(chaincodeId).toEqual("configured-chaincode");
+    expect(chaincodeId).toEqual("product-chaincode");
   });
 
   it("fails when the proposal payload has no input", () => {

@@ -46,6 +46,12 @@ async function bootstrap(): Promise<void> {
     process.exit(ok ? 0 : 1);
   }
 
+  if (process.env.GC_CHAINCODE_ID) {
+    console.warn(
+      "GC_CHAINCODE_ID is set but ignored; the chaincode id is read from the signed proposal."
+    );
+  }
+
   // Chaincode start: verify OTEL (no-op when endpoint unset), then hand off to fabric-shim.
   const { verifyOtelConnection } = await import("@gala-chain/chaincode");
   await verifyOtelConnection();
