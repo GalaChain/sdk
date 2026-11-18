@@ -357,20 +357,38 @@ describe("enrollment retry", () => {
     expect(enroll).toHaveBeenCalledTimes(2);
   });
 
-  it("re-registers and re-enrolls a user after invalidateIdentity", async () => {
+  it("re-enrolls a user without re-registering after invalidateIdentity", async () => {
     // Given
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
     const client = new CAClient("OrgInvalidate", "admin", "pw", orgProfile("OrgInvalidate"));
     const first = await client.getIdentityOrRegisterUser("alice");
+    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
 
     // When
     await client.invalidateIdentity("alice");
     const second = await client.getIdentityOrRegisterUser("alice");
 
     // Then
-    expect(register).toHaveBeenCalledTimes(2);
+    expect(register).toHaveBeenCalledTimes(1);
     expect(enroll).toHaveBeenCalledTimes(3); // admin once, alice before and after the invalidation
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "alice", enrollmentSecret: registeredSecret });
     expect(first).not.toBe(second);
+  });
+
+  it("registers again for a fresh user after retireWallet clears the retained secret", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgRetireSecret");
+    const first = new CAClient("OrgRetireSecret", "admin", "pw", profile);
+    await first.getIdentityOrRegisterUser("alice");
+
+    // When
+    first.retireWallet();
+    const second = new CAClient("OrgRetireSecret", "admin", "pw", profile);
+    await second.getIdentityOrRegisterUser("alice");
+
+    // Then
+    expect(register).toHaveBeenCalledTimes(2);
   });
 
   it("re-enrolls the admin after invalidateIdentity", async () => {

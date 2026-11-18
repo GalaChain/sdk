@@ -109,31 +109,37 @@ export class CAClient {
   }
 
   /**
-   * Removes the cached identity for `userId` in this CA/wallet scope, along with any
-   * registration secret retained for it. A later call to `getIdentityOrRegisterUser` or
-   * `enrolledAdmin` registers and enrolls `userId` again instead of reusing an identity the
-   * CA has since rejected, rotated or revoked. Identities for other user ids and other
-   * CA/wallet scopes are unaffected.
+   * Removes the cached identity for `userId` in this CA/wallet scope. A later call to
+   * `getIdentityOrRegisterUser` or `enrolledAdmin` enrolls `userId` again instead of reusing an
+   * identity the CA has since rejected, rotated or revoked. The retained registration secret is
+   * kept so that re-provisioning enrolls an already-registered id again rather than trying to
+   * register it a second time, which a CA rejecting duplicate ids would reject. Identities for
+   * other user ids and other CA/wallet scopes are unaffected.
    */
   public async invalidateIdentity(userId: string): Promise<void> {
     const wallet = await this.wallet;
     await wallet.remove(userId);
-    registrationSecrets.delete(onboardingKey(this.provisioningScope, userId));
     if (userId === this.adminId) {
       this.adminEnrollment = undefined;
     }
   }
 
   /**
-   * Removes this CA's wallet from the process-global cache, so a connection profile that has
-   * been superseded by a new CA configuration does not keep its identities and private keys
-   * reachable for the rest of the process lifetime. Only call this once no other code still
+   * Removes this CA's wallet from the process-global cache, along with the registration secrets
+   * retained for it, so a connection profile that has been superseded by a new CA configuration
+   * does not keep its identities and private keys reachable for the rest of the process
+   * lifetime. Only call this once no other code still
    * needs identities from this CA/wallet scope: a `Wallet` already obtained through `wallet`
    * keeps working for whoever is holding it, but a new `CAClient` built from the same
    * connection profile starts a fresh, empty wallet instead of reusing this one.
    */
   public retireWallet(): void {
     globalWallets.delete(this.provisioningScope);
+    for (const key of [...registrationSecrets.keys()]) {
+      if (scopeOfOnboardingKey(key) === this.provisioningScope) {
+        registrationSecrets.delete(key);
+      }
+    }
   }
 
   private async provisionUser(userId: string): Promise<Identity> {
@@ -149,27 +155,18 @@ export class CAClient {
     let userSecret = registrationSecrets.get(key);
     if (userSecret === undefined) {
       // Choose the secret here, and retain it before registering, instead of letting the CA
-      // generate one and returning it in the response. If registration is committed at the CA
-      // but this call never observes the response, the chosen secret is already retained: a
-      // later call skips registering this id again (which a CA rejecting duplicate ids would
-      // reject) and enrolls with this secret directly. Clearing the retained secret for a
-      // registration that never reached the CA is a job for `invalidateIdentity`.
+      // generate one and returning it in the response. The secret is kept for the life of this
+      // CA/wallet scope so a later call can enroll this already-registered id again without
+      // registering it a second time (which a CA rejecting duplicate ids would reject), whether
+      // the first registration's response was lost or `invalidateIdentity` dropped the identity
+      // to force a refresh. `retireWallet` clears these retained secrets together with the wallet.
       userSecret = randomBytes(32).toString("base64");
       registrationSecrets.set(key, userSecret);
       // The CA uses the registrar's affiliation when this request does not set one.
       await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
     }
 
-    const enrolled = await enrollUser(
-      this.caClient,
-      wallet,
-      this.orgMsp,
-      userId,
-      userSecret,
-      this.provisioningScope
-    );
-    registrationSecrets.delete(key);
-    return enrolled;
+    return enrollUser(this.caClient, wallet, this.orgMsp, userId, userSecret, this.provisioningScope);
   }
 }
 
@@ -178,6 +175,10 @@ const registrationSecrets = new Map<string, string>();
 
 function onboardingKey(provisioningScope: string, userId: string): string {
   return JSON.stringify([provisioningScope, userId]);
+}
+
+function scopeOfOnboardingKey(key: string): string {
+  return (JSON.parse(key) as [string, string])[0];
 }
 
 function getCAHostName(connectionProfile: Record<string, unknown>, orgMsp: string): string {
