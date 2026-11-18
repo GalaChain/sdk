@@ -16,6 +16,7 @@ import {
   ChainObject,
   CleanTokenSwapsResponse,
   Inferred,
+  InvalidCompositeKeyError,
   NestedCompositeKeyPart,
   TokenSwapRequest,
   TokenSwapRequestInstanceOffered,
@@ -51,17 +52,23 @@ export async function cleanTokenSwaps(
   }
 
   const deletes: TokenSwapRequest[] = [];
+  const skipped: TokenSwapRequest[] = [];
 
   for (const swap of results) {
     const usesExhausted = swap.uses.isLessThanOrEqualTo(swap.usesSpent);
     if ((swap.expires !== 0 && swap.expires <= ctx.txUnixTime) || usesExhausted) {
       try {
         await deindexTokenSwapRequest(ctx, swap);
-      } catch {
-        // Isolate a record that cannot be deindexed, e.g. one with a malformed
-        // key, so a single bad record does not abort the whole sweep and
-        // discard the deletions already queued for unrelated records.
-        continue;
+      } catch (e) {
+        if (e instanceof InvalidCompositeKeyError) {
+          // A legacy record whose key cannot form a valid nested composite key
+          // part is left in place and reported, so one such record does not
+          // abort the sweep and discard the deletions already queued for
+          // unrelated records. Any other failure is rethrown.
+          skipped.push(swap);
+          continue;
+        }
+        throw e;
       }
 
       deletes.push(swap);
@@ -69,7 +76,8 @@ export async function cleanTokenSwaps(
   }
 
   const response = plainToInstance(CleanTokenSwapsResponse, {
-    deletes
+    deletes,
+    skipped
   });
 
   return response;

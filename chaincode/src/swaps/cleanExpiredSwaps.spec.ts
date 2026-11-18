@@ -111,7 +111,7 @@ describe("cleanTokenSwaps use comparison", () => {
     expect(Object.keys(getWrites()).sort()).toEqual(deletedKeys.sort());
   });
 
-  it("keeps cleaning other swaps when one record cannot be deindexed", async () => {
+  it("keeps cleaning other swaps when one record cannot be deindexed and reports it as skipped", async () => {
     // Given
     const good = swapWithUses("1", "1");
     const malformed = swapWithUses("2", "2");
@@ -124,6 +124,18 @@ describe("cleanTokenSwaps use comparison", () => {
 
     // Then
     expect(response.deletes.map((deleted) => deleted.swapRequestId)).toEqual([good.swapRequestId]);
+    expect(response.skipped.map((s) => s.getCompositeKey())).toEqual([malformed.getCompositeKey()]);
+  });
+
+  it("rethrows a deindex failure that is not a malformed legacy record", async () => {
+    // Given
+    const swap = swapWithUses("1", "1");
+    const { ctx } = fixture(GalaChainTokenContract).savedState(swap, ...indexesFor(swap));
+    const boom = new Error("world state unavailable");
+    jest.spyOn(ctx.stub, "getCachedState").mockRejectedValueOnce(boom);
+
+    // When & Then
+    await expect(cleanTokenSwaps(ctx, {})).rejects.toThrow(boom);
   });
 
   it("deletes an expired swap that lists the same token twice", async () => {

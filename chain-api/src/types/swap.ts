@@ -394,9 +394,13 @@ export class CleanTokenSwapsDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
-    "Response DTO for a CleanTokenSwaps request. If any deletes occurred, they will be provided in the deletes array."
+    "Response DTO for a CleanTokenSwaps request. If any deletes occurred, they will be provided in the deletes array. " +
+    "Records that were matched for cleanup but left in place because their key could not be deindexed are provided in the skipped array."
 })
 export class CleanTokenSwapsResponse extends SubmitCallDTO {
   @ArrayMinSize(0)
   deletes: TokenSwapRequest[];
+
+  @ArrayMinSize(0)
+  skipped: TokenSwapRequest[];
 }
