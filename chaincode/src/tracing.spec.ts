@@ -318,6 +318,42 @@ describe("tracing", () => {
     expect(spanStatusMessage(span)).toBe("op failed");
   });
 
+  it("should not mark the SERVER span failed for an error recorded during a dry run", async () => {
+    // Given — a dry run simulates a failing method on the shared SERVER span
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const ctx = new GalaChainContext({});
+    ctx.stub = { setActiveOtelSpan: () => undefined } as unknown as GalaChainContext["stub"];
+    ctx.otel.start("TestContract:DryRun", undefined, {});
+    ctx.isDryRun = true;
+    const span = ctx.otel.current;
+
+    // When — the simulated method fails, then the dry run itself succeeds
+    ctx.otel.recordError(new Error("simulated failure"));
+    await ctx.otel.end(false);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.OK);
+  });
+
+  it("should mark the SERVER span failed for an error recorded outside a dry run", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const ctx = new GalaChainContext({});
+    ctx.stub = { setActiveOtelSpan: () => undefined } as unknown as GalaChainContext["stub"];
+    ctx.otel.start("TestContract:Method", undefined, {});
+    const span = ctx.otel.current;
+
+    // When
+    ctx.otel.recordError(new Error("boom"));
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("boom");
+    await ctx.otel.end(true);
+  });
+
   it("should nest withSpan children under the active transaction span", async () => {
     // Given
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";

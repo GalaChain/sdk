@@ -91,6 +91,12 @@ export class GalaChainOtel {
 
   /** Record an error on the SERVER span. */
   recordError(err: unknown): void {
+    // A dry run simulates a method and reports its failure in the dry run result,
+    // not as a failure of this invoke. Do not mark the SERVER span failed for it,
+    // so a successful dry run of a failing method does not end with an error status.
+    if (this.ctx.isDryRun) {
+      return;
+    }
     recordTransactionSpanError(this.server, err);
   }
 
