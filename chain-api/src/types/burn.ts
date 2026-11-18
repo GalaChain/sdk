@@ -125,7 +125,8 @@ export class FetchBurnsDto extends ChainCallDTO {
 
   @JSONSchema({
     description:
-      "Maximum number of burns to return, counting from the oldest. " +
+      "Maximum number of burns the query may match, read in composite key order. If the query " +
+      "matches more than this many records, the call fails; narrow the query or raise this value. " +
       `Default: ${FetchBurnsDto.DEFAULT_LIMIT}. Max: ${FetchBurnsDto.MAX_LIMIT}.`
   })
   @IsOptional()

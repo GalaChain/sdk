@@ -52,10 +52,11 @@ export interface FetchBurnParams {
  *
  * Results will be sorted by ascending creation date (oldest first).
  *
- * Reads at most `limit` entries (counting from the oldest), so a broad query
- * never materializes the entire matching history in a single call. The limit
- * defaults to `FetchBurnsDto.DEFAULT_LIMIT` and may not exceed
- * `FetchBurnsDto.MAX_LIMIT`. Refer to the
+ * Reads at most `limit` entries, so a broad query never materializes the
+ * entire matching history in a single call. If the query matches more than
+ * `limit` entries, the call fails rather than silently returning a partial
+ * page; narrow the query or raise `limit` (up to `FetchBurnsDto.MAX_LIMIT`).
+ * The limit defaults to `FetchBurnsDto.DEFAULT_LIMIT`. Refer to the
  * `TokenBurn` class definition, and use `@ChainKeys` of
  * increasing specificity to limit queries.
  *
@@ -91,15 +92,25 @@ export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): 
     data.created?.toString()
   );
 
-  // Read a bounded page so a broad query never materializes the entire history.
+  // Read one entry past the limit so we can detect that the query matches more
+  // than permitted without materializing the entire history.
   const { results } = await getObjectsByPartialCompositeKeyWithPagination(
     ctx,
     TokenBurn.INDEX_KEY,
     queryParams,
     TokenBurn,
     undefined,
-    pageLimit
+    pageLimit + 1
   );
+
+  // Fail rather than silently returning only part of the matching history. The
+  // caller must narrow the query or raise limit (up to the permitted maximum).
+  if (results.length > pageLimit) {
+    throw new ValidationFailedError(
+      `The query matches more than ${pageLimit} burns. ` +
+        `Narrow the query or raise limit (up to ${FetchBurnsDto.MAX_LIMIT}).`
+    );
+  }
 
   // Sort the items ascending by date
   results.sort((a: TokenBurn, b: TokenBurn): number => (a.created < b.created ? -1 : 1));

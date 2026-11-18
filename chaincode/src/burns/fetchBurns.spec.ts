@@ -114,7 +114,7 @@ describe("FetchBurns", () => {
     });
 
     // Then
-    expect(spy.mock.calls[0][2]).toEqual(2);
+    expect(spy.mock.calls[0][2]).toEqual(3);
     expect(results.map((b) => b.created)).toEqual([10000, 20000]);
   });
 
@@ -129,7 +129,25 @@ describe("FetchBurns", () => {
     await fetchBurns(ctx as GalaChainContext, { burnedBy: users.testUser1.identityKey });
 
     // Then
-    expect(spy.mock.calls[0][2]).toEqual(FetchBurnsDto.DEFAULT_LIMIT);
+    expect(spy.mock.calls[0][2]).toEqual(FetchBurnsDto.DEFAULT_LIMIT + 1);
+  });
+
+  it("should fail when the query matches more burns than the limit", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1);
+    const burns = await Promise.all(
+      [10000, 20000, 30000].map((created) =>
+        createValidChainObject(TokenBurn, { ...nft.tokenBurn(), created })
+      )
+    );
+    jest
+      .spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination")
+      .mockReturnValue(pagedResponse(burns) as never);
+
+    // When & Then
+    await expect(
+      fetchBurns(ctx as GalaChainContext, { burnedBy: users.testUser1.identityKey, limit: 2 })
+    ).rejects.toThrow("The query matches more than 2 burns");
   });
 
   it("should reject a limit above the permitted maximum", async () => {
