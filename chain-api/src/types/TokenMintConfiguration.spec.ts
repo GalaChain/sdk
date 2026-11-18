@@ -63,7 +63,7 @@ describe("validatePostProcessingTotals", () => {
   });
 });
 
-describe("null preMintBurn and postMintBurn", () => {
+describe("null preMintBurn, postMintBurn, and postMintLock", () => {
   it("normalizes a saved null preMintBurn to undefined", () => {
     // Given
     const config = plainToInstance(TokenMintConfiguration, {
@@ -90,5 +90,19 @@ describe("null preMintBurn and postMintBurn", () => {
 
     // When & Then
     expect(config.postMintBurn).toBeUndefined();
+  });
+
+  it("normalizes a saved null postMintLock to undefined", () => {
+    // Given
+    const config = plainToInstance(TokenMintConfiguration, {
+      collection: "CC",
+      category: "Currency",
+      type: "TEST",
+      additionalKey: "none",
+      postMintLock: null
+    });
+
+    // When & Then
+    expect(config.postMintLock).toBeUndefined();
   });
 });

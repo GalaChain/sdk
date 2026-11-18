@@ -233,6 +233,7 @@ export class TokenMintConfiguration extends ChainObject {
    */
   @IsOptional()
   @ValidateNested()
+  @Transform(({ value }) => (value === null ? undefined : value))
   @Type(() => PostMintLockConfiguration)
   public postMintLock?: PostMintLockConfiguration;
 
