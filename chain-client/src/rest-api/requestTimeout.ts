@@ -17,8 +17,18 @@ import { ChainClientRequestOptions } from "../generic";
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
-function resolvePositiveFiniteLimit(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+function resolveTimeoutMs(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+  // 0 disables the timeout, matching Axios's own `timeout: 0` behavior. Any other
+  // non-finite or negative value is rejected rather than silently defaulted.
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid timeoutMs: ${value}. Use 0 for no timeout or a positive, finite number of milliseconds.`
+    );
+  }
+  return value;
 }
 
 export interface RequestDeadline<T extends object> {
@@ -37,8 +47,8 @@ export function withRequestTimeout<T extends object>(
   config?: T,
   options?: ChainClientRequestOptions
 ): RequestDeadline<T> {
-  // A positive, finite value in milliseconds; any other caller value falls back to the default and there is no unlimited mode.
-  const timeoutMs = resolvePositiveFiniteLimit(options?.timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
+  // Milliseconds to wait; 0 means no timeout and any invalid value is rejected.
+  const timeoutMs = resolveTimeoutMs(options?.timeoutMs);
   const callerSignal = options?.signal;
 
   // An independent deadline, separate from Axios's own `timeout` option. That option only
@@ -51,12 +61,13 @@ export function withRequestTimeout<T extends object>(
   }
   const onCallerAbort = () => controller.abort(callerSignal?.reason);
   callerSignal?.addEventListener("abort", onCallerAbort);
-  const timer = setTimeout(
-    () => controller.abort(new Error(`Request timed out after ${timeoutMs} ms`)),
-    timeoutMs
-  );
+  // A zero timeout disables the deadline, so no timer is scheduled.
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs} ms`)), timeoutMs)
+      : undefined;
   // Node-only; avoids keeping the process alive solely for this deadline.
-  (timer as Partial<{ unref(): void }>).unref?.();
+  (timer as Partial<{ unref(): void }> | undefined)?.unref?.();
 
   return {
     config: {
@@ -69,7 +80,9 @@ export function withRequestTimeout<T extends object>(
       maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES
     },
     release: () => {
-      clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+      }
       callerSignal?.removeEventListener("abort", onCallerAbort);
     }
   };

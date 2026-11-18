@@ -44,16 +44,35 @@ function requireSecureUrl(rawUrl: string): void {
 }
 
 export interface FetchWithTimeoutOptions {
-  /** Deadline for the whole request, including reading the body. Must be a positive, finite number of milliseconds; any other value falls back to the default and there is no unlimited mode. */
+  /** Deadline for the whole request, including reading the body. 0 means no timeout; any negative or non-finite value is rejected. */
   timeoutMs?: number;
   /** Caller signal that cancels the request. */
   signal?: AbortSignal;
-  /** Largest response body accepted, in bytes. Must be a positive, finite number; any other value falls back to the default and there is no unlimited mode. */
+  /** Largest response body accepted, in bytes. Must be a positive, finite number; any other value is rejected and there is no unlimited mode. */
   maxResponseBytes?: number;
 }
 
-function resolvePositiveFiniteLimit(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+function resolveTimeoutMs(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+  // 0 means no timeout; any other non-finite or negative value is rejected rather than silently defaulted.
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid timeoutMs: ${value}. Use 0 for no timeout or a positive, finite number of milliseconds.`
+    );
+  }
+  return value;
+}
+
+function resolveMaxResponseBytes(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_MAX_RESPONSE_BYTES;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`Invalid maxResponseBytes: ${value}. Use a positive, finite number of bytes.`);
+  }
+  return value;
 }
 
 export interface FetchedResponse {
@@ -89,8 +108,8 @@ export async function fetchWithTimeout(
 ): Promise<FetchedResponse> {
   requireSecureUrl(url);
 
-  const timeoutMs = resolvePositiveFiniteLimit(options.timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
-  const maxBytes = resolvePositiveFiniteLimit(options.maxResponseBytes, DEFAULT_MAX_RESPONSE_BYTES);
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
+  const maxBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   const controller = new AbortController();
   let abortError: Error | undefined;
   let rejectAborted: (error: Error) => void = () => undefined;
@@ -109,7 +128,11 @@ export async function fetchWithTimeout(
     rejectAborted(error);
   };
 
-  const timer = setTimeout(() => abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
+  // A zero timeout disables the deadline, so no timer is scheduled.
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs)
+      : undefined;
   const onCallerAbort = () => abort(new Error("Request was aborted"));
   if (options.signal?.aborted) {
     onCallerAbort();
@@ -132,7 +155,9 @@ export async function fetchWithTimeout(
     controller.abort();
     throw error;
   } finally {
-    clearTimeout(timer);
+    if (timer) {
+      clearTimeout(timer);
+    }
     options.signal?.removeEventListener("abort", onCallerAbort);
   }
 }

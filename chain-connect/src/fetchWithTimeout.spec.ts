@@ -247,76 +247,49 @@ describe("fetchWithTimeout", () => {
     expect(fetchSignal?.aborted).toBe(true);
   });
 
-  it("falls back to the default byte limit when maxResponseBytes is NaN", async () => {
+  it("rejects maxResponseBytes that is not a positive finite number", async () => {
     // Given
-    const text = jest.fn();
-    global.fetch = jest.fn(() =>
-      Promise.resolve({
-        ok: true,
-        headers: {
-          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
-        },
-        text
-      } as unknown as Response)
-    ) as typeof fetch;
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as typeof fetch;
 
-    // When
-    const pending = fetchWithTimeout(
-      "https://example.test",
-      { method: "POST" },
-      { maxResponseBytes: Number.NaN }
-    );
-
-    // Then
-    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
-    expect(text).not.toHaveBeenCalled();
+    // When & Then
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+      await expect(
+        fetchWithTimeout("https://example.test", { method: "POST" }, { maxResponseBytes: value })
+      ).rejects.toThrow("Invalid maxResponseBytes");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("falls back to the default byte limit when maxResponseBytes is Infinity", async () => {
+  it("rejects a timeout that is not a finite, non-negative number", async () => {
     // Given
-    const text = jest.fn();
-    global.fetch = jest.fn(() =>
-      Promise.resolve({
-        ok: true,
-        headers: {
-          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
-        },
-        text
-      } as unknown as Response)
-    ) as typeof fetch;
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as typeof fetch;
 
-    // When
-    const pending = fetchWithTimeout(
-      "https://example.test",
-      { method: "POST" },
-      { maxResponseBytes: Number.POSITIVE_INFINITY }
-    );
-
-    // Then
-    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
-    expect(text).not.toHaveBeenCalled();
+    // When & Then
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      await expect(
+        fetchWithTimeout("https://example.test", { method: "POST" }, { timeoutMs: value })
+      ).rejects.toThrow("Invalid timeoutMs");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("falls back to the default timeout when timeoutMs is not a positive finite number", async () => {
+  it("does not time out when timeoutMs is 0", async () => {
     // Given
     jest.useFakeTimers();
-    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          reject(new DOMException("The operation was aborted", "AbortError"));
-        });
-      });
-    }) as typeof fetch;
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as typeof fetch;
 
     // When
-    const pending = fetchWithTimeout("https://example.test", { method: "POST" }, { timeoutMs: Number.NaN });
-    const assertion = expect(pending).rejects.toThrow(
-      `Request timed out after ${DEFAULT_REQUEST_TIMEOUT_MS}ms`
+    let settled = false;
+    fetchWithTimeout("https://example.test", { method: "POST" }, { timeoutMs: 0 }).then(
+      () => (settled = true),
+      () => (settled = true)
     );
+    await jest.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS * 2);
 
     // Then
-    await jest.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
-    await assertion;
+    expect(settled).toBe(false);
   });
 
   it("rejects a declared content-length above the default limit", async () => {

@@ -94,7 +94,7 @@ describe("REST request timeout", () => {
     await expect(pending).rejects.toThrow("aborted");
   });
 
-  it("falls back to the default timeout when the caller timeout is not a positive finite number", async () => {
+  it("disables the timeout when the caller timeout is 0", async () => {
     // Given
     const post = jest.spyOn(axios, "post").mockResolvedValue({ data: { Status: 1 } });
     const client = new RestApiClient(
@@ -106,15 +106,34 @@ describe("REST request timeout", () => {
 
     // When
     await client.post("http://rest.example/product/GalaChainToken/Ping", undefined, undefined, {
-      timeoutMs: Number.NaN
+      timeoutMs: 0
     });
 
     // Then
     expect(post).toHaveBeenCalledWith(
       "http://rest.example/product/GalaChainToken/Ping",
       {},
-      expect.objectContaining({ timeout: DEFAULT_REQUEST_TIMEOUT_MS })
+      expect.objectContaining({ timeout: 0 })
     );
+  });
+
+  it("rejects a caller timeout that is not a finite, non-negative number", async () => {
+    // Given
+    const post = jest.spyOn(axios, "post").mockResolvedValue({ data: { Status: 1 } });
+    const client = new RestApiClient(
+      Promise.resolve({} as never),
+      "https://rest.example",
+      { channel: "product", chaincode: "basic", contract: "GalaChainToken" },
+      "Org1"
+    );
+
+    // When & Then
+    await expect(
+      client.post("http://rest.example/product/GalaChainToken/Ping", undefined, undefined, {
+        timeoutMs: Number.NaN
+      })
+    ).rejects.toThrow("Invalid timeoutMs");
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("bounds contract discovery", async () => {
@@ -176,6 +195,19 @@ describe("withRequestTimeout deadline", () => {
 
     // Then
     expect(config.signal.aborted).toBe(true);
+  });
+
+  it("schedules no deadline when the timeout is 0", () => {
+    // Given
+    jest.useFakeTimers();
+    const { config } = withRequestTimeout(undefined, { timeoutMs: 0 });
+
+    // When
+    jest.advanceTimersByTime(DEFAULT_REQUEST_TIMEOUT_MS * 2);
+
+    // Then
+    expect(config.timeout).toBe(0);
+    expect(config.signal.aborted).toBe(false);
   });
 
   it("forwards a caller's abort to the deadline signal", () => {
