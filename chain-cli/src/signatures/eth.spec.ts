@@ -60,4 +60,22 @@ describe("signature", () => {
     expect(fromHex.recoveryParam).toBeUndefined();
     expect(fromBase64).toEqual(fromHex);
   });
+
+  it("should parse a recoverable signature whose body begins with DER-like bytes", () => {
+    // Given
+    // A raw 65-byte recoverable signature whose r starts 0x30 0x3f 0x02, matching
+    // the DER SEQUENCE tag, a length equal to the remaining bytes, and the INTEGER
+    // tag. Structure-based detection must not route it to the DER parser.
+    const rawSigHex = "303f02" + "00".repeat(29) + "00".repeat(31) + "01" + "1b";
+
+    // When
+    const fromHex = signatures.parseSecp256k1Signature(rawSigHex);
+    const fromBase64 = signatures.parseSecp256k1Signature(Buffer.from(rawSigHex, "hex").toString("base64"));
+
+    // Then
+    expect(fromHex.r.toString("hex")).toEqual("303f02" + "00".repeat(29));
+    expect(fromHex.s.toString("hex")).toEqual("1");
+    expect(fromHex.recoveryParam).toBe(0);
+    expect(fromBase64).toEqual(fromHex);
+  });
 });

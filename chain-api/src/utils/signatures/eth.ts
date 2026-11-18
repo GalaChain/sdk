@@ -323,16 +323,35 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
 }
 
 // A DER-encoded ECDSA signature is a SEQUENCE (0x30) whose declared content
-// length matches the remaining bytes and starts with an INTEGER (0x02). The
-// length is always short-form because such a signature never reaches 128 bytes.
-// DER integer fields are variable-length, so recognize DER by this structure
-// rather than by a fixed list of overall string lengths.
+// length matches the remaining bytes and holds two INTEGER (0x02) fields, r and
+// s, that together consume the sequence exactly. The lengths are always
+// short-form because such a signature never reaches 128 bytes. DER integer
+// fields are variable-length, so recognize DER by this structure rather than by
+// a fixed list of overall string lengths. Parse the whole structure, not just
+// the header bytes, so a raw fixed-length signature that happens to begin with
+// these bytes is not mistaken for DER.
 function isDerEncodedSignature(hex: string): boolean {
   if (hex.length < 16 || hex.length % 2 !== 0 || !isValidHex(hex)) {
     return false;
   }
   const buffer = Buffer.from(hex, "hex");
-  return buffer[0] === 0x30 && buffer[1] === buffer.length - 2 && buffer[2] === 0x02;
+  // SEQUENCE tag with short-form length covering the rest of the buffer
+  if (buffer[0] !== 0x30 || buffer[1] !== buffer.length - 2) {
+    return false;
+  }
+  // INTEGER r
+  if (buffer[2] !== 0x02) {
+    return false;
+  }
+  const rLength = buffer[3];
+  const sTagIndex = 4 + rLength;
+  // INTEGER s must follow r and stay within the buffer
+  if (sTagIndex + 1 >= buffer.length || buffer[sTagIndex] !== 0x02) {
+    return false;
+  }
+  const sLength = buffer[sTagIndex + 1];
+  // r and s must consume the declared sequence content exactly
+  return sTagIndex + 2 + sLength === buffer.length;
 }
 
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
