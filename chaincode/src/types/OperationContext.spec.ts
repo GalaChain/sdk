@@ -16,7 +16,7 @@ import { Context } from "fabric-contract-api";
 import { common, msp, protos } from "fabric-protos";
 import { ChaincodeStub } from "fabric-shim";
 
-import { getChaincodeId } from "./OperationContext";
+import { getChaincodeId, getOperationContext } from "./OperationContext";
 
 function signedProposalBytes(chaincodeName: string, fcn: string): Uint8Array {
   const invocationSpec = protos.ChaincodeInvocationSpec.encode({
@@ -48,7 +48,7 @@ function signedProposalBytes(chaincodeName: string, fcn: string): Uint8Array {
   return protos.Proposal.encode({ header, payload }).finish();
 }
 
-function shimContext(chaincodeName: string, fcn: string): Context {
+function shimContext(chaincodeName: string, fcn: string, channelName = "product-channel"): Context {
   const proposalBytes = signedProposalBytes(chaincodeName, fcn);
   const signedProposalPb = {
     getSignature: () => Buffer.from("signature"),
@@ -58,7 +58,7 @@ function shimContext(chaincodeName: string, fcn: string): Context {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const StubCtor = ChaincodeStub as any;
-  const stub = new StubCtor({}, "product-channel", "tx-1", chaincodeInput, signedProposalPb);
+  const stub = new StubCtor({}, channelName, "tx-1", chaincodeInput, signedProposalPb);
 
   return { stub } as unknown as Context;
 }
@@ -111,5 +111,58 @@ describe("getChaincodeId", () => {
 
     // When & Then
     expect(() => getChaincodeId(ctx)).toThrow("got empty proposal payload");
+  });
+});
+
+describe("getOperationContext", () => {
+  const savedOverride = process.env.GC_CHAINCODE_ID;
+
+  beforeEach(() => {
+    delete process.env.GC_CHAINCODE_ID;
+  });
+
+  afterAll(() => {
+    if (savedOverride === undefined) {
+      delete process.env.GC_CHAINCODE_ID;
+    } else {
+      process.env.GC_CHAINCODE_ID = savedOverride;
+    }
+  });
+
+  it("builds the operation id from the separator-free components", () => {
+    // Given
+    const ctx = shimContext("product-chaincode", "TransferToken");
+
+    // When
+    const operationCtx = getOperationContext(ctx, "TokenContract");
+
+    // Then
+    expect(operationCtx.fullOperationId).toEqual(
+      "product-channel_product-chaincode_TokenContract:TransferToken"
+    );
+  });
+
+  it("rejects a chaincode that contains a separator character", () => {
+    // Given
+    const ctx = shimContext("product_chaincode", "TokenContract:TransferToken");
+
+    // When & Then
+    expect(() => getOperationContext(ctx, "TokenContract")).toThrow('chaincode "product_chaincode"');
+  });
+
+  it("rejects a contract that contains a separator character", () => {
+    // Given
+    const ctx = shimContext("product-chaincode", "TransferToken");
+
+    // When & Then
+    expect(() => getOperationContext(ctx, "Token_Contract")).toThrow('contract "Token_Contract"');
+  });
+
+  it("rejects a channel that contains a separator character", () => {
+    // Given
+    const ctx = shimContext("product-chaincode", "TokenContract:TransferToken", "product_channel");
+
+    // When & Then
+    expect(() => getOperationContext(ctx, "TokenContract")).toThrow('channel "product_channel"');
   });
 });

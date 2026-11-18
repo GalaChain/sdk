@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { RuntimeError } from "@gala-chain/api";
+import { RuntimeError, assertSeparatorFreeOperationParts } from "@gala-chain/api";
 import { Context } from "fabric-contract-api";
 import { protos } from "fabric-protos";
 import { ChaincodeStub } from "fabric-shim";
@@ -31,6 +31,13 @@ export function getOperationContext(ctx: Context, contractName?: string): Operat
   // A call routed to the default contract may omit the "Contract:" prefix.
   // Use the same Contract:Method form that clients sign and batches bind.
   const methodName = contractName && fcn && !fcn.includes(":") ? `${contractName}:${fcn}` : fcn;
+
+  // The operation name joins channel, chaincode, and contract with "_" and separates them
+  // from the method with ":". Reject a component that itself contains one of these characters,
+  // which would make the name ambiguous, keeping this rule consistent with the client builder.
+  const contract = methodName.includes(":") ? methodName.slice(0, methodName.indexOf(":")) : undefined;
+  assertSeparatorFreeOperationParts({ channel: channelId, chaincode: chaincodeId, contract });
+
   const fullOperationId = `${channelId}_${chaincodeId}_${methodName}`;
 
   return { channelId, chaincodeId, methodName, fullOperationId };

@@ -19,6 +19,30 @@ export interface DtoOperationParts {
   contract?: string;
 }
 
+/**
+ * Rejects a channel, chaincode, or contract component that contains one of the
+ * characters used to join the parts of an operation name. The target components
+ * are joined with "_" and separated from the method with ":", so a component
+ * that itself contains one of these characters would make the operation name
+ * ambiguous and let distinct targets share the same name. A component left
+ * `undefined` is skipped. The same rule is enforced on chain where the operation
+ * name is rebuilt, so both sides stay consistent.
+ */
+export function assertSeparatorFreeOperationParts(parts: DtoOperationParts): void {
+  for (const [label, part] of [
+    ["channel", parts.channel],
+    ["chaincode", parts.chaincode],
+    ["contract", parts.contract]
+  ] as const) {
+    if (part !== undefined && (part.includes("_") || part.includes(":"))) {
+      throw new Error(
+        `Cannot build an operation name: ${label} "${part}" must not contain "_" or ":". ` +
+          "These characters separate the target components of an operation name."
+      );
+    }
+  }
+}
+
 export function configuredDtoOperation(
   parts: DtoOperationParts | undefined,
   method: string
@@ -30,21 +54,7 @@ export function configuredDtoOperation(
   if (channel.length === 0 || chaincode.length === 0 || contract.length === 0 || name.length === 0) {
     return undefined;
   }
-  // The target components are joined with "_" and separated from the method with ":".
-  // A component that itself contains one of these characters would make the operation
-  // name ambiguous, so distinct targets could share the same name. Reject them.
-  for (const [label, part] of [
-    ["channel", channel],
-    ["chaincode", chaincode],
-    ["contract", contract]
-  ] as const) {
-    if (part.includes("_") || part.includes(":")) {
-      throw new Error(
-        `Cannot build an operation name: ${label} "${part}" must not contain "_" or ":". ` +
-          "These characters separate the target components of an operation name."
-      );
-    }
-  }
+  assertSeparatorFreeOperationParts({ channel, chaincode, contract });
   return `${channel}_${chaincode}_${contract}:${name}`;
 }
 

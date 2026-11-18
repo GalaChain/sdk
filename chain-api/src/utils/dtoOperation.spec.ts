@@ -12,7 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, hasApproval, requireDtoOperation, withDtoOperation } from "./dtoOperation";
+import {
+  assertSeparatorFreeOperationParts,
+  configuredDtoOperation,
+  hasApproval,
+  requireDtoOperation,
+  withDtoOperation
+} from "./dtoOperation";
 
 describe("configuredDtoOperation", () => {
   it("joins the channel, chaincode, contract, and method", () => {
@@ -40,6 +46,36 @@ describe("configuredDtoOperation", () => {
       'chaincode "basic_product" must not contain "_" or ":"'
     );
     expect(() => configuredDtoOperation(withColon, "GetMyProfile")).toThrow(
+      'contract "Public:Contract" must not contain "_" or ":"'
+    );
+  });
+});
+
+describe("assertSeparatorFreeOperationParts", () => {
+  it("accepts separator-free components", () => {
+    // When & Then
+    expect(() =>
+      assertSeparatorFreeOperationParts({
+        channel: "product-channel",
+        chaincode: "basic-product",
+        contract: "PublicKeyContract"
+      })
+    ).not.toThrow();
+  });
+
+  it("skips an undefined component", () => {
+    // When & Then
+    expect(() =>
+      assertSeparatorFreeOperationParts({ channel: "product-channel", chaincode: "basic-product" })
+    ).not.toThrow();
+  });
+
+  it("rejects a component that contains a separator character", () => {
+    // When & Then
+    expect(() => assertSeparatorFreeOperationParts({ chaincode: "basic_product" })).toThrow(
+      'chaincode "basic_product" must not contain "_" or ":"'
+    );
+    expect(() => assertSeparatorFreeOperationParts({ contract: "Public:Contract" })).toThrow(
       'contract "Public:Contract" must not contain "_" or ":"'
     );
   });
