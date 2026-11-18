@@ -213,6 +213,37 @@ describe("infinity", () => {
     ]);
   });
 
+  it("rejects an over-long in-memory BigNumber without expanding it to a string", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const NewFake = new MockMintTokenDto();
+    // A large exponent keeps the number tiny in memory but its fixed notation
+    // runs to a million characters, so the check must measure it without toFixed().
+    NewFake.amount = new BigNumber("1e1000000");
+    const toFixedSpy = jest.spyOn(BigNumber.prototype, "toFixed");
+
+    // When
+    const output = await NewFake.validate();
+
+    // Then
+    expect(output).toEqual([
+      expect.objectContaining({
+        constraints: expect.objectContaining({
+          BigNumberIsNotTooLong: expect.stringContaining(
+            "amount must serialize to no more than 256 characters"
+          )
+        })
+      })
+    ]);
+    expect(toFixedSpy).not.toHaveBeenCalled();
+
+    toFixedSpy.mockRestore();
+  });
+
   it("deserializing object-form BigNumber state does not produce a BigNumber and fails validation", async () => {
     // Given
     class MockMintTokenDto extends ChainCallDTO {

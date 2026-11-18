@@ -125,6 +125,19 @@ export function ArrayUniqueObjects(property: string, validationOptions?: Validat
 // bound below so a finite BigNumber can always round-trip back from its serialized form.
 export const BIG_NUMBER_STRING_MAX_LENGTH = 256;
 
+// Length of a finite BigNumber's fixed notation, computed from its exponent and
+// decimal places without materializing the string. Calling toFixed() on a value
+// such as 1e1000000 would expand it to a million-character string first, so we
+// measure the magnitude and precision directly.
+function fixedNotationLength(b: BigNumber): number {
+  const exponent = b.e ?? 0;
+  const decimals = b.decimalPlaces() ?? 0;
+  const integerDigits = exponent >= 0 ? exponent + 1 : 1;
+  const sign = b.isNegative() ? 1 : 0;
+  const decimalPart = decimals > 0 ? decimals + 1 : 0;
+  return sign + integerDigits + decimalPart;
+}
+
 function fixedNotationSuggestion(value: unknown): string {
   if (typeof value !== "string" && typeof value !== "number") {
     return "";
@@ -250,7 +263,10 @@ export function BigNumberIsNotTooLong(validationOptions?: ValidationOptions) {
       options: validationOptions,
       validator: {
         validate(value: unknown) {
-          return validateBigNumberOrIgnore(value, (b) => b.toFixed().length <= BIG_NUMBER_STRING_MAX_LENGTH);
+          return validateBigNumberOrIgnore(
+            value,
+            (b) => fixedNotationLength(b) <= BIG_NUMBER_STRING_MAX_LENGTH
+          );
         },
         defaultMessage(args: ValidationArguments) {
           return (
