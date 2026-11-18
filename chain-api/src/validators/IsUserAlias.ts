@@ -37,11 +37,12 @@ export function meansValidUserAlias(result: UserAliasValidationResult) {
   );
 }
 
-// A client| or service| user id must not contain NUL (rejected by the composite-key builder)
-// or $ (rejected by the string-key builder after the first character).
+// A client| or service| user id must not contain NUL or the reserved U+10FFFF sentinel;
+// the composite-key builder (rejectEmbeddedNul) rejects both. $ is allowed: the composite-key
+// builder accepts it, so stored aliases may already contain it and must keep validating.
 // Checked via includes() rather than a regex to avoid a control-char literal (eslint no-control-regex).
 function containsInvalidUserIdCharacters(value: string): boolean {
-  return value.includes("\0") || value.includes("$");
+  return value.includes("\0") || value.includes("\u{10FFFF}");
 }
 
 export function isValidSystemUser(value: string): boolean {

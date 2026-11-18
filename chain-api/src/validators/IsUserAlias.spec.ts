@@ -38,6 +38,8 @@ const invalidChecksumEth = validEthAddress.replace("a", "A");
 test.each<[string, string, string]>([
   ["valid legacy alias", "client|123", "client|123"],
   ["valid legacy service alias", "service|123", "service|123"],
+  ["valid legacy alias ($ in id)", "client|12$34", "client|12$34"],
+  ["valid service alias ($ in id)", "service|12$34", "service|12$34"],
   ["valid eth alias", `eth|${validEthAddress}`, `eth|${validEthAddress}`],
   ["valid bridge (eth)", `EthereumBridge`, `EthereumBridge`],
   ["valid bridge (ton)", `TonBridge`, `TonBridge`],
@@ -58,8 +60,12 @@ test.each<[string, string, string]>([
   ["invalid client alias (multiple |)", "client|123|45", "Expected string following the format"],
   ["invalid client alias (empty id)", "client|", "Expected string following the format"],
   ["invalid client alias (NUL in id)", `client|12\u000034`, "Expected string following the format"],
-  ["invalid client alias ($ in id)", "client|12$34", "Expected string following the format"],
-  ["invalid service alias ($ in id)", "service|12$34", "Expected string following the format"],
+  ["invalid client alias (U+10FFFF in id)", `client|12\u{10FFFF}34`, "Expected string following the format"],
+  [
+    "invalid service alias (U+10FFFF in id)",
+    `service|12\u{10FFFF}34`,
+    "Expected string following the format"
+  ],
   ["invalid eth alias (lower-cased eth)", `eth|${lowerCasedEth}`, "'eth|' must end with valid checksumed"],
   ["invalid eth alias (0x prefix)", `eth|0x${validEthAddress}`, "'eth|' must end with valid checksumed"],
   ["invalid eth alias (invalid eth)", "eth|123", "'eth|' must end with valid checksumed"],
