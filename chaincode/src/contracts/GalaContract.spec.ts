@@ -673,6 +673,17 @@ describe("response normalization", () => {
     expect(response).toEqual(transactionSuccess(null));
   });
 
+  it("should reject a response envelope with an unsupported status", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnUnsupportedStatus");
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("unsupported status"));
+  });
+
   it("should return a normal error response when a handler throws a non-Error value", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

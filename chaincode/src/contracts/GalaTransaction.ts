@@ -291,6 +291,18 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
               const normalizedResult =
                 result instanceof GalaChainResponse ? result : GalaChainResponse.Success(result);
 
+              // Finalization only handles success and error envelopes. Reject any
+              // other status here so it fails with a clear error instead of reaching
+              // finalization with neither business writes nor a controlled rejection.
+              if (
+                !GalaChainResponse.isSuccess(normalizedResult) &&
+                !GalaChainResponse.isError(normalizedResult)
+              ) {
+                throw new RuntimeError(
+                  `Handler returned a response with an unsupported status: ${normalizedResult.Status}`
+                );
+              }
+
               // A handler may return an error response instead of throwing. If it already
               // invoked external chaincode, discarding the local write cache cannot undo the
               // external state change, so the whole transaction must fail. Rethrow so the

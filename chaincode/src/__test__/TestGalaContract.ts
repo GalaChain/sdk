@@ -519,6 +519,16 @@ export default class TestGalaContract extends GalaContract {
   @GalaTransaction({
     type: EVALUATE
   })
+  public async ReturnUnsupportedStatus(ctx: GalaChainContext): Promise<unknown> {
+    // A response envelope whose Status is neither Success nor Error.
+    const response = GalaChainResponse.Success<unknown>({ ok: true });
+    (response as { Status: number }).Status = 2;
+    return response;
+  }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
   public async ThrowNull(ctx: GalaChainContext): Promise<unknown> {
     // Handler throws a non-Error value to exercise error normalization.
     throw null;
