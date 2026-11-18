@@ -26,6 +26,6 @@ WORKDIR /usr/src/app
 COPY --from=build /usr/src/app/lib ./lib
 COPY --from=build /usr/src/app/node_modules ./node_modules
 COPY --from=build /usr/src/app/package.json ./package.json
-COPY --from=build /usr/src/app/package.json ./package-lock.json
+COPY --from=build /usr/src/app/package-lock.json ./package-lock.json
 
 CMD ["lib/src/cli.js", "server"]
