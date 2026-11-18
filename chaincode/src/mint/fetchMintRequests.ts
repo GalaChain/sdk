@@ -95,10 +95,10 @@ export async function mintRequestsByTimeKeys(
         // linear instead of shifting every collected entry on each insert.
         requestEntries.push(entry);
 
-        // Stop reading once the page limit is reached so we never materialize the
-        // whole dataset. We keep the most recent entries, since iteration runs
-        // most recent first.
-        if (requestEntries.length >= pageLimit) {
+        // Read at most one entry beyond the page limit so we can detect that the
+        // range holds more records than permitted without materializing the whole
+        // dataset.
+        if (requestEntries.length > pageLimit) {
           break;
         }
       }
@@ -107,6 +107,15 @@ export async function mintRequestsByTimeKeys(
     throw new RuntimeError(
       `Error encountered while processing ctx.stub.getStateByRange Async Iterator for ` +
         `startKey ${startKey}, endKey ${endKey}: ${e?.message ?? e}`
+    );
+  }
+
+  // Fail rather than silently returning only part of the range. The caller must
+  // narrow the time range or raise limit (up to the permitted maximum).
+  if (requestEntries.length > pageLimit) {
+    throw new ValidationFailedError(
+      `The requested time range holds more than ${pageLimit} mint requests. ` +
+        `Narrow the time range or raise limit (up to ${FetchMintRequestsDto.MAX_LIMIT}).`
     );
   }
 

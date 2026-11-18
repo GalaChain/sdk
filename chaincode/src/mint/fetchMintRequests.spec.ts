@@ -43,21 +43,19 @@ describe("mintRequestsByTimeRange", () => {
     return request;
   };
 
-  it("returns the most recent requests up to the supplied limit", async () => {
+  it("returns every request when the range holds at most the supplied limit", async () => {
     // Given
-    const requests = [1000, 2000, 3000, 4000, 5000].map((created) =>
-      mintRequest(created, users.testUser1.identityKey)
-    );
+    const requests = [1000, 2000, 3000].map((created) => mintRequest(created, users.testUser1.identityKey));
     const { ctx } = fixture(GalaChainTokenContract).savedRangeState(requests);
 
     // When
-    const results = await mintRequestsByTimeRange(ctx as GalaChainContext, tokenClassKey, 0, 6000, 2);
+    const results = await mintRequestsByTimeRange(ctx as GalaChainContext, tokenClassKey, 0, 6000, 3);
 
     // Then
-    expect(results.map((r) => r.created)).toEqual([4000, 5000]);
+    expect(results.map((r) => r.created)).toEqual([1000, 2000, 3000]);
   });
 
-  it("returns every request when no limit forces truncation", async () => {
+  it("returns every request when no limit is supplied and the default is not exceeded", async () => {
     // Given
     const requests = [1000, 2000, 3000].map((created) => mintRequest(created, users.testUser1.identityKey));
     const { ctx } = fixture(GalaChainTokenContract).savedRangeState(requests);
@@ -69,18 +67,17 @@ describe("mintRequestsByTimeRange", () => {
     expect(results.map((r) => r.created)).toEqual([1000, 2000, 3000]);
   });
 
-  it("keeps the most recent requests under a limit, ordered oldest first", async () => {
+  it("fails when the time range holds more requests than the limit", async () => {
     // Given
-    const requests = [1000, 2000, 3000, 4000, 5000, 6000].map((created) =>
+    const requests = [1000, 2000, 3000, 4000, 5000].map((created) =>
       mintRequest(created, users.testUser1.identityKey)
     );
     const { ctx } = fixture(GalaChainTokenContract).savedRangeState(requests);
 
-    // When
-    const results = await mintRequestsByTimeRange(ctx as GalaChainContext, tokenClassKey, 0, 7000, 3);
-
-    // Then
-    expect(results.map((r) => r.created)).toEqual([4000, 5000, 6000]);
+    // When & Then
+    await expect(mintRequestsByTimeRange(ctx as GalaChainContext, tokenClassKey, 0, 6000, 2)).rejects.toThrow(
+      "The requested time range holds more than 2 mint requests"
+    );
   });
 
   it("rejects a limit above the permitted maximum", async () => {

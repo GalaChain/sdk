@@ -224,7 +224,8 @@ export class FetchMintRequestsDto extends ChainCallDTO {
 
   @JSONSchema({
     description:
-      "Maximum number of mint requests to return, counting from the most recent. " +
+      "Maximum number of mint requests the time range may hold. If the range holds " +
+      "more than this many records, the call fails; narrow the time range or raise this value. " +
       `Default: ${FetchMintRequestsDto.DEFAULT_LIMIT}. Max: ${FetchMintRequestsDto.MAX_LIMIT}.`
   })
   @IsOptional()
