@@ -291,6 +291,38 @@ describe("copyEnvFile", () => {
 
     fs.rmSync(root, { recursive: true, force: true });
   });
+
+  it("tightens an existing destination before writing its contents", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+    const envPath = path.join(chaincodeDir, ".env");
+    fs.writeFileSync(envPath, "OLD=1\n", { mode: 0o644 });
+
+    const calls: string[] = [];
+    const chmodSpy = jest.spyOn(fs, "chmodSync").mockImplementation((() => {
+      calls.push("chmod");
+    }) as typeof fs.chmodSync);
+    const writeSpy = jest.spyOn(fs, "writeFileSync").mockImplementation((() => {
+      calls.push("write");
+    }) as typeof fs.writeFileSync);
+
+    try {
+      // When
+      copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+      // Then
+      expect(calls).toEqual(["chmod", "write"]);
+    } finally {
+      chmodSpy.mockRestore();
+      writeSpy.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("assertApiConfigMatchesNetwork", () => {

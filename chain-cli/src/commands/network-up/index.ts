@@ -302,8 +302,13 @@ export function copyEnvFile(
   const envConfig = readFileSync(path.resolve(fabloRoot, "..", envConfigPath)).toString();
   chaincodeDirs.forEach((dir) => {
     const chaincodeEnvPath = path.resolve("./", dir, ".env");
+    // Tighten an existing destination before writing so its secret contents are never
+    // written under broader permissions the file may already carry. A newly created file
+    // gets envFileMode straight from writeFileSync, so it only needs the mode option.
+    if (fs.existsSync(chaincodeEnvPath)) {
+      fs.chmodSync(chaincodeEnvPath, envFileMode);
+    }
     writeFileSync(chaincodeEnvPath, envConfig, { mode: envFileMode });
-    fs.chmodSync(chaincodeEnvPath, envFileMode);
   });
 }
 
