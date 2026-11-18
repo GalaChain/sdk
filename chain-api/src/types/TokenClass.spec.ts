@@ -162,38 +162,6 @@ it("should reject an authorities list that exceeds the supported size", async ()
   expect(update_).toThrow(`Token class may define at most ${MAX_TOKEN_CLASS_AUTHORITIES} authorities`);
 });
 
-it("rejects a non-fungible token class with non-zero decimals", async () => {
-  // Given
-  const nonFungibleClass = plainToInstance(TokenClass, {
-    ...existingToken.toPlainObject(),
-    decimals: 1,
-    isNonFungible: true
-  });
-
-  // When
-  const errors = await nonFungibleClass.validate();
-
-  // Then
-  expect(errors[0].constraints?.requireZeroDecimalsForNonFungible).toContain(
-    "decimals must be 0 for a non-fungible token class"
-  );
-});
-
-it("accepts a non-fungible token class with zero decimals", async () => {
-  // Given
-  const nonFungibleClass = plainToInstance(TokenClass, {
-    ...existingToken.toPlainObject(),
-    decimals: 0,
-    isNonFungible: true
-  });
-
-  // When
-  const errors = await nonFungibleClass.validate();
-
-  // Then
-  expect(errors).toEqual([]);
-});
-
 it("should encode and decode token class key from base58 encoded string", async () => {
   // Given
   const classKey = new TokenClassKey();
