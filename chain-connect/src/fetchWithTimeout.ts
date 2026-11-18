@@ -22,25 +22,42 @@ const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
  * Rejects request URLs that would send signed payloads or registration data in
  * cleartext. https is always accepted; http is accepted only for loopback hosts,
  * so a local development server keeps working without opening up remote cleartext.
+ * When allowInsecureHttp is set, remote http is accepted too, for internal networks
+ * that terminate TLS elsewhere.
  */
-function requireSecureUrl(rawUrl: string): void {
+function requireSecureUrl(rawUrl: string, allowInsecureHttp = false): void {
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new Error(`Invalid request URL: ${rawUrl}`);
+    // In a browser, a relative URL (for example "/api/...") has no scheme of its
+    // own; resolve it against the page origin before the scheme check. Outside a
+    // browser there is no base, so a relative URL stays rejected.
+    const base = globalThis.location?.href;
+    if (base === undefined) {
+      throw new Error(`Invalid request URL: ${rawUrl}`);
+    }
+    try {
+      url = new URL(rawUrl, base);
+    } catch {
+      throw new Error(`Invalid request URL: ${rawUrl}`);
+    }
   }
 
   if (url.protocol === "https:") {
     return;
   }
 
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (url.protocol === "http:" && LOCAL_HTTP_HOSTS.has(host)) {
-    return;
+  if (url.protocol === "http:") {
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (allowInsecureHttp || LOCAL_HTTP_HOSTS.has(host)) {
+      return;
+    }
   }
 
-  throw new Error("Request URL must use https. http is allowed only for localhost.");
+  throw new Error(
+    "Request URL must use https. http is allowed only for localhost unless allowInsecureHttp is set."
+  );
 }
 
 export interface FetchWithTimeoutOptions {
@@ -50,6 +67,8 @@ export interface FetchWithTimeoutOptions {
   signal?: AbortSignal;
   /** Largest response body accepted, in bytes. Must be a positive, finite number; any other value is rejected and there is no unlimited mode. */
   maxResponseBytes?: number;
+  /** Accept remote http URLs, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere. */
+  allowInsecureHttp?: boolean;
 }
 
 function resolveTimeoutMs(value: number | undefined): number {
@@ -106,7 +125,7 @@ export async function fetchWithTimeout(
   init: RequestInit,
   options: FetchWithTimeoutOptions = {}
 ): Promise<FetchedResponse> {
-  requireSecureUrl(url);
+  requireSecureUrl(url, options.allowInsecureHttp);
 
   const timeoutMs = resolveTimeoutMs(options.timeoutMs);
   const maxBytes = resolveMaxResponseBytes(options.maxResponseBytes);

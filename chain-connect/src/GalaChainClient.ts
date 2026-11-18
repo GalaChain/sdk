@@ -55,6 +55,8 @@ export interface GalaChainProviderOptions {
   timeoutMs?: number;
   /** Largest gateway response body accepted, in bytes. Defaults to 10 MB. Must be a positive, finite number; any other value is rejected and there is no unlimited mode. */
   maxResponseBytes?: number;
+  /** Accept remote http gateway URLs, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere. */
+  allowInsecureHttp?: boolean;
   /**
    * EIP-712 domain name. Overrides network when set. chainId is left to the wallet.
    */
@@ -188,7 +190,12 @@ export abstract class GalaChainProvider {
           body: serialize(newPayload),
           headers: this.requestHeaders(headers)
         },
-        { timeoutMs: this.options?.timeoutMs, maxResponseBytes: this.options?.maxResponseBytes, signal }
+        {
+          timeoutMs: this.options?.timeoutMs,
+          maxResponseBytes: this.options?.maxResponseBytes,
+          allowInsecureHttp: this.options?.allowInsecureHttp,
+          signal
+        }
       ));
     } catch (error: unknown) {
       if (error instanceof FetchWithTimeoutError && error.response) {

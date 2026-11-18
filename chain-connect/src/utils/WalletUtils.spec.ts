@@ -51,6 +51,31 @@ describe("wallet registration", () => {
     );
   });
 
+  it("rejects a remote http registration URI by default", async () => {
+    // Given
+    fetchMock.mockResolvedValue(jsonResponse(200));
+
+    // When & Then
+    await expect(WalletUtils.registerWallet("http://gateway:8080/register", "0x02")).rejects.toThrow(
+      "Request URL must use https"
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows a remote http registration URI when allowInsecureHttp is set", async () => {
+    // Given
+    fetchMock.mockResolvedValue(jsonResponse(200));
+
+    // When
+    const result = await WalletUtils.registerWallet("http://gateway:8080/register", "0x02", {
+      allowInsecureHttp: true
+    });
+
+    // Then
+    expect(result).toBe("Wallet registered successfully");
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it("returns the wallet after a successful registration", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200));
     const created = {

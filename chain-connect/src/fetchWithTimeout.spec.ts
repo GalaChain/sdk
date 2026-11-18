@@ -370,7 +370,9 @@ describe("fetchWithTimeout", () => {
     const pending = fetchWithTimeout("http://example.test", { method: "POST" });
 
     // Then
-    await expect(pending).rejects.toThrow("Request URL must use https. http is allowed only for localhost.");
+    await expect(pending).rejects.toThrow(
+      "Request URL must use https. http is allowed only for localhost unless allowInsecureHttp is set."
+    );
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -389,5 +391,74 @@ describe("fetchWithTimeout", () => {
 
     // Then
     await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+  });
+
+  it("resolves a relative URL against the page origin in a browser", async () => {
+    // Given
+    const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "https://app.example/wallet" },
+      configurable: true
+    });
+    let requestedUrl: string | undefined;
+    global.fetch = jest.fn((url: string) => {
+      requestedUrl = url;
+      return Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response);
+    }) as unknown as typeof fetch;
+
+    // When
+    try {
+      const pending = fetchWithTimeout("/v1/Submit", { method: "POST" });
+
+      // Then
+      await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+      expect(requestedUrl).toBe("/v1/Submit");
+    } finally {
+      if (originalLocation) {
+        Object.defineProperty(globalThis, "location", originalLocation);
+      }
+    }
+  });
+
+  it("rejects a relative URL when no page origin is available", async () => {
+    // Given
+    const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", { value: undefined, configurable: true });
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    // When
+    try {
+      const pending = fetchWithTimeout("/v1/Submit", { method: "POST" });
+
+      // Then
+      await expect(pending).rejects.toThrow("Invalid request URL: /v1/Submit");
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      if (originalLocation) {
+        Object.defineProperty(globalThis, "location", originalLocation);
+      }
+    }
+  });
+
+  it("allows a remote http URL when allowInsecureHttp is set", async () => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://gateway:8080", { method: "POST" }, { allowInsecureHttp: true });
+
+    // Then
+    await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+    expect(global.fetch).toHaveBeenCalled();
   });
 });
