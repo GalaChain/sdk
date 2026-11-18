@@ -251,15 +251,21 @@ export function watchModeCommand(fabloRoot: string, chaincodeName: string): stri
 }
 
 // bin/run preloads a project .env before this command processes --envConfig and lists the keys
-// that preload added in GALACHAIN_CLI_PRELOADED_ENV_KEYS. Drop those here and layer the newly
-// selected file underneath the rest of the environment, so the watch child process picks up the
-// selected file's values instead of ones left over from whatever .env bin/run preloaded, while a
-// real shell export for the same key still takes precedence over the file.
+// that preload added in GALACHAIN_CLI_PRELOADED_ENV_KEYS. When --envConfig selects a file, drop
+// those keys here and layer the selected file underneath the rest of the environment, so the
+// watch child process picks up the selected file's values instead of ones left over from
+// whatever .env bin/run preloaded, while a real shell export for the same key still takes
+// precedence over the file. Without --envConfig there is no selected file to prefer, so keep the
+// inherited environment as-is, preloaded keys included.
 export function watchEnv(
   fabloRoot: string,
   envConfigPath: string | undefined,
   processEnv: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
+  if (!envConfigPath) {
+    return processEnv;
+  }
+
   const staleKeys = new Set(
     (processEnv.GALACHAIN_CLI_PRELOADED_ENV_KEYS ?? "").split(",").filter((key) => key.length > 0)
   );
@@ -268,10 +274,6 @@ export function watchEnv(
     if (!staleKeys.has(key)) {
       shellEnv[key] = value;
     }
-  }
-
-  if (!envConfigPath) {
-    return shellEnv;
   }
 
   const fileEnv = dotenv.parse(readFileSync(path.resolve(fabloRoot, "..", envConfigPath)));

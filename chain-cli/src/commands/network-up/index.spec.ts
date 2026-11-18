@@ -553,6 +553,25 @@ describe("watchEnv", () => {
 
     fs.rmSync(root, { recursive: true, force: true });
   });
+
+  it("keeps a preloaded key when no config file is selected", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    const processEnv = {
+      DEV_ADMIN_KEY: "preloaded-key",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "DEV_ADMIN_KEY"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, undefined, processEnv);
+
+    // Then
+    expect(env.DEV_ADMIN_KEY).toBe("preloaded-key");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 });
 
 describe("configtxProfileName", () => {
