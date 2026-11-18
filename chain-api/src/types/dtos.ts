@@ -605,6 +605,13 @@ export class GetObjectHistoryDto extends ChainCallDTO {
   @Min(1)
   @Max(GetObjectHistoryDto.MAX_LIMIT)
   public readonly limit?: number;
+
+  @JSONSchema({
+    description: "Page bookmark. If it is undefined, then the first page is returned."
+  })
+  @IsOptional()
+  @IsNotEmpty()
+  public readonly bookmark?: string;
 }
 
 /**

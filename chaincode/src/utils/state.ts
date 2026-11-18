@@ -58,6 +58,12 @@ export class NoObjectIdsError extends ValidationFailedError {
   }
 }
 
+export class InvalidObjectHistoryBookmarkError extends ValidationFailedError {
+  constructor(bookmark: string) {
+    super(`Invalid object history bookmark: ${bookmark}`, { bookmark });
+  }
+}
+
 export class InvalidResultsError extends DefaultError {
   constructor(messages: string[]) {
     super("Cannot get all results", { messages });
@@ -432,11 +438,29 @@ export async function getPlainObjectByKey(
   );
 }
 
+// Parses the position encoded in a page bookmark. The bookmark holds the number
+// of history entries that earlier pages already returned, so the reader can skip
+// them. getHistoryForKey has no paginated variant, so there is nothing else to
+// encode. An empty or missing bookmark starts at the first page.
+function parseObjectHistoryBookmark(bookmark: string | undefined): number {
+  if (bookmark === undefined || bookmark === "") {
+    return 0;
+  }
+
+  if (!/^\d+$/.test(bookmark) || !Number.isSafeInteger(Number(bookmark))) {
+    throw new InvalidObjectHistoryBookmarkError(bookmark);
+  }
+
+  return Number(bookmark);
+}
+
 export async function getObjectHistory(
   ctx: GalaChainContext,
   objectId: string,
-  limit: number
-): Promise<{ history: unknown[]; truncated: boolean }> {
+  limit: number,
+  bookmark?: string
+): Promise<{ results: unknown[]; nextPageBookmark: string }> {
+  const skip = parseObjectHistoryBookmark(bookmark);
   return withStateSpan(
     ctx,
     "state.getObjectHistory",
@@ -446,38 +470,41 @@ export async function getObjectHistory(
     },
     async (span) => {
       const iterator = await ctx.stub.getHistoryForKey(objectId);
-      const history: unknown[] = [];
-      let truncated = false;
+      const results: unknown[] = [];
+      let seen = 0;
       let res = await iterator.next();
 
-      while (!res.done) {
+      // Read at most one entry beyond the limit: the extra entry only tells us
+      // whether a further page exists and is dropped before returning.
+      while (!res.done && results.length <= limit) {
         if (res.value) {
-          const { isDelete, value, timestamp, txId } = res.value;
+          if (seen >= skip) {
+            const { isDelete, value, timestamp, txId } = res.value;
 
-          // `value` is a buffer, so we need to convert it to a string.
-          const stringValue = (value as unknown as Buffer).toString("utf8");
+            // `value` is a buffer, so we need to convert it to a string.
+            const stringValue = (value as unknown as Buffer).toString("utf8");
 
-          history.push({
-            isDelete,
-            timestamp,
-            txId,
-            value: stringValue
-          });
-
-          // Stop as soon as the limit is reached, so we don't keep iterating
-          // and materializing revisions that would be dropped anyway.
-          if (history.length >= limit) {
-            truncated = true;
-            break;
+            results.push({
+              isDelete,
+              timestamp,
+              txId,
+              value: stringValue
+            });
           }
+          seen += 1;
         }
         res = await iterator.next();
       }
       await iterator.close();
 
-      span?.setAttribute("gala.state.result_count", history.length);
-      span?.setAttribute("gala.state.truncated", truncated);
-      return { history, truncated };
+      let nextPageBookmark = "";
+      if (results.length > limit) {
+        results.pop();
+        nextPageBookmark = String(skip + limit);
+      }
+
+      span?.setAttribute("gala.state.result_count", results.length);
+      return { results, nextPageBookmark };
     }
   );
 }

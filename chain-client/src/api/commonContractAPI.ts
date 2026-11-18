@@ -19,7 +19,11 @@ export interface CommonContractAPI extends Record<string, unknown> {
   GetContractVersion(): Promise<GalaChainResponse<string>>;
   GetContractAPI(): Promise<GalaChainResponse<Record<string, unknown>>>;
   GetObjectByKey(key: string): Promise<GalaChainResponse<Record<string, unknown>>>;
-  GetObjectHistory(key: string, limit?: number): Promise<GalaChainResponse<Record<string, unknown>>>;
+  GetObjectHistory(
+    key: string,
+    limit?: number,
+    bookmark?: string
+  ): Promise<GalaChainResponse<Record<string, unknown>>>;
   DryRun(
     method: string,
     callerPublicKey: string,
@@ -50,10 +54,15 @@ export const commonContractAPI = (client: ChainClient): CommonContractAPI => ({
     >;
   },
 
-  async GetObjectHistory(key: string, limit?: number): Promise<GalaChainResponse<Record<string, unknown>>> {
-    return client.evaluateTransaction("GetObjectHistory", asDto({ objectId: key, limit })) as Promise<
-      GalaChainResponse<Record<string, unknown>>
-    >;
+  async GetObjectHistory(
+    key: string,
+    limit?: number,
+    bookmark?: string
+  ): Promise<GalaChainResponse<Record<string, unknown>>> {
+    return client.evaluateTransaction(
+      "GetObjectHistory",
+      asDto({ objectId: key, limit, bookmark })
+    ) as Promise<GalaChainResponse<Record<string, unknown>>>;
   },
 
   async DryRun(

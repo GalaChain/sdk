@@ -248,7 +248,7 @@ export abstract class GalaContract extends Contract {
     allowedOrgs: [curatorOrgMsp]
   })
   public GetObjectHistory(ctx: GalaChainContext, dto: GetObjectHistoryDto): Promise<Record<string, unknown>> {
-    return getObjectHistory(ctx, dto.objectId, dto.limit ?? GetObjectHistoryDto.DEFAULT_LIMIT);
+    return getObjectHistory(ctx, dto.objectId, dto.limit ?? GetObjectHistoryDto.DEFAULT_LIMIT, dto.bookmark);
   }
 
   @GalaTransaction({

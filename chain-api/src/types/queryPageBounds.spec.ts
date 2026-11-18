@@ -91,6 +91,14 @@ it("should reject an object history limit outside 1 to 10000", async () => {
   expect(omitted).toEqual([]);
 });
 
+it("should reject an empty object history bookmark and accept a non-empty one", async () => {
+  const empty = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", bookmark: "" }));
+  const provided = await validate(plainToInstance(GetObjectHistoryDto, { objectId: "key1", bookmark: "3" }));
+
+  expect(empty.map((error) => error.property)).toContain("bookmark");
+  expect(provided).toEqual([]);
+});
+
 it("should apply the DTO's own default limit when the limit is omitted", async () => {
   const dtoClasses = [
     FetchFeeAuthorizationsDto,

@@ -18,6 +18,7 @@ import { IsString } from "class-validator";
 import { GalaChainContext } from "../types";
 import { CachedKV, FabricIterable, fabricIterable } from "../types/FabricIterable";
 import {
+  InvalidObjectHistoryBookmarkError,
   getObjectByKey,
   getObjectHistory,
   getObjectsByPartialCompositeKey,
@@ -125,69 +126,74 @@ describe("getObjectsByPartialCompositeKey", () => {
   });
 });
 
-// Lazily yields `total` history revisions and records how many were pulled, so
-// a test can tell whether iteration stopped once the limit was reached.
-function countingHistoryIterator(
-  total: number,
-  counter: { consumed: number }
-): { next: () => Promise<IteratorResult<unknown>>; close: () => Promise<void> } {
-  const value = Buffer.from(JSON.stringify({ id: "x" }));
-  let index = 0;
-
-  return {
-    next: async () => {
-      if (index < total) {
-        index += 1;
-        counter.consumed += 1;
-        return {
-          value: { isDelete: false, value, timestamp: { seconds: 0, nanos: 0 }, txId: `tx${index}` },
-          done: false
-        };
-      }
-      return { value: undefined, done: true };
-    },
-    close: async () => undefined
-  };
-}
-
-function ctxReturningHistory(iterator: ReturnType<typeof countingHistoryIterator>): GalaChainContext {
+// Builds a ctx whose history reader opens a fresh iterator over `total`
+// revisions on each call, so a test can walk several pages. Each revision
+// carries a distinct txId, letting a test assert order and page boundaries.
+function ctxReturningHistory(total: number): GalaChainContext {
   const ctx = new GalaChainContext({});
   ctx.stub = {
-    getHistoryForKey: async () => iterator,
+    getHistoryForKey: async () => {
+      let index = 0;
+      return {
+        next: async () => {
+          if (index < total) {
+            index += 1;
+            const value = Buffer.from(JSON.stringify({ n: index }));
+            return {
+              value: { isDelete: false, value, timestamp: { seconds: index, nanos: 0 }, txId: `tx${index}` },
+              done: false
+            };
+          }
+          return { value: undefined, done: true };
+        },
+        close: async () => undefined
+      };
+    },
     setActiveOtelSpan: () => undefined
   } as unknown as GalaChainContext["stub"];
   return ctx;
 }
 
 describe("getObjectHistory", () => {
-  it("should stop iterating once the limit is reached", async () => {
+  it("should page through the whole history following the bookmark", async () => {
     // Given
-    const counter = { consumed: 0 };
-    const iterator = countingHistoryIterator(10, counter);
-    const ctx = ctxReturningHistory(iterator);
+    const ctx = ctxReturningHistory(7);
+
+    // When
+    const page1 = await getObjectHistory(ctx, "some-key", 3);
+    const page2 = await getObjectHistory(ctx, "some-key", 3, page1.nextPageBookmark);
+    const page3 = await getObjectHistory(ctx, "some-key", 3, page2.nextPageBookmark);
+
+    // Then
+    const txIds = (page: { results: unknown[] }) => page.results.map((r) => (r as { txId: string }).txId);
+    expect(txIds(page1)).toEqual(["tx1", "tx2", "tx3"]);
+    expect(page1.nextPageBookmark).toBe("3");
+    expect(txIds(page2)).toEqual(["tx4", "tx5", "tx6"]);
+    expect(page2.nextPageBookmark).toBe("6");
+    expect(txIds(page3)).toEqual(["tx7"]);
+    expect(page3.nextPageBookmark).toBe("");
+  });
+
+  it("should return an empty bookmark when the history length equals the limit", async () => {
+    // Given
+    const ctx = ctxReturningHistory(3);
 
     // When
     const result = await getObjectHistory(ctx, "some-key", 3);
 
     // Then
-    expect(result.history).toHaveLength(3);
-    expect(result.truncated).toBe(true);
-    expect(counter.consumed).toBe(3);
+    expect(result.results).toHaveLength(3);
+    expect(result.nextPageBookmark).toBe("");
   });
 
-  it("should return all results and report no truncation when under the limit", async () => {
+  it("should reject a malformed bookmark", async () => {
     // Given
-    const counter = { consumed: 0 };
-    const iterator = countingHistoryIterator(3, counter);
-    const ctx = ctxReturningHistory(iterator);
+    const ctx = ctxReturningHistory(3);
 
-    // When
-    const result = await getObjectHistory(ctx, "some-key", 10);
-
-    // Then
-    expect(result.history).toHaveLength(3);
-    expect(result.truncated).toBe(false);
-    expect(counter.consumed).toBe(3);
+    // When & Then
+    await expect(getObjectHistory(ctx, "some-key", 3, "not-a-number")).rejects.toThrow(
+      InvalidObjectHistoryBookmarkError
+    );
   });
 });
 
