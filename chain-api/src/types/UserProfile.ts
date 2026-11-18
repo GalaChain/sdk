@@ -43,10 +43,12 @@ function IsEthAddress() {
       propertyName,
       validator: {
         validate(value: unknown) {
-          return typeof value === "string" && signatures.isChecksumedEthAddress(value);
+          return (
+            typeof value === "string" && !value.startsWith("0x") && signatures.isChecksumedEthAddress(value)
+          );
         },
         defaultMessage(args: ValidationArguments) {
-          return `${args.property} must be a checksummed Ethereum address but is ${args.value}`;
+          return `${args.property} must be a checksummed Ethereum address without a 0x prefix but is ${args.value}`;
         }
       }
     });

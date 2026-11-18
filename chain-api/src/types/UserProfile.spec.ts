@@ -48,6 +48,14 @@ describe("UserProfile ethAddress", () => {
     await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).rejects.toThrow();
   });
 
+  it("should reject a checksummed Ethereum address with a 0x prefix", async () => {
+    // Given
+    const plain = { alias: "client|123", ethAddress: `0x${validEthAddress}` };
+
+    // When & Then
+    await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).rejects.toThrow();
+  });
+
   it("should reject a value that is not a valid Ethereum address at all", async () => {
     // Given
     const plain = { alias: "client|123", ethAddress: "not-an-eth-address" };
