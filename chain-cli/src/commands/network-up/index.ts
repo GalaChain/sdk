@@ -547,6 +547,13 @@ function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; patt
     if (negate && negatedPatternMatchesInsideRoot(pattern, relativeRoot)) {
       return false;
     }
+    if (negate && patternMatchesRootOrAbove(pattern, relativeRoot)) {
+      // A negated glob such as "!*" or "!test-*" re-includes the whole root subtree by matching the
+      // root directory itself or an ancestor of it, even though it names no literal path. Toggle the
+      // ignore state so a later exclude can still re-protect the root, matching the literal case below.
+      ignored = false;
+      continue;
+    }
     if (pattern === relativeRoot || relativeRoot.startsWith(`${pattern}/`)) {
       ignored = !negate;
     }
@@ -576,6 +583,30 @@ function negatedPatternMatchesInsideRoot(pattern: string, relativeRoot: string):
   };
 
   return canMatchInside(0, 0);
+}
+
+// A "!" rule can also re-include the whole root subtree by matching the root directory itself or an
+// ancestor of it — including through a glob such as "!*" or "!test-*" that names no literal path.
+// Returns true when the pattern matches the root exactly or an ancestor directory (so the entire
+// subtree is re-included), as opposed to a descendant strictly inside it.
+function patternMatchesRootOrAbove(pattern: string, relativeRoot: string): boolean {
+  const patternSegments = pattern.split("/");
+  const rootSegments = relativeRoot.split("/");
+
+  const matches = (p: number, r: number): boolean => {
+    if (p === patternSegments.length) {
+      return r > 0; // consumed a non-empty prefix of the root: the root itself or an ancestor of it
+    }
+    if (r === rootSegments.length) {
+      return false; // whole root consumed but pattern continues, so it reaches a descendant instead
+    }
+    if (patternSegments[p] === "**") {
+      return matches(p + 1, r) || matches(p, r + 1);
+    }
+    return matchesSegment(patternSegments[p], rootSegments[r]) && matches(p + 1, r + 1);
+  };
+
+  return matches(0, 0);
 }
 
 // Matches a single path segment against one .dockerignore glob segment ("*", "?" and "[...]").

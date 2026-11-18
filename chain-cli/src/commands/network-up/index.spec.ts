@@ -191,6 +191,27 @@ describe("network path checks", () => {
     fs.rmSync(project, { recursive: true, force: true });
   });
 
+  it('rejects a network directory when a later "!" glob re-includes the root itself', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-*\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
   it('allows a "!" glob that cannot match inside the network root', () => {
     // Given
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
