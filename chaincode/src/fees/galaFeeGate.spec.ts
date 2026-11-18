@@ -1118,6 +1118,7 @@ describe("feeGate", () => {
 
     // Then
     expect(result.feeAmount.isLessThanOrEqualTo(definition.maxQuantity)).toBe(true);
+    expect(result.feeAmount.decimalPlaces() ?? 0).toBeLessThanOrEqual(FeeCodeDefinition.DECIMAL_PRECISION);
   });
 
   it("caps a non-finite fee at maxQuantity", () => {

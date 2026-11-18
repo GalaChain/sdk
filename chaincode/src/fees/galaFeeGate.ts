@@ -312,7 +312,13 @@ function calculateFeeAmountBasedOnAccelerationRateType(
     break;
   }
 
-  const positiveCap = maxQuantity?.isFinite() && maxQuantity.isGreaterThan(0) ? maxQuantity : undefined;
+  // Quantize the cap down to the supported fee precision. A cap configured with finer
+  // precision would otherwise become the payable amount when it clamps the fee, leaving a
+  // value that carries more decimals than the fee token supports and is rejected later.
+  const positiveCap =
+    maxQuantity?.isFinite() && maxQuantity.isGreaterThan(0)
+      ? maxQuantity.decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION, BigNumber.ROUND_DOWN)
+      : undefined;
 
   if (!feeAmount.isFinite()) {
     if (positiveCap === undefined) {
