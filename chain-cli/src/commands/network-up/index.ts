@@ -531,18 +531,68 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
 }
 
 // Walks the .dockerignore rules in file order, since a later "!" rule can undo an earlier exclusion
-// of the same path, or re-include a descendant of it. The latter case leaves part of the subtree
-// unprotected even though its ignore state can't be fully resolved here, so it is treated as not ignored.
+// of the same path, or re-include a descendant of it. A descendant re-inclusion leaves part of the
+// subtree unprotected even though its ignore state can't be fully resolved here, so it is treated as
+// not ignored.
 function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; pattern: string }[]): boolean {
   let ignored = false;
   for (const { negate, pattern } of rules) {
+    if (negate && negatedPatternMatchesInsideRoot(pattern, relativeRoot)) {
+      return false;
+    }
     if (pattern === relativeRoot || relativeRoot.startsWith(`${pattern}/`)) {
       ignored = !negate;
-    } else if (negate && pattern.startsWith(`${relativeRoot}/`)) {
-      return false;
     }
   }
   return ignored;
+}
+
+// A "!" rule can re-include part of the excluded subtree without naming the root path. Besides a
+// literal descendant such as "!test-network/keep", a glob such as "!**/*.pem" also re-includes files
+// under the network root, so the layout is rejected whenever a negated pattern can match any path
+// inside the root. Supports the "*", "?", "[...]" and "**" wildcards docker honours in these files.
+function negatedPatternMatchesInsideRoot(pattern: string, relativeRoot: string): boolean {
+  const patternSegments = pattern.split("/");
+  const rootSegments = relativeRoot.split("/");
+
+  const canMatchInside = (p: number, r: number): boolean => {
+    if (r === rootSegments.length) {
+      return p < patternSegments.length; // whole root matched; a remaining segment reaches a descendant
+    }
+    if (p === patternSegments.length) {
+      return false; // pattern ran out before covering the whole root
+    }
+    if (patternSegments[p] === "**") {
+      return canMatchInside(p + 1, r) || canMatchInside(p, r + 1);
+    }
+    return matchesSegment(patternSegments[p], rootSegments[r]) && canMatchInside(p + 1, r + 1);
+  };
+
+  return canMatchInside(0, 0);
+}
+
+// Matches a single path segment against one .dockerignore glob segment ("*", "?" and "[...]").
+function matchesSegment(patternSegment: string, value: string): boolean {
+  let regex = "^";
+  for (let i = 0; i < patternSegment.length; i++) {
+    const ch = patternSegment[i];
+    if (ch === "*") {
+      regex += "[^/]*";
+    } else if (ch === "?") {
+      regex += "[^/]";
+    } else if (ch === "[") {
+      let charClass = "[";
+      i += 1;
+      while (i < patternSegment.length && patternSegment[i] !== "]") {
+        charClass += patternSegment[i];
+        i += 1;
+      }
+      regex += `${charClass}]`;
+    } else {
+      regex += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(`${regex}$`).test(value);
 }
 
 function isEqualOrInside(directory: string, candidate: string): boolean {
