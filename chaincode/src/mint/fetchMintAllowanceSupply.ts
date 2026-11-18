@@ -103,13 +103,28 @@ export async function fetchMintAllowanceSupply(
   const oldestCreated: number | undefined =
     previousRequests.length > 0 ? previousRequests[0].created : undefined;
 
+  const tiedGrants = previousRequests.filter((entry) => entry.created === oldestCreated);
+
   let startingKnownMintAllowancesCount: BigNumber = new BigNumber("0");
 
-  for (const entry of previousRequests) {
-    if (
-      entry.created === oldestCreated &&
-      entry.totalKnownMintAllowancesCount.isGreaterThan(startingKnownMintAllowancesCount)
-    ) {
+  for (const entry of tiedGrants) {
+    if (!entry.totalKnownMintAllowancesCount.isGreaterThan(startingKnownMintAllowancesCount)) {
+      continue;
+    }
+
+    // A tied grant whose recorded baseline equals another tied grant's baseline plus that
+    // grant's quantity already counted the sibling. Using it as the baseline and then adding
+    // every quantity below would count that sibling twice, so skip it and keep the widest
+    // baseline that does not re-count a sibling.
+    const alreadyCountsSibling = tiedGrants.some(
+      (sibling) =>
+        sibling !== entry &&
+        entry.totalKnownMintAllowancesCount.isEqualTo(
+          sibling.totalKnownMintAllowancesCount.plus(sibling.quantity)
+        )
+    );
+
+    if (!alreadyCountsSibling) {
       startingKnownMintAllowancesCount = entry.totalKnownMintAllowancesCount;
     }
   }

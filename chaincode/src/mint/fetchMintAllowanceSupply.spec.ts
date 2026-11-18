@@ -164,6 +164,35 @@ describe("fetchMintAllowanceSupply", () => {
     expect(supply.isEqualTo("105")).toBe(true);
   });
 
+  it("does not count a tied grant twice when a sibling baseline already includes it", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+    const firstGrant = await allowanceRequest(ctx, tokenClass, {
+      id: "first-grant",
+      ageMs: 1,
+      grantedTo: "client|userA",
+      baseline: "100",
+      quantity: "10"
+    });
+    const laterGrant = await allowanceRequest(ctx, tokenClass, {
+      id: "later-grant",
+      ageMs: 1,
+      grantedTo: "client|userB",
+      baseline: "110",
+      quantity: "5"
+    });
+
+    testFixture.savedRangeState([firstGrant, laterGrant]);
+
+    // When
+    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
+
+    // Then
+    expect(supply.isEqualTo("115")).toBe(true);
+  });
+
   it("does not add a newer baseline on top of an older grant inside the window", async () => {
     const tokenClass = currency.tokenClass();
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
