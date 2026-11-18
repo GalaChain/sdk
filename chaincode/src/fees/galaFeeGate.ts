@@ -236,6 +236,7 @@ function calculateFeeAmountBasedOnAccelerationRateType(
   let feeAmount = new BigNumber("0");
   let maxQuantity: BigNumber | undefined;
   let selectedDefinition: FeeCodeDefinition | undefined;
+  let skippedCustomTier: FeeCodeDefinition | undefined;
 
   for (let i = feeCodeDefinitions.length - 1; i >= 0; i--) {
     if (cumulativeUses.isLessThan(feeCodeDefinitions[i].feeThresholdUses)) {
@@ -289,15 +290,13 @@ function calculateFeeAmountBasedOnAccelerationRateType(
         break;
       }
       case FeeAccelerationRateType.Custom:
-        if (!allowCustomAccelerationRateType) {
-          throw new ValidationFailedError(
-            `FeeCodeDefinition for feeCode ${billableCode.feeCode} at threshold ` +
-              `${billableCode.feeThresholdUses.toFixed()} uses Custom fee acceleration, which this ` +
-              `fee gate does not calculate. Custom fee acceleration requires a gate implementation ` +
-              `that calculates it directly.`
-          );
+        // Expect Custom FeeCodeDefinition rate accelerations to be calculated elsewhere. Keep
+        // falling through to a lower non-Custom tier as before; only remember the first Custom
+        // tier reached so that, if no such lower tier applies, the generic gate rejects the
+        // Custom-only schedule instead of silently charging zero.
+        if (!allowCustomAccelerationRateType && skippedCustomTier === undefined) {
+          skippedCustomTier = billableCode;
         }
-        // Expect Custom FeeCodeDefintions rate accelerations to be calculated elsewhere
         continue;
       default:
         //feeAmount = feeAmount.plus(billableCode.baseQuantity);
@@ -310,6 +309,15 @@ function calculateFeeAmountBasedOnAccelerationRateType(
     maxQuantity = billableCode.maxQuantity;
     selectedDefinition = billableCode;
     break;
+  }
+
+  if (selectedDefinition === undefined && skippedCustomTier !== undefined) {
+    throw new ValidationFailedError(
+      `FeeCodeDefinition for feeCode ${skippedCustomTier.feeCode} at threshold ` +
+        `${skippedCustomTier.feeThresholdUses.toFixed()} uses Custom fee acceleration, which this ` +
+        `fee gate does not calculate, and no lower tier applies. Custom fee acceleration requires a ` +
+        `gate implementation that calculates it directly.`
+    );
   }
 
   // Quantize the cap down to the supported fee precision. A cap configured with finer

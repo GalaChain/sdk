@@ -1310,6 +1310,41 @@ describe("feeGate", () => {
     );
   });
 
+  it("falls back to a lower non-Custom tier on the generic gate", () => {
+    // Given
+    const additiveDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("1")
+    });
+    const customDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Custom,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("10"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([additiveDefinition, customDefinition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(12)).toBe(true);
+    expect(result.selectedDefinition).toEqual(additiveDefinition);
+  });
+
   it("allows a Custom tier to be skipped when the caller opts in", () => {
     // Given
     const customDefinition = plainToInstance(FeeCodeDefinition, {
