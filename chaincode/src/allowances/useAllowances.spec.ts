@@ -90,8 +90,9 @@ describe("useAllowances", () => {
     expect(finite.usesSpent).toEqual(new BigNumber("0"));
   });
 
-  it("offsets the recorded claim sequence by priorClaims carried from a replaced allowance", async () => {
-    // Given - an allowance that replaced an earlier, now-exhausted one at the same key
+  it("continues the recorded claim sequence from the kept spent use counter", async () => {
+    // Given - an allowance that a new grant merged into an earlier, now-exhausted one at the same
+    // key, so its spent use counter was kept rather than reset
     const { ctx, getWrites } = fixture(GalaChainTokenContract).registeredUsers(
       users.testUser1,
       users.tokenHolder
@@ -104,9 +105,8 @@ describe("useAllowances", () => {
       allowanceType: AllowanceType.Lock,
       quantity: new BigNumber("100"),
       quantitySpent: new BigNumber("0"),
-      uses: new BigNumber("1"),
-      usesSpent: new BigNumber("0"),
-      priorClaims: new BigNumber("5")
+      uses: new BigNumber("6"),
+      usesSpent: new BigNumber("5")
     });
 
     // When

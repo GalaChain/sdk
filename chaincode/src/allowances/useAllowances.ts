@@ -129,9 +129,7 @@ export async function useAllowances(
     newClaim.action = tokenAllowance.allowanceType;
     newClaim.quantity = quantityToRemove;
     newClaim.allowanceCreated = tokenAllowance.created;
-    // 1-based claim sequence, offset by claims already recorded by an allowance this one replaced
-    // at the same key, so the sequence keeps counting up instead of repeating an earlier claim's key.
-    newClaim.claimSequence = (tokenAllowance.priorClaims ?? new BigNumber(0)).plus(tokenAllowance.usesSpent);
+    newClaim.claimSequence = tokenAllowance.usesSpent; // 1-based claim sequence
     newClaim.created = ctx.txUnixTime;
 
     await putChainObject(ctx, newClaim);

@@ -405,18 +405,19 @@ async function putAllowancesOnChain(
       await preventDuplicateAllowance(ctx, newAllowance);
     }
 
-    // Allowances granted in one transaction share the same created time, so a repeated grant would overwrite
-    // an allowance that has not been used yet.
-    await preventAllowanceOverwrite(ctx, newAllowance);
+    // Allowances granted in one transaction share the same created time, so a repeated grant lands
+    // on the same key. A still-useable allowance there is rejected; an exhausted or expired one is
+    // merged into instead of overwritten, so earlier claim records at that key are kept.
+    const allowanceToPut = await resolveAllowanceOverwrite(ctx, newAllowance);
 
-    await putChainObject(ctx, newAllowance);
+    await putChainObject(ctx, allowanceToPut);
     // todo: this code appears to be writing an un-modified tokenClass on every mint allowance grant...?
     // I don't see code that increments the totalSupply, totalMintAllowanceSupply, etc.
     // can it just be removed as we migrate to TokenMintAllowanceRequest for knownMintAllowanceRequest totals?
     // if (allowanceType === AllowanceType.Mint) {
     //   await putChainObject(ctx, tokenClass);
     // }
-    returnArray.push(newAllowance);
+    returnArray.push(allowanceToPut);
   }
 
   return returnArray;
@@ -681,7 +682,10 @@ export async function grantAllowance(
   }
 }
 
-async function preventAllowanceOverwrite(ctx: GalaChainContext, tokenAllowance: TokenAllowance) {
+async function resolveAllowanceOverwrite(
+  ctx: GalaChainContext,
+  tokenAllowance: TokenAllowance
+): Promise<TokenAllowance> {
   const key = tokenAllowance.getCompositeKey();
   const existing = await getObjectByKey(ctx, TokenAllowance, key).catch((e) => {
     if (e instanceof ObjectNotFoundError) {
@@ -691,19 +695,23 @@ async function preventAllowanceOverwrite(ctx: GalaChainContext, tokenAllowance: 
   });
 
   if (existing === undefined) {
-    return;
+    return tokenAllowance;
   }
 
   if (allowanceIsUseable(ctx, existing)) {
     throw new DuplicateAllowanceError(key, instanceToPlain(tokenAllowance));
   }
 
-  // The allowance being replaced already recorded claims under this same key. Carry its total
-  // forward so the replacement's claims keep a non-repeating sequence instead of restarting at
-  // 1 and overwriting the earlier claim records.
-  tokenAllowance.priorClaims = (existing.priorClaims ?? new BigNumber(0)).plus(
-    existing.usesSpent ?? new BigNumber(0)
-  );
+  // The existing allowance at this key is exhausted or expired. Merge the new grant into it,
+  // like mint allowance requests merge, instead of replacing it: add the granted quantity and
+  // uses and adopt the new expiry, keeping quantitySpent and usesSpent. Because the spent use
+  // counter is kept, the next claim continues at usesSpent + 1 and does not reuse an earlier
+  // TokenClaim key recorded under this same allowance key.
+  existing.quantity = existing.quantity.plus(tokenAllowance.quantity);
+  existing.uses = existing.uses.plus(tokenAllowance.uses);
+  existing.expires = tokenAllowance.expires;
+
+  return existing;
 }
 
 export async function preventDuplicateAllowance(
