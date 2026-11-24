@@ -17,9 +17,9 @@ import { ValidationError, validate } from "class-validator";
 import "reflect-metadata";
 
 import {
+  ChainKeyMetadata,
   ValidationFailedError,
   deserialize,
-  getChainKeys,
   serialize,
   stripUnknownProperties
 } from "../utils";
@@ -78,14 +78,17 @@ export abstract class RangedChainObject {
       throw new InvalidRangedKeyError(`getCompositeKey failed because of no INDEX_KEY on ${serialize(this)}`);
     }
 
-    const fields = getChainKeys(Object.getPrototypeOf(this));
+    const target = Object.getPrototypeOf(this);
+    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
 
     const plain = instanceToPlain(this);
-    const keyParts = fields.map((field) => {
-      const key = field.key.toString();
-      const value = typeof this[key]?.toStringKey === "function" ? this[key]?.toStringKey() : plain[key];
-      return field.nestedCompositeKey ? NestedCompositeKeyPart.from(String(value)) : value;
-    });
+    const keyParts = fields
+      .sort((a, b) => a.position - b.position)
+      .map((field) => {
+        const key = field.key.toString();
+        const value = typeof this[key]?.toStringKey === "function" ? this[key]?.toStringKey() : plain[key];
+        return field.nestedCompositeKey ? NestedCompositeKeyPart.from(String(value)) : value;
+      });
 
     return RangedChainObject.getRangedKeyFromParts(classIndexKey, keyParts);
   }

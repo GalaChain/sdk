@@ -40,6 +40,24 @@ export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
       throw new ValidationFailedError(`@ChainKey cannot be applied to symbol-keyed property ${String(key)}`);
     }
 
+    // Keys must never silently change, so a class that declares @ChainKey fields
+    // may not also inherit @ChainKey fields from a parent class. Key building
+    // reads only the fields declared on the object's own class; inherited key
+    // fields are deliberately not merged in, because merging them would let a
+    // later edit to a parent class alter the storage key of already-persisted
+    // objects. ChainObject and RangedChainObject declare no key fields, so
+    // extending them (or any other class without @ChainKey fields) is allowed.
+    let parent = Object.getPrototypeOf(target);
+    while (parent !== null && parent !== Object.prototype) {
+      if (Reflect.getOwnMetadata("galachain:chainkey", parent) !== undefined) {
+        throw new ValidationFailedError(
+          `@ChainKey on ${String(key)} cannot be combined with @ChainKey fields ` +
+            `inherited from a parent class; declare all key fields on a single class`
+        );
+      }
+      parent = Object.getPrototypeOf(parent);
+    }
+
     const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
 
     const existingField = fields.find((field) => field.position === chainKeyConfig.position);
@@ -54,46 +72,4 @@ export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
     fields.push({ key, ...chainKeyConfig });
     Reflect.defineMetadata("galachain:chainkey", fields, target);
   };
-}
-
-/**
- * Resolves the @ChainKey fields that identify an object, walking the whole
- * prototype chain so that keys declared on parent classes are kept for
- * subclass instances. A subclass declaration overrides an inherited one for
- * the same property. The result is sorted by position; two different
- * properties claiming the same position are rejected.
- *
- * @param prototype the instance prototype to resolve keys from, e.g. the value
- *   returned by `Object.getPrototypeOf(instance)`
- */
-export function getChainKeys(prototype: object | null): ChainKeyMetadata[] {
-  const byKey = new Map<string, ChainKeyMetadata>();
-
-  // Walk from the most-derived prototype up to the base; the first declaration
-  // seen for a property wins, so a subclass overrides its parent.
-  let proto = prototype;
-  while (proto && proto !== Object.prototype) {
-    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", proto) || [];
-    for (const field of fields) {
-      const name = String(field.key);
-      if (!byKey.has(name)) {
-        byKey.set(name, field);
-      }
-    }
-    proto = Object.getPrototypeOf(proto);
-  }
-
-  const byPosition = new Map<number, ChainKeyMetadata>();
-  for (const field of byKey.values()) {
-    const existing = byPosition.get(field.position);
-    if (existing !== undefined && existing.key !== field.key) {
-      throw new ValidationFailedError(
-        `@ChainKey position ${field.position} is declared by both ` +
-          `${String(existing.key)} and ${String(field.key)}`
-      );
-    }
-    byPosition.set(field.position, field);
-  }
-
-  return Array.from(byKey.values()).sort((a, b) => a.position - b.position);
 }

@@ -34,39 +34,28 @@ class TestRangedClass extends RangedChainObject {
   }
 }
 
-class BaseRangedClass extends RangedChainObject {
-  static INDEX_KEY = "base-ranged";
-
-  @ChainKey({ position: 0 })
-  collection: string;
-
-  constructor(collection: string) {
-    super();
-    this.collection = collection;
-  }
-}
-
-class SubRangedClass extends BaseRangedClass {
-  static INDEX_KEY = "sub-ranged";
-
-  @ChainKey({ position: 1 })
-  category: string;
-
-  constructor(collection: string, category: string) {
-    super(collection);
-    this.category = category;
-  }
-}
-
-it("should include inherited chain keys in a ranged key", () => {
+it("rejects a ranged subclass that adds its own chain key on top of inherited keys", () => {
   // Given
-  const obj = new SubRangedClass("coll", "cat");
+  class BaseRangedClass extends RangedChainObject {
+    static INDEX_KEY = "base-ranged";
+
+    @ChainKey({ position: 0 })
+    collection: string;
+  }
 
   // When
-  const key = obj.getRangedKey();
+  const declare = () => {
+    class SubRangedClass extends BaseRangedClass {
+      static INDEX_KEY = "sub-ranged";
+
+      @ChainKey({ position: 1 })
+      category: string;
+    }
+    return SubRangedClass;
+  };
 
   // Then
-  expect(key).toEqual(["sub-ranged", "coll", "cat"].join("\u0000"));
+  expect(declare).toThrow(/inherited from a parent class/);
 });
 
 it("should drop undeclared fields when deserializing a ranged chain object", () => {

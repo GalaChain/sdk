@@ -54,85 +54,30 @@ class TestClassWithConstructorField extends ChainObject {
   }
 }
 
-class BaseKeyedClass extends ChainObject {
-  static INDEX_KEY = "base-keyed";
-
-  @ChainKey({ position: 0 })
-  @IsString()
-  collection: string;
-
-  @ChainKey({ position: 1 })
-  @IsString()
-  category: string;
-
-  constructor(collection: string, category: string) {
-    super();
-    this.collection = collection;
-    this.category = category;
-  }
-}
-
-class SubclassWithoutOwnKeys extends BaseKeyedClass {
-  static INDEX_KEY = "sub-no-keys";
-}
-
-class SubclassWithExtraKey extends BaseKeyedClass {
-  static INDEX_KEY = "sub-extra-key";
-
-  @ChainKey({ position: 2 })
-  @IsString()
-  additionalKey: string;
-
-  constructor(collection: string, category: string, additionalKey: string) {
-    super(collection, category);
-    this.additionalKey = additionalKey;
-  }
-}
-
-class ConflictingPositionClass extends BaseKeyedClass {
-  static INDEX_KEY = "conflicting";
-
-  @ChainKey({ position: 1 })
-  @IsString()
-  other: string;
-
-  constructor(collection: string, category: string, other: string) {
-    super(collection, category);
-    this.other = other;
-  }
-}
-
-it("should include inherited chain keys for a subclass without its own keys", () => {
+it("rejects a subclass that adds its own chain key on top of inherited keys", () => {
   // Given
-  const a = new SubclassWithoutOwnKeys("coll", "cat1");
-  const b = new SubclassWithoutOwnKeys("coll", "cat2");
+  class BaseKeyedClass extends ChainObject {
+    static INDEX_KEY = "base-keyed";
+
+    @ChainKey({ position: 0 })
+    @IsString()
+    collection: string;
+  }
 
   // When
-  const keyA = a.getCompositeKey();
-  const keyB = b.getCompositeKey();
+  const declare = () => {
+    class SubclassWithExtraKey extends BaseKeyedClass {
+      static INDEX_KEY = "sub-extra-key";
+
+      @ChainKey({ position: 1 })
+      @IsString()
+      additionalKey: string;
+    }
+    return SubclassWithExtraKey;
+  };
 
   // Then
-  expect(keyA).toEqual(["", "sub-no-keys", "coll", "cat1", ""].join("\u0000"));
-  expect(keyA).not.toEqual(keyB);
-});
-
-it("should combine inherited and locally declared chain keys", () => {
-  // Given
-  const obj = new SubclassWithExtraKey("coll", "cat", "extra");
-
-  // When
-  const key = obj.getCompositeKey();
-
-  // Then
-  expect(key).toEqual(["", "sub-extra-key", "coll", "cat", "extra", ""].join("\u0000"));
-});
-
-it("rejects a subclass that reuses an inherited chain key position", () => {
-  // Given
-  const obj = new ConflictingPositionClass("coll", "cat", "other");
-
-  // When & Then
-  expect(() => obj.getCompositeKey()).toThrow(/position 1/);
+  expect(declare).toThrow(/inherited from a parent class/);
 });
 
 it("should drop undeclared fields when deserializing a chain object", () => {

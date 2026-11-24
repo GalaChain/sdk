@@ -59,6 +59,45 @@ it("rejects a chain key declared on a symbol-keyed property", () => {
   expect(declare).toThrow(/cannot be applied to symbol-keyed property/);
 });
 
+it("rejects a subclass that declares its own chain key while inheriting chain keys", () => {
+  // Given
+  class Parent {
+    @ChainKey({ position: 0 })
+    collection: string;
+  }
+
+  // When
+  const declare = () => {
+    class Child extends Parent {
+      @ChainKey({ position: 1 })
+      category: string;
+    }
+    return Child;
+  };
+
+  // Then
+  expect(declare).toThrow(/inherited from a parent class/);
+});
+
+it("allows a subclass of a class without chain keys to declare its own", () => {
+  // Given
+  class Parent {
+    name: string;
+  }
+
+  // When
+  const declare = () => {
+    class Child extends Parent {
+      @ChainKey({ position: 0 })
+      collection: string;
+    }
+    return Child;
+  };
+
+  // Then
+  expect(declare).not.toThrow();
+});
+
 it("keeps distinct positions on sibling fields", () => {
   // Given / When
   const declare = () => {
