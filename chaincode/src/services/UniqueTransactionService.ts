@@ -14,6 +14,7 @@
  */
 import { ChainError, ChainObject, ErrorCode } from "@gala-chain/api";
 
+import { getCaIdentityAlias } from "../contracts/getCaIdentityAlias";
 import { GalaChainContext, GalaChainStub } from "../types";
 import { getObjectByKey, putChainObject } from "../utils/state";
 import { CallerUniqueTransaction, UniqueTransaction } from "./UniqueTransaction";
@@ -53,6 +54,33 @@ export class UniqueTransactionService {
   private static replayAlias(ctx: GalaChainContext): string | undefined {
     try {
       return ctx.callingUser;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Records written by a certificate caller before this version were scoped by
+  // the parsed CA-identity alias instead of the canonical Fabric identity. Read
+  // that old scope too, but only on the same certificate fallback path, so a key
+  // consumed before the upgrade cannot be replayed after it. Skipped when an
+  // address or application alias is known (their scope did not change), and when
+  // the certificate subject does not parse, since no record could have been
+  // written under a scope the parser rejects.
+  private static replayLegacyCaIdentityScope(ctx: GalaChainContext): string | undefined {
+    try {
+      ctx.callingUserAddress;
+      return undefined;
+    } catch {
+      // No address: the scope was not the address before this version.
+    }
+    try {
+      ctx.callingUser;
+      return undefined;
+    } catch {
+      // Certificate caller: the scope changed from the parsed alias.
+    }
+    try {
+      return getCaIdentityAlias(ctx);
     } catch {
       return undefined;
     }
@@ -131,6 +159,13 @@ export class UniqueTransactionService {
     const alias = UniqueTransactionService.replayAlias(ctx);
     if (alias !== undefined && alias !== caller) {
       await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [alias, uniqueKey]);
+    }
+    // A certificate caller's scope changed from the parsed CA-identity alias to
+    // the canonical Fabric identity in this version; records written before used
+    // the old scope, so reject a key already consumed there.
+    const legacyScope = UniqueTransactionService.replayLegacyCaIdentityScope(ctx);
+    if (legacyScope !== undefined && legacyScope !== caller && legacyScope !== alias) {
+      await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [legacyScope, uniqueKey]);
     }
     // A key consumed before caller scope still lives under the old single-part record.
     await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);

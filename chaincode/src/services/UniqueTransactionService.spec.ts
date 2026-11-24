@@ -172,6 +172,33 @@ describe("UniqueTransactionService", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("rejects a key a certificate caller consumed under the old parsed-alias scope", async () => {
+    // Given a key consumed before this version under the parsed CA-identity
+    // alias scope of a certificate caller with no address or application alias
+    const consumed = new CallerUniqueTransaction();
+    consumed.caller = "client|alice";
+    consumed.uniqueKey = "ca-legacy-uk";
+    consumed.created = 1;
+    consumed.transactionId = "old-tx";
+
+    // and a context for the same certificate, whose subject parses to that alias
+    const { ctx } = fixture(TestGalaContract).savedState(consumed);
+    ctx.clientIdentity = {
+      getMSPID: () => "CuratorOrg",
+      getID: () => "x509::/OU=client/CN=alice::/C=US/CN=ca.curator.local",
+      getIDBytes: () => Buffer.from(""),
+      assertAttributeValue: () => {
+        throw new Error("Method 'assertAttributeValue' not implemented.");
+      },
+      getAttributeValue: () => null
+    } as unknown as typeof ctx.clientIdentity;
+
+    // When & Then the key still conflicts even though the scope is now the Fabric identity
+    await expect(UniqueTransactionService.ensureUniqueTransaction(ctx, "ca-legacy-uk")).rejects.toThrow(
+      UniqueTransactionConflictError
+    );
+  });
+
   it("does not let a global key block a later caller-scoped use of the same key", async () => {
     // Given a key already consumed as a global record
     const ethAddress = users.testUser1.ethAddress;
