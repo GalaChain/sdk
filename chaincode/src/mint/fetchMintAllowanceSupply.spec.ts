@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  RangedChainObject,
   TokenMintAllowanceRequest,
   TokenMintStatus,
   UserAlias,
@@ -217,5 +218,45 @@ describe("fetchMintAllowanceSupply", () => {
     const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
 
     expect(supply.isEqualTo("15")).toBe(true);
+  });
+
+  it("counts a legacy row stored under a 6-part key next to a new 8-part row", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+
+    const legacyRow = await allowanceRequest(ctx, tokenClass, {
+      id: "legacy-row",
+      ageMs: 1,
+      grantedTo: users.testUser1.identityKey,
+      baseline: "0",
+      quantity: "4"
+    });
+    const legacyKey = RangedChainObject.getRangedKeyFromParts(TokenMintAllowanceRequest.INDEX_KEY, [
+      tokenClass.collection,
+      tokenClass.category,
+      tokenClass.type,
+      tokenClass.additionalKey,
+      inverseTime(ctx, 1),
+      users.testUser1.identityKey
+    ]);
+
+    const newRow = await allowanceRequest(ctx, tokenClass, {
+      id: "new-row",
+      ageMs: 1,
+      grantedTo: users.testUser2.identityKey,
+      baseline: "0",
+      quantity: "6"
+    });
+
+    testFixture.savedKVState({ key: legacyKey, value: legacyRow.serialize() });
+    testFixture.savedRangeState([newRow]);
+
+    // When
+    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
+
+    // Then
+    expect(supply.isEqualTo("10")).toBe(true);
   });
 });

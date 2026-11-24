@@ -26,6 +26,9 @@ import { TokenMintStatus } from "./common";
 export class TokenMintAllowanceRequest extends RangedChainObject {
   public static INDEX_KEY = "GCTMAR";
 
+  // Rows written before grantedBy and totalKnownMintAllowancesCount were added to this key use a
+  // shorter, 6- or 7-part key. Those rows are read only by class-prefix range scans (see
+  // fetchMintAllowanceSupply) and are never rewritten under the current, longer key.
   @ChainKey({ position: 0 })
   @IsNotEmpty()
   public collection: string;
