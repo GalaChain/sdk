@@ -12,10 +12,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, TokenInstance, TokenInstanceKey, TokenInstanceKeyProperties } from "@gala-chain/api";
+import {
+  ChainObject,
+  TokenBurn,
+  TokenInstance,
+  TokenInstanceKey,
+  TokenInstanceKeyProperties
+} from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey } from "../utils/state";
+import { ObjectNotFoundError, getObjectByKey, getObjectsByPartialCompositeKey } from "../utils/state";
 
 export async function fetchTokenInstance(
   ctx: GalaChainContext,
@@ -26,6 +32,29 @@ export async function fetchTokenInstance(
   const chainKey = ChainObject.getCompositeKeyFromParts(TokenInstance.INDEX_KEY, compositeKeyParts);
 
   const fetchedInstance = await getObjectByKey(ctx, TokenInstance, chainKey);
+
+  // Before this version, burning a non-fungible token kept its TokenInstance record in
+  // place, still showing the pre-burn owner, so readers here must also check for a burn
+  // record and treat a burned instance as missing. A TokenBurn is keyed by burnedBy,
+  // the class key parts, instance and created; burnTokens sets burnedBy to the owner at
+  // burn time, which is the owner the stale instance record still shows. Query by the
+  // partial composite key leaving only created open.
+  if (fetchedInstance.isNonFungible) {
+    const burnKeyParts = [
+      fetchedInstance.owner as string,
+      fetchedInstance.collection,
+      fetchedInstance.category,
+      fetchedInstance.type,
+      fetchedInstance.additionalKey,
+      fetchedInstance.instance.toFixed()
+    ];
+
+    const burns = await getObjectsByPartialCompositeKey(ctx, TokenBurn.INDEX_KEY, burnKeyParts, TokenBurn);
+
+    if (burns.length > 0) {
+      throw new ObjectNotFoundError(chainKey);
+    }
+  }
 
   return fetchedInstance;
 }
