@@ -15,6 +15,7 @@
 import {
   AuthorizedOnBehalf,
   BatchMintTokenDto,
+  TokenClass,
   TokenClassKey,
   TokenInstanceKey,
   UserAlias
@@ -22,8 +23,9 @@ import {
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
+import { getObjectByKey } from "../utils";
 import { BatchMintError, BatchMintWriteLimitExceededError } from "./MintError";
-import { fetchMintSupply } from "./fetchMintSupply";
+import { readMintSupply } from "./fetchMintSupply";
 import { mintToken } from "./mintToken";
 import { tokenClassGroupKey } from "./tokenClassGroupKey";
 
@@ -48,7 +50,16 @@ export async function batchMintToken(
     const opsByToken = opsByTokenClass[indexKey];
     const tokenClassKey = opsByToken.tokenClassKey;
 
-    let knownTotalSupply = await fetchMintSupply(ctx, tokenClassKey);
+    // Start from the reconciled supply (the larger of the class total and the request history) so the
+    // baseline recorded on each request matches what single mint records for a migrated class whose
+    // stored total leads its request history.
+    const tokenClass = await getObjectByKey(
+      ctx,
+      TokenClass,
+      TokenClass.getCompositeKeyFromParts(TokenClass.INDEX_KEY, TokenClass.buildClassKeyList(tokenClassKey))
+    );
+
+    let knownTotalSupply = await readMintSupply(ctx, tokenClass);
 
     for (const indexKeyByCaller in opsByToken.mintOperationsIndex) {
       const tokenOpsByCaller = opsByToken.mintOperationsIndex[indexKeyByCaller];

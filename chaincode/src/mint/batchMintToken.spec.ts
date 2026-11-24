@@ -16,8 +16,10 @@ import {
   BatchMintTokenDto,
   RangedChainObject,
   TokenMintRequest,
+  TokenMintStatus,
   UserAlias,
-  asValidUserAlias
+  asValidUserAlias,
+  createValidRangedChainObject
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
@@ -25,6 +27,7 @@ import BigNumber from "bignumber.js";
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata";
 import { GalaChainContext } from "../types";
+import { inverseEpoch, inverseTime } from "../utils";
 import { batchMintToken } from "./batchMintToken";
 import { fetchMintSupply } from "./fetchMintSupply";
 
@@ -70,6 +73,56 @@ describe("batchMintToken", () => {
 
     // Then
     expect(supply).toEqual(new BigNumber("2"));
+  });
+
+  it("records the reconciled supply as the request baseline when the class total leads", async () => {
+    // Given
+    const alice = asValidUserAlias("client|alice");
+    // A migrated class whose stored total leads the mint-request history.
+    const currencyClass = currency.tokenClass();
+    currencyClass.totalSupply = new BigNumber("50");
+    const tokenAllowance = currency.tokenAllowance();
+
+    const testFixture = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .callingUser(users.admin)
+      .savedState(currencyClass, currency.tokenInstance(), tokenAllowance);
+    const { ctx, getWrites } = testFixture;
+
+    // A prior request reconstructs to a lower total than the class leads with.
+    const priorRequest = await createValidRangedChainObject(TokenMintRequest, {
+      id: "prior-mint",
+      collection: currencyClass.collection,
+      category: currencyClass.category,
+      type: currencyClass.type,
+      additionalKey: currencyClass.additionalKey,
+      timeKey: inverseTime(ctx, 6000),
+      totalKnownMintsCount: new BigNumber("0"),
+      requestor: users.admin.identityKey,
+      owner: alice,
+      created: ctx.txUnixTime - 6000,
+      quantity: new BigNumber("13"),
+      state: TokenMintStatus.Minted,
+      epoch: inverseEpoch(ctx, 0)
+    });
+    testFixture.savedRangeState([priorRequest]);
+
+    // When
+    await batchMintToken(ctx, [
+      {
+        tokenClassKey: currency.tokenClassKey(),
+        owner: alice,
+        quantity: new BigNumber("1"),
+        authorizedOnBehalf: undefined
+      }
+    ]);
+    await ctx.stub.flushWrites();
+
+    // Then
+    const newRequests = Object.entries(getWrites())
+      .filter(([key]) => key.startsWith(TokenMintRequest.INDEX_KEY))
+      .map(([, value]) => RangedChainObject.deserialize(TokenMintRequest, value));
+    expect(newRequests.map((r) => r.totalKnownMintsCount.toString())).toEqual(["50"]);
   });
 
   it("should reject remaining mints once the aggregate write budget is exceeded", async () => {
