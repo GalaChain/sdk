@@ -304,6 +304,214 @@ describe("getPayloadToSign", () => {
       expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be a string value/);
     });
 
+    it("rejects a string value declared as a numeric type", () => {
+      // Given a quantity string declared as uint256, which would re-parse "05", "5" and
+      // "0x5" to the same signed integer and so not bind the literal string.
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        quantity: "5",
+        uniqueKey: "scalar-1"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"quantity" has a string value but is declared as "uint256"/
+      );
+    });
+
+    it("rejects a string value declared as address", () => {
+      // Given an address string declared as `address`, whose hex case is not preserved
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "to", type: "address" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        to: "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
+        uniqueKey: "scalar-2"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"to" has a string value but is declared as "address"/);
+    });
+
+    it("rejects a string value declared as bytes32", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "hash", type: "bytes32" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        hash: "0x0000000000000000000000000000000000000000000000000000000000000001",
+        uniqueKey: "scalar-3"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"hash" has a string value but is declared as "bytes32"/);
+    });
+
+    it("rejects a boolean value declared as a string", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Flag: [
+            { name: "enabled", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        enabled: true,
+        uniqueKey: "scalar-4"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"enabled" has a boolean value but is declared as "string"/
+      );
+    });
+
+    it("rejects a numeric value declared as bool", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Flag: [
+            { name: "count", type: "bool" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        count: 1,
+        uniqueKey: "scalar-5"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"count" has a number value but is declared as "bool"/);
+    });
+
+    it("rejects a fractional number declared as an integer type", () => {
+      // Given a non-integer number declared as uint256; clients sign fractions as strings
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: 0.5,
+        uniqueKey: "scalar-6"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"value" has a number value but is declared as "uint256"/);
+    });
+
+    it("rejects an integer that does not fit its declared width", () => {
+      // Given a value beyond the uint8 range
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint8" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: 256,
+        uniqueKey: "scalar-7"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"value" has value 256, which does not fit its declared type "uint8"/
+      );
+    });
+
+    it("rejects a negative value declared as an unsigned type", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: -1,
+        uniqueKey: "scalar-8"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"value" has value -1, which does not fit its declared type "uint256"/
+      );
+    });
+
+    it("produces a payload for an integer declared as a matching integer type", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "count", type: "uint256" },
+            { name: "delta", type: "int256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        count: 7,
+        delta: -3,
+        uniqueKey: "scalar-ok-1"
+      };
+
+      // When & Then
+      expect(getPayloadToSign(obj).toString("hex")).toHaveLength(132);
+    });
+
+    it("produces a payload for a fractional number declared as a string", () => {
+      // Given a number value declared as string (the fractional signing path)
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "percentage", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        percentage: 0.9,
+        uniqueKey: "scalar-ok-2"
+      };
+
+      // When & Then
+      expect(getPayloadToSign(obj).toString("hex")).toHaveLength(132);
+    });
+
+    it("rejects an undeclared scalar type nested inside a struct array", () => {
+      // Given a string element declared as uint256 within an array of structs
+      const obj = {
+        domain,
+        types: {
+          Batch: [{ name: "rows", type: "Row[]" }],
+          Row: [{ name: "amount", type: "uint256" }]
+        },
+        rows: [{ amount: "5" }]
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"rows\.amount" has a string value but is declared as "uint256"/
+      );
+    });
+
     it("reads the normalized type map a bounded number of times, not once per field", () => {
       // Given a DTO with many declared fields, each visited by the coverage check
       const fieldCount = 30;

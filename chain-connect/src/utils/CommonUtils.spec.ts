@@ -251,6 +251,43 @@ describe("EIP-712 Signing", () => {
     expect(ethers.verifyTypedData(domain, types, signingValue, signature)).toBe(wallet.address);
   });
 
+  it("signs a representative DTO with generated types and verifies it", async () => {
+    // Given a DTO exercising every supported scalar shape: strings, a boolean, a positive
+    // and a negative integer, a fractional number (signed as a string), an integer array
+    // and a nested struct.
+    const params = {
+      name: "representative",
+      enabled: true,
+      count: 7,
+      delta: -3,
+      burnPercentage: 0.9,
+      amounts: [1, 2, 3],
+      tokenInstance: { collection: "GALA", instance: "0" },
+      uniqueKey: "representative-1"
+    };
+    const domain = { name: "GalaChain" };
+    const wallet = new ethers.Wallet("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+
+    // When the DTO is signed with the generated types and verified through the SDK verifier
+    const types = generateEIP712Types("Representative", params);
+    const signingValue = valueForTypedDataSigning(types, "Representative", params);
+    const signature = await wallet.signTypedData(domain, types, signingValue);
+    const recovered = signatures.recoverPublicKey(signature, { ...params, types, domain });
+
+    // Then the generated types pass the scalar-coverage checks and recover the signer
+    expect(types.Representative).toEqual([
+      { name: "name", type: "string" },
+      { name: "enabled", type: "bool" },
+      { name: "count", type: "uint256" },
+      { name: "delta", type: "int256" },
+      { name: "burnPercentage", type: "string" },
+      { name: "amounts", type: "uint256[]" },
+      { name: "tokenInstance", type: "tokenInstance" },
+      { name: "uniqueKey", type: "string" }
+    ]);
+    expect("0x" + signatures.getEthAddress(recovered)).toBe(wallet.address);
+  });
+
   it("rejects a non-finite numeric array element regardless of its position", () => {
     // Given
     const paramsWithFiniteFirst = { values: [0.5, Infinity] };

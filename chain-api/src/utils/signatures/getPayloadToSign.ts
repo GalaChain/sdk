@@ -110,11 +110,70 @@ function assertNoUnsignedFields(
             `EIP-712 payload field "${path}${f.name}" is declared as type "${f.type}" and must be a primitive value.`
           );
         }
+        assertScalarTypeMatches(base, item, `${path}${f.name}`);
       }
       continue;
     }
     for (const item of values) {
       assertNoUnsignedFields(types, base, item, new Set(), `${path}${f.name}.`);
+    }
+  }
+}
+
+/**
+ * Require every scalar value to be declared with the EIP-712 type that matches its JSON
+ * type, so the signed commitment binds the exact DTO value with no lossy re-encoding
+ * (hex letter case, leading zeros, or integer re-parsing of a textual value):
+ *   - a JSON string may only be signed as `string`;
+ *   - a JSON boolean may only be signed as `bool`;
+ *   - a JSON number may only be signed as a `string` or as an integer type (`uintN`/`intN`)
+ *     wide enough to hold it; a fractional number has no integer type (clients sign those
+ *     as strings).
+ * This rejects, for example, a string declared as `address`, `bytes`, `bytes32` or
+ * `uint256`. Non-primitive values (null, undefined, byte arrays) are left to the struct
+ * guard above and the encoder.
+ */
+function assertScalarTypeMatches(declaredType: string, value: unknown, fieldPath: string): void {
+  if (typeof value === "string") {
+    if (declaredType !== "string") {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a string value but is declared as "${declaredType}"; ` +
+          `a string must be signed as "string".`
+      );
+    }
+    return;
+  }
+  if (typeof value === "boolean") {
+    if (declaredType !== "bool") {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a boolean value but is declared as "${declaredType}"; ` +
+          `a boolean must be signed as "bool".`
+      );
+    }
+    return;
+  }
+  if (typeof value === "number") {
+    // A number is signed as a string on the fractional path; otherwise it must fit an
+    // integer type wide enough to hold it.
+    if (declaredType === "string") {
+      return;
+    }
+    const intType = declaredType.match(/^(u?)int(\d+)$/);
+    if (!intType || !Number.isInteger(value)) {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a number value but is declared as "${declaredType}"; ` +
+          `a number must be signed as an integer type that can hold it, or as "string".`
+      );
+    }
+    const unsigned = intType[1] === "u";
+    const width = Number(intType[2]);
+    const upper = unsigned ? 2 ** width - 1 : 2 ** (width - 1) - 1;
+    const lower = unsigned ? 0 : -(2 ** (width - 1));
+    if (value < lower || value > upper) {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has value ${value}, which does not fit its declared ` +
+          `type "${declaredType}".`
+      );
     }
   }
 }
@@ -234,8 +293,8 @@ function getEIP712PayloadToSign(
   // Read the normalized type map once; the coverage traversal reuses it instead of
   // reparsing the schema on every struct and field access.
   const types = encoder.types;
-  assertNoUnsignedFields(types, encoder.primaryType, obj, new Set(["domain", "types"]), "");
   assertReplayKeysSignedAsStrings(types, encoder.primaryType, obj);
+  assertNoUnsignedFields(types, encoder.primaryType, obj, new Set(["domain", "types"]), "");
   return TypedDataEncoder.encodeWith(encoder, obj.domain, obj);
 }
 
