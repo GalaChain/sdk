@@ -534,6 +534,15 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
           `Add "${relativeRoot}" to that file and do not re-include it or anything inside it.`
       );
     }
+
+    console.warn(
+      `Warning: Network root "${networkRoot}" is inside chaincode directory "${chaincodeDirectory}" ` +
+        `and is listed in "${dockerignorePath}". That file only applies to the Docker image build. ` +
+        "Fabric chaincode packaging packages the chaincode directory directly and does not read " +
+        `".dockerignore", so the network's generated keys under the network root can still end up ` +
+        "in the locally installed chaincode package. Place the network root outside the chaincode " +
+        "directory to keep generated keys out of the installed package."
+    );
   });
 }
 

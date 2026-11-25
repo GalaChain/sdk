@@ -90,6 +90,7 @@ describe("network path checks", () => {
     // Given
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
     fs.writeFileSync(path.join(project, ".dockerignore"), "lib\n/test-network/\n");
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
 
     // When & Then
     expect(() =>
@@ -104,6 +105,11 @@ describe("network path checks", () => {
       )
     ).not.toThrow();
 
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/only applies to the Docker image build.*does not read ".dockerignore"/s)
+    );
+
+    warnSpy.mockRestore();
     fs.rmSync(project, { recursive: true, force: true });
   });
 
