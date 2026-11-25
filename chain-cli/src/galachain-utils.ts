@@ -414,24 +414,17 @@ export async function registerChaincode(params: {
 
 /**
  * The mode option on fs.mkdirSync/fs.writeFileSync restricts access on POSIX systems but has no effect
- * on Windows, which uses ACLs instead. Set an owner-only ACL explicitly so a generated key is not left
- * readable by other local accounts, and fail if the ACL cannot be confirmed.
+ * on Windows, which uses ACLs instead. Warn so a generated key is not assumed to be protected.
  */
-export function restrictToOwnerOnWindows(
-  targetPath: string,
-  platform: NodeJS.Platform = process.platform
-): void {
+export function warnIfWindows(platform: NodeJS.Platform = process.platform): void {
   if (platform !== "win32") {
     return;
   }
 
-  const owner = os.userInfo().username;
-
-  try {
-    execFileSync("icacls", [targetPath, "/inheritance:r", "/grant:r", `${owner}:(F)`]);
-  } catch (e) {
-    throw new Error(`Failed to restrict ${targetPath} to owner-only access: ${e}`);
-  }
+  console.warn(
+    "Warning: file permissions on the private key are not restricted automatically on Windows. " +
+      "Keep private key files in a location only the current user can read (for example inside the user profile)."
+  );
 }
 
 export async function generateKeys(projectPath: string): Promise<void> {
@@ -449,7 +442,6 @@ export async function generateKeys(projectPath: string): Promise<void> {
   // create the keys directory
   fs.mkdirSync(keysPath, { recursive: true });
   fs.mkdirSync(privateKeysPath, { recursive: true, mode: 0o700 });
-  restrictToOwnerOnWindows(privateKeysPath);
 
   // create the public and private keys files
   fs.writeFileSync(`${keysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}.pub`, adminPublicKey);
@@ -457,11 +449,11 @@ export async function generateKeys(projectPath: string): Promise<void> {
 
   const adminPrivateKeyPath = `${privateKeysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}`;
   fs.writeFileSync(adminPrivateKeyPath, adminPrivateKey.toString(), { mode: 0o600 });
-  restrictToOwnerOnWindows(adminPrivateKeyPath);
 
   const devPrivateKeyPath = `${privateKeysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}`;
   fs.writeFileSync(devPrivateKeyPath, devPrivateKey.toString(), { mode: 0o600 });
-  restrictToOwnerOnWindows(devPrivateKeyPath);
+
+  warnIfWindows();
 
   console.log(`Chaincode name:         ${chaincodeName}`);
   console.log(`Public keys directory:  ${keysPath}`);

@@ -17,21 +17,14 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-import { execFileSync } from "./exec-sync";
 import {
   getDeveloperPublicKeyInfo,
   getDeveloperPublicKeys,
   getPrivateKey,
-  restrictToOwnerOnWindows,
-  saveApiConfig
+  saveApiConfig,
+  warnIfWindows
 } from "./galachain-utils";
 import signatures from "./signatures";
-
-jest.mock("./exec-sync", () => ({
-  execFileSync: jest.fn()
-}));
-
-const execFileSyncMock = execFileSync as jest.Mock;
 
 describe("saveApiConfig contract names", () => {
   it("rejects a missing, empty, or duplicate contract name", async () => {
@@ -228,44 +221,31 @@ describe("getDeveloperPublicKeys", () => {
   });
 });
 
-describe("restrictToOwnerOnWindows", () => {
+describe("warnIfWindows", () => {
+  let warnSpy: jest.SpyInstance;
+
   beforeEach(() => {
-    execFileSyncMock.mockReset();
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
-  it("leaves POSIX mode bits in place on non-Windows platforms", () => {
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  it("stays silent on non-Windows platforms", () => {
     // Given & When
-    restrictToOwnerOnWindows("/tmp/some-key", "darwin");
+    warnIfWindows("darwin");
 
     // Then
-    expect(execFileSyncMock).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it("establishes an owner-only ACL on Windows", () => {
-    // Given
-    const owner = os.userInfo().username;
-
-    // When
-    restrictToOwnerOnWindows("C:\\keys\\gc-admin-key", "win32");
+  it("warns that permissions are not restricted automatically on Windows", () => {
+    // Given & When
+    warnIfWindows("win32");
 
     // Then
-    expect(execFileSyncMock).toHaveBeenCalledWith("icacls", [
-      "C:\\keys\\gc-admin-key",
-      "/inheritance:r",
-      "/grant:r",
-      `${owner}:(F)`
-    ]);
-  });
-
-  it("fails when the ACL cannot be verified", () => {
-    // Given
-    execFileSyncMock.mockImplementation(() => {
-      throw new Error("icacls is not recognized");
-    });
-
-    // When & Then
-    expect(() => restrictToOwnerOnWindows("C:\\keys\\gc-admin-key", "win32")).toThrow(
-      /Failed to restrict .* to owner-only access/
-    );
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/not restricted automatically on Windows/));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/only the current user can read/));
   });
 });
