@@ -323,7 +323,7 @@ EXAMPLES
 
 ## `galachain keygen FILE`
 
-Generate a Public / Private key signing pair for Chain DTO (Data Transfer Object) signatures. Uses `@noble/secp256k1` npm library under-the-hood. Always handle private keys with the utmost care.
+Generate a Public / Private key signing pair for Chain DTO (Data Transfer Object) signatures. Uses `@noble/secp256k1` npm library under-the-hood. Always handle private keys with the utmost care. On Windows, file permissions are not restricted automatically; keep the private key file in a location only the current user can read (for example inside the user profile).
 
 ```
 USAGE
@@ -339,7 +339,9 @@ GLOBAL FLAGS
 
 DESCRIPTION
   Generate a Public / Private key signing pair for Chain DTO (Data Transfer Object) signatures. Uses `@noble/secp256k1`
-  npm library under-the-hood. Always handle private keys with the utmost care.
+  npm library under-the-hood. Always handle private keys with the utmost care. On Windows, file permissions are not
+  restricted automatically; keep the private key file in a location only the current user can read (for example inside
+  the user profile).
 
 EXAMPLES
   $ galachain keygen data/user1
