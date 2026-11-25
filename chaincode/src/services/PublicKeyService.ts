@@ -219,6 +219,28 @@ export class PublicKeyService {
     return existingPublicKey === undefined;
   }
 
+  /**
+   * When registration or key rotation replaces a provisional role-only profile,
+   * the roles already granted to that profile must be kept rather than dropped.
+   * This merges those roles into the roles of the profile being written. The
+   * base roles are returned unchanged when there is no role-only profile to
+   * merge (a fresh registration or a rotation into an unused address).
+   */
+  private static mergeRoleOnlyProfileRoles(
+    baseRoles: string[] | undefined,
+    roleOnlyProfile: UserProfileStrict | undefined
+  ): string[] | undefined {
+    if (roleOnlyProfile === undefined) {
+      return baseRoles;
+    }
+
+    if (baseRoles === undefined) {
+      return roleOnlyProfile.roles;
+    }
+
+    return Array.from(new Set([...baseRoles, ...roleOnlyProfile.roles])).sort();
+  }
+
   public static async getPublicKey(ctx: GalaChainContext, userId: UserAlias): Promise<PublicKey | undefined> {
     const key = PublicKeyService.getPublicKeyKey(ctx, userId);
     const data = await ctx.stub.getCachedState(key);
@@ -453,8 +475,10 @@ export class PublicKeyService {
 
     // Keep roles already assigned to a provisional profile being upgraded;
     // otherwise assign the default roles for a fresh registration.
-    const profileRoles =
-      existingUserProfile !== undefined && upgradeRoleOnlyProfile ? existingUserProfile.roles : undefined;
+    const profileRoles = PublicKeyService.mergeRoleOnlyProfileRoles(
+      undefined,
+      upgradeRoleOnlyProfile ? existingUserProfile : undefined
+    );
 
     // Create user profile for this address
     await PublicKeyService.putUserProfile(ctx, userAlias, profileRoles, addressObj, signers, signatureQuorum);
@@ -527,10 +551,10 @@ export class PublicKeyService {
     // provisional role-only profile that possession of the new key may replace
     const newAddress = PublicKeyService.getUserAddress(newPublicKey);
     const newUserProfile = await PublicKeyService.getUserProfile(ctx, newAddress);
-    if (
+    const replacesRoleOnlyProfile =
       newUserProfile !== undefined &&
-      !(await PublicKeyService.isRoleOnlyProfile(ctx, newUserProfile, newAddress))
-    ) {
+      (await PublicKeyService.isRoleOnlyProfile(ctx, newUserProfile, newAddress));
+    if (newUserProfile !== undefined && !replacesRoleOnlyProfile) {
       throw new ProfileExistsError(newAddress, newUserProfile.alias);
     }
 
@@ -538,12 +562,20 @@ export class PublicKeyService {
 
     const addressObj = { ethAddress: newAddress };
 
+    // Keep the roles already granted to a provisional role-only profile at the
+    // new address by merging them into the rotated profile, the same way
+    // registration does.
+    const profileRoles = PublicKeyService.mergeRoleOnlyProfileRoles(
+      userProfile?.roles,
+      replacesRoleOnlyProfile ? newUserProfile : undefined
+    );
+
     // update PublicKey, and add user profile under new eth address
     await PublicKeyService.putPublicKey(ctx, newNormalizedPublicKey, userAlias);
     await PublicKeyService.putUserProfile(
       ctx,
       userAlias,
-      userProfile?.roles,
+      profileRoles,
       addressObj,
       undefined,
       signatureQuorum

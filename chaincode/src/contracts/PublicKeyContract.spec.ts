@@ -738,6 +738,18 @@ describe("UpdatePublicKey", () => {
         publicKey: PublicKeyService.normalizePublicKey(newPublicKey)
       })
     );
+
+    // the role granted to the provisional profile survives the rotation,
+    // merged into the rotated user's own roles
+    const expectedRoles = Array.from(new Set([...UserProfile.DEFAULT_ROLES, "CUSTOM_ETH_ROLE"])).sort();
+    expect(await getUserProfile(chaincode, newAddress)).toEqual(
+      transactionSuccess({
+        alias: user.alias,
+        ethAddress: newAddress,
+        roles: expectedRoles,
+        signatureQuorum: 1
+      })
+    );
   });
 
   it("should reject update public key when the new-key proof names a different user", async () => {
