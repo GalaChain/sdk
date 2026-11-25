@@ -86,6 +86,45 @@ function ctxReturning(iterable: FabricIterable<CachedKV>): GalaChainContext {
   return ctx;
 }
 
+// Yields `nonMatching` rows keyed "other-*" followed by `matching` rows keyed
+// "match-*", so a keyFilter keyed off the split key can tell them apart.
+function keyedIterable(nonMatching: number, matching: number): FabricIterable<CachedKV> {
+  const value = Buffer.from(JSON.stringify({ id: "x" }));
+  const total = nonMatching + matching;
+  let index = 0;
+
+  const iterator: AsyncIterator<CachedKV> = {
+    next: async () => {
+      if (index >= total) {
+        return { value: undefined as unknown as CachedKV, done: true };
+      }
+      const key = index < nonMatching ? `other-${index}` : `match-${index}`;
+      index += 1;
+      return { value: { key, value }, done: false };
+    },
+    return: async () => ({ value: undefined as unknown as CachedKV, done: true })
+  };
+
+  return fabricIterable(iterator);
+}
+
+// Splits "other-*"/"match-*" keys into a single-part key, matching the shape
+// a real `ctx.stub.splitCompositeKey(...).attributes` call would return.
+function ctxReturningKeyed(iterable: FabricIterable<CachedKV>): GalaChainContext {
+  const ctx = new GalaChainContext({});
+  ctx.stub = {
+    getCachedStateByPartialCompositeKey: () => iterable,
+    splitCompositeKey: (key: string) => ({
+      objectType: TestKeyedObject.INDEX_KEY,
+      attributes: [key.startsWith("match") ? "match" : "other"]
+    }),
+    setActiveOtelSpan: () => undefined
+  } as unknown as GalaChainContext["stub"];
+  return ctx;
+}
+
+const matchesKeyFilter = (keyParts: string[]): boolean => keyParts[0] === "match";
+
 describe("getObjectsByPartialCompositeKey", () => {
   it(
     "should stop iterating once the total results limit is reached",
@@ -123,6 +162,51 @@ describe("getObjectsByPartialCompositeKey", () => {
     // Then
     expect(results).toHaveLength(3);
     expect(counter.consumed).toBe(3);
+  });
+
+  it(
+    "should not count rows rejected by keyFilter toward the limit",
+    async () => {
+      // Given - more non-matching rows than the limit, then a couple of matching rows
+      const smallLimit = 3;
+      const iterable = keyedIterable(smallLimit + 5, 2);
+      const ctx = ctxReturningKeyed(iterable);
+
+      // When
+      const results = await getObjectsByPartialCompositeKey(
+        ctx,
+        TestKeyedObject.INDEX_KEY,
+        [],
+        TestKeyedObject,
+        smallLimit,
+        matchesKeyFilter
+      );
+
+      // Then
+      expect(results).toHaveLength(2);
+    },
+    30 * 1000
+  );
+
+  it("should still enforce the limit once keyFilter is applied", async () => {
+    // Given - more matching rows than the limit
+    const smallLimit = 3;
+    const iterable = keyedIterable(0, smallLimit + 2);
+    const ctx = ctxReturningKeyed(iterable);
+
+    // When
+    const result = getObjectsByPartialCompositeKey(
+      ctx,
+      TestKeyedObject.INDEX_KEY,
+      [],
+      TestKeyedObject,
+      smallLimit,
+      matchesKeyFilter
+    );
+
+    // Then
+    await expect(result).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(result).rejects.toThrow("Reached total results limit");
   });
 });
 

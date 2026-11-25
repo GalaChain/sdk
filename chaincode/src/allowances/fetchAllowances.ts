@@ -30,6 +30,9 @@ export interface FetchAllowancesParams {
   created?: number;
 }
 
+const GRANTED_BY_KEY_POSITION = 7;
+const CREATED_KEY_POSITION = 8;
+
 /**
  * @description
  *
@@ -38,13 +41,14 @@ export interface FetchAllowancesParams {
  *
  * If `grantedBy` is provided, but the remaining parameters that constitute
  * ChainKeys 0 through 7 on the `TokenAllowance` class definition are not all
- * provided, this function will lookup a larger result set than is returned.
- * The results set pulled from World State will be  filtered
- * by the `grantedBy` identity after lookup.
+ * provided, this function will scan a larger range of World State than is
+ * returned. `grantedBy` (and `created`, see below) are checked against each
+ * row's key while scanning that range, so a row is only counted toward the
+ * results limit once it matches.
  *
  * `created` is ChainKey 8, the last one. It is only included in the indexed
  * lookup when `grantedBy` (ChainKey 7) was also included, otherwise it is
- * dropped to avoid skipping a ChainKey position.
+ * dropped to avoid skipping a ChainKey position, and checked the same way.
  *
  * The `@ChainKeys` that make up the World State index key are ordered,
  * and cannot be skipped when making partial composite key queries.
@@ -76,23 +80,23 @@ export async function fetchAllowances(
     grantedByParam === undefined ? undefined : data.created?.toString()
   );
 
+  // ChainKeys 7 (`grantedBy`) and/or 8 (`created`) may not fit the indexed
+  // prefix; apply them against each row's key parts while iterating instead,
+  // so only matching rows count toward the results limit.
+  const keyFilter = buildAllowanceKeyFilter(data, queryParams.length);
+
   const getObjectsResponse: TokenAllowance[] = await getObjectsByPartialCompositeKey(
     ctx,
     TokenAllowance.INDEX_KEY,
     queryParams,
-    TokenAllowance
+    TokenAllowance,
+    undefined,
+    keyFilter
   );
 
-  // ChainKeys 0 through 7 already provided, `grantedBy` included in query, skip filtering
-  if (queryParams.length >= 8) {
-    sort(getObjectsResponse);
-    return getObjectsResponse;
-  }
+  sort(getObjectsResponse);
 
-  const results: TokenAllowance[] = filterByGrantedBy(getObjectsResponse, data.grantedBy);
-  sort(results);
-
-  return results;
+  return getObjectsResponse;
 }
 
 /**
@@ -123,32 +127,59 @@ export async function fetchAllowancesWithPagination(
     data.allowanceType?.toString()
   );
 
+  // `grantedBy` (ChainKey 7) is never part of this prefix; apply it against
+  // each row's key parts while iterating instead of after the page is collected.
+  const keyFilter: ((keyParts: string[]) => boolean) | undefined =
+    data.grantedBy === undefined
+      ? undefined
+      : (keyParts) => keyParts[GRANTED_BY_KEY_POSITION] === data.grantedBy;
+
   const getObjectsResponse = await getObjectsByPartialCompositeKeyWithPagination(
     ctx,
     TokenAllowance.INDEX_KEY,
     queryParams,
     TokenAllowance,
     data.bookmark,
-    data.limit
+    data.limit,
+    keyFilter
   );
 
   const response = new FetchAllowancesResponse();
   response.nextPageBookmark = getObjectsResponse.metadata.bookmark;
-  response.results = filterByGrantedBy(getObjectsResponse.results, data.grantedBy);
+  response.results = getObjectsResponse.results;
   sort(response.results);
 
   return response;
 }
 
+// Builds a predicate over split composite key parts for the `grantedBy`
+// and/or `created` ChainKeys that could not be included in `queryParams`,
+// so `getObjectsByPartialCompositeKey` can apply them while iterating and
+// only count matching rows toward its results limit.
+function buildAllowanceKeyFilter(
+  data: FetchAllowancesParams,
+  queryParamsLength: number
+): ((keyParts: string[]) => boolean) | undefined {
+  const grantedByIncluded = queryParamsLength > GRANTED_BY_KEY_POSITION;
+  const needsGrantedByFilter = !grantedByIncluded && data.grantedBy !== undefined;
+  const needsCreatedFilter = !grantedByIncluded && data.created !== undefined;
+
+  if (!needsGrantedByFilter && !needsCreatedFilter) {
+    return undefined;
+  }
+
+  return (keyParts: string[]): boolean => {
+    if (needsGrantedByFilter && keyParts[GRANTED_BY_KEY_POSITION] !== data.grantedBy) {
+      return false;
+    }
+    if (needsCreatedFilter && keyParts[CREATED_KEY_POSITION] !== data.created?.toString()) {
+      return false;
+    }
+    return true;
+  };
+}
+
 // Sort the items ascending by date
 function sort(results: TokenAllowance[]): void {
   results.sort((a: TokenAllowance, b: TokenAllowance): number => (a.created < b.created ? -1 : 1));
-}
-
-function filterByGrantedBy(results: TokenAllowance[], grantedBy?: string): TokenAllowance[] {
-  if (grantedBy) {
-    return results.filter((x: TokenAllowance) => x.grantedBy === grantedBy);
-  } else {
-    return results;
-  }
 }

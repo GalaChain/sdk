@@ -18,6 +18,8 @@ import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
+import { CachedKV, fabricIterable } from "../types/FabricIterable";
+import { TOTAL_RESULTS_LIMIT } from "../utils";
 import { fetchAllowances } from "./fetchAllowances";
 
 describe("fetchAllowances", () => {
@@ -106,4 +108,67 @@ describe("fetchAllowances", () => {
     expect(result).toHaveLength(1);
     expect(result[0].created).toEqual(1000);
   });
+
+  test(
+    "returns the matching allowance for a grantee with many allowances from other grantors, without hitting the results limit",
+    async () => {
+      // Given
+      const grantedTo = users.testUser1.identityKey;
+      const matchingGrantedBy = users.tokenHolder.identityKey;
+
+      const matchingAllowance = plainToInstance(TokenAllowance, {
+        ...currency.tokenAllowancePlain(1000),
+        grantedTo,
+        grantedBy: matchingGrantedBy,
+        allowanceType: AllowanceType.Lock,
+        created: 1000
+      });
+
+      // More rows from other grantors than the shared results limit, scanned in the
+      // same broad `grantedTo`-only range before the single matching row.
+      const otherRowsCount = TOTAL_RESULTS_LIMIT + 5;
+      const otherValue = Buffer.from("not-a-valid-allowance-record");
+      const matchingValue = Buffer.from(matchingAllowance.serialize());
+
+      let index = 0;
+      const iterator: AsyncIterator<CachedKV> = {
+        next: async () => {
+          if (index < otherRowsCount) {
+            index += 1;
+            return { value: { key: `other-${index}`, value: otherValue }, done: false };
+          }
+          if (index === otherRowsCount) {
+            index += 1;
+            return { value: { key: "match-1", value: matchingValue }, done: false };
+          }
+          return { value: undefined as unknown as CachedKV, done: true };
+        },
+        return: async () => ({ value: undefined as unknown as CachedKV, done: true })
+      };
+
+      const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1, users.tokenHolder);
+      ctx.stub.getCachedStateByPartialCompositeKey = () => fabricIterable(iterator);
+      ctx.stub.splitCompositeKey = (key: string) => ({
+        objectType: TokenAllowance.INDEX_KEY,
+        attributes: [
+          grantedTo,
+          "TEST",
+          "Unit",
+          "none",
+          "none",
+          "0",
+          AllowanceType.Lock.toString(),
+          key.startsWith("match") ? matchingGrantedBy : "someone-else"
+        ]
+      });
+
+      // When - a narrow grantedBy filter over a grantedTo-only indexed prefix
+      const result = await fetchAllowances(ctx, { grantedTo, grantedBy: matchingGrantedBy });
+
+      // Then - the other grantors' rows never deserialize or count toward the limit
+      expect(result).toHaveLength(1);
+      expect(result[0].grantedBy).toEqual(matchingGrantedBy);
+    },
+    30 * 1000
+  );
 });

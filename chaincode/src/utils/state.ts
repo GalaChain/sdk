@@ -193,6 +193,8 @@ export async function deleteChainObject(ctx: GalaChainContext, data: ChainObject
  * @param attributes
  * @param constructor
  * @param limit Maximum number of rows to read before failing. Defaults to TOTAL_RESULTS_LIMIT.
+ * @param keyFilter Optional predicate over the split composite key parts of each row.
+ * Rows that do not match are skipped before deserialization and do not count toward `limit`.
  * @returns Array of Chain Objects deserialized using the provided constructor
  */
 export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
@@ -200,7 +202,8 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
   objectType: string,
   attributes: string[],
   constructor: ClassConstructor<Inferred<T, ChainObject>>,
-  limit: number = TOTAL_RESULTS_LIMIT
+  limit: number = TOTAL_RESULTS_LIMIT,
+  keyFilter?: (keyParts: string[]) => boolean
 ): Promise<Array<T>> {
   return withStateSpan(
     ctx,
@@ -217,6 +220,13 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
       const allResults: Array<T> = [];
 
       for await (const res of iterator) {
+        // Check the cheap, already-parsed key parts before deserializing the
+        // record, so rows the caller does not want neither pay the
+        // deserialization cost nor count toward the limit below.
+        if (keyFilter && !keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
+          continue;
+        }
+
         const stringResult = Buffer.from(res.value).toString("utf8");
         allResults.push(ChainObject.deserialize(constructor, stringResult));
 
@@ -263,6 +273,8 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
  * @param objectType
  * @param attributes
  * @param constructor
+ * @param keyFilter Optional predicate over the split composite key parts of each row.
+ * Rows that do not match are skipped before deserialization.
  * @returns
  * Promise of an Object containing two properties:
  * results: Array of Chain Objects deserialized using the provided constructor,
@@ -281,7 +293,8 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
   attributes: string[],
   constructor: ClassConstructor<Inferred<T, ChainObject>>,
   bookmark: string | undefined,
-  limit: number = TOTAL_RESULTS_LIMIT
+  limit: number = TOTAL_RESULTS_LIMIT,
+  keyFilter?: (keyParts: string[]) => boolean
 ): Promise<{ results: Array<T>; metadata: QueryResponseMetadata }> {
   const pageLimit = clampQueryPageLimit(limit);
   return withStateSpan(
@@ -307,6 +320,11 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
       const results: Array<T> = [];
 
       for await (const res of response) {
+        // Check the cheap, already-parsed key parts before deserializing the record.
+        if (keyFilter && !keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
+          continue;
+        }
+
         const stringResult = Buffer.from(res.value).toString("utf8");
         results.push(ChainObject.deserialize(constructor, stringResult));
       }
