@@ -73,15 +73,31 @@ const parseBigNumber = (value: unknown): unknown => {
   }
 };
 
+// Serialize a BigNumber field to its fixed-notation string. null and undefined pass
+// through so optional fields stay absent. Any other type is rejected with a clear error
+// that names the field, because a raw Number would round without a precision argument.
+const serializeBigNumber = (value: unknown, key: string | undefined): unknown => {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (!BigNumber.isBigNumber(value)) {
+    throw new Error(
+      `Field "${key ?? "unknown"}" must be a BigNumber, received ${typeof value}. ` +
+        `Construct a BigNumber from a decimal string for exact values.`
+    );
+  }
+  return value.toFixed();
+};
+
 export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
   const from = Transform(({ value }) => parseBigNumber(value), {
     toClassOnly: true
   });
 
-  // Only convert a value that is already a BigNumber, so a raw Number (whose toFixed()
-  // rounds fractional values without a precision argument) is kept as-is and fails
-  // validation instead of being silently serialized as a different value.
-  const to = Transform(({ value }) => (BigNumber.isBigNumber(value) ? value.toFixed() : value), {
+  // Reject any non-null value that is not a BigNumber, so a raw Number (whose toFixed()
+  // rounds fractional values without a precision argument) cannot be silently serialized
+  // as a different value. Callers must construct a BigNumber from a decimal string.
+  const to = Transform(({ value, key }) => serializeBigNumber(value, key), {
     toPlainOnly: true
   });
 
@@ -110,14 +126,12 @@ export const BigNumberArrayProperty = (opts?: { allowInfinity: boolean }) => {
     { toClassOnly: true }
   );
 
-  // Only convert elements that are already BigNumbers, so a raw Number (whose toFixed()
-  // rounds fractional values without a precision argument) is kept as-is and fails validation
-  // instead of being silently serialized as a different value.
+  // Reject any non-null element that is not a BigNumber, so a raw Number (whose toFixed()
+  // rounds fractional values without a precision argument) cannot be silently serialized
+  // as a different value. Callers must construct BigNumbers from decimal strings.
   const to = Transform(
-    ({ value }) =>
-      Array.isArray(value)
-        ? value.map((element) => (BigNumber.isBigNumber(element) ? element.toFixed() : element))
-        : value,
+    ({ value, key }) =>
+      Array.isArray(value) ? value.map((element) => serializeBigNumber(element, key)) : value,
     { toPlainOnly: true }
   );
 

@@ -16,6 +16,7 @@ import BigNumber from "bignumber.js";
 import { IsOptional } from "class-validator";
 
 import { ChainCallDTO } from "../types";
+import { signatures } from "../utils";
 import { deserialize, serialize } from "../utils";
 import { BigNumberIsInteger, BigNumberIsNotNegative } from "./decorators";
 import { BigNumberArrayProperty, BigNumberProperty } from "./transform-decorators";
@@ -285,8 +286,37 @@ describe("infinity", () => {
         })
       })
     ]);
-    // the raw Number is left unconverted rather than being silently serialized by Number.toFixed()
-    expect(serialize(dto)).toBe(`{"amount":9007199254740992}`);
+    // serialization rejects the raw Number instead of silently rounding it via Number.toFixed()
+    expect(() => serialize(dto)).toThrow(/amount.*must be a BigNumber/);
+  });
+
+  it("signing should reject a raw Number in a BigNumber field", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    dto.amount = 1.5 as unknown as BigNumber;
+    const { privateKey } = signatures.genKeyPair();
+
+    // When & Then
+    expect(() => dto.sign(privateKey)).toThrow(/amount.*must be a BigNumber/);
+  });
+
+  it("serializes a valid BigNumber value to fixed notation", () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    dto.amount = new BigNumber("1.5");
+
+    // When & Then
+    expect(serialize(dto)).toBe(`{"amount":"1.5"}`);
   });
 
   it("does not expand a huge exponent in the validation message", async () => {
@@ -357,8 +387,8 @@ describe("BigNumberArrayProperty", () => {
         })
       })
     ]);
-    // the raw Number is left unconverted rather than being silently rounded by Number.toFixed()
-    expect(serialize(dto)).toBe(`{"amounts":[1.5]}`);
+    // serialization rejects the raw Number instead of silently rounding it via Number.toFixed()
+    expect(() => serialize(dto)).toThrow(/amounts.*must be a BigNumber/);
   });
 
   it("validation should reject a non-finite element when infinity is not allowed", async () => {
