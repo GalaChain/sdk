@@ -18,6 +18,8 @@ import {
   NotImplementedError,
   PK_INDEX_KEY,
   PublicKey,
+  TokenAllowance,
+  TokenBalance,
   UP_INDEX_KEY,
   UnauthorizedError,
   UserAlias,
@@ -33,6 +35,7 @@ import { Context } from "fabric-contract-api";
 
 import { GalaChainContext } from "../types";
 import {
+  OrphanedStateError,
   PkExistsError,
   PkInvalidSignatureError,
   PkMissingError,
@@ -269,6 +272,80 @@ export class PublicKeyService {
     }
   }
 
+  /**
+   * Rejects registering an address under a new alias while its self-custody
+   * eth| alias still holds state that would be left behind.
+   *
+   * Only token balances and allowances are checked, on purpose: these are the
+   * references that would make assets unreachable under the new alias. Other
+   * references (token class authorities, multisig rosters, and similar) are out
+   * of scope here and will be handled if they turn out to matter.
+   *
+   * The checks are bounded. The balance and granted-to queries use the alias as
+   * the leading chain key and stop at the first match. Allowances granted by the
+   * alias cannot use a leading chain key (grantedBy is not the first key), so
+   * that query walks the allowance index and stops at the first match.
+   */
+  private static async ensureAddressHoldsNoOrphanableState(
+    ctx: GalaChainContext,
+    ethAlias: UserAlias
+  ): Promise<void> {
+    if (await PublicKeyService.holdsNonEmptyBalance(ctx, ethAlias)) {
+      throw new OrphanedStateError(ethAlias);
+    }
+
+    if (await PublicKeyService.holdsAnyAllowance(ctx, ethAlias)) {
+      throw new OrphanedStateError(ethAlias);
+    }
+  }
+
+  private static async holdsNonEmptyBalance(ctx: GalaChainContext, owner: UserAlias): Promise<boolean> {
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenBalance.INDEX_KEY, [owner]);
+    for await (const res of iterator) {
+      const balance = ChainObject.deserialize<TokenBalance>(
+        TokenBalance,
+        Buffer.from(res.value).toString("utf8")
+      );
+      // Non-zero fungible quantity or any held NFT instance ids.
+      if (balance.getAllowanceCheckInstanceIds().length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static async holdsAnyAllowance(ctx: GalaChainContext, alias: UserAlias): Promise<boolean> {
+    // Allowances granted to the alias: grantedTo is the leading chain key, so
+    // the alias targets the records directly.
+    const grantedTo = await PublicKeyService.firstAllowanceMatch(ctx, [alias], () => true);
+    if (grantedTo) {
+      return true;
+    }
+
+    // Allowances granted by the alias: grantedBy is not the leading chain key,
+    // so it cannot be targeted directly. Walk the allowance index and stop at
+    // the first record granted by the alias.
+    return PublicKeyService.firstAllowanceMatch(ctx, [], (a) => a.grantedBy === alias);
+  }
+
+  private static async firstAllowanceMatch(
+    ctx: GalaChainContext,
+    attributes: string[],
+    predicate: (allowance: TokenAllowance) => boolean
+  ): Promise<boolean> {
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, attributes);
+    for await (const res of iterator) {
+      const allowance = ChainObject.deserialize<TokenAllowance>(
+        TokenAllowance,
+        Buffer.from(res.value).toString("utf8")
+      );
+      if (predicate(allowance)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public static async registerUser(
     ctx: GalaChainContext,
     publicKey: string | undefined,
@@ -353,6 +430,18 @@ export class PublicKeyService {
     const existingMultisigUserProfile = await PublicKeyService.getUserProfile(ctx, userAlias);
     if (existingMultisigUserProfile !== undefined) {
       throw new ProfileExistsError(userAlias, existingMultisigUserProfile.alias);
+    }
+
+    // A single-signed registration moves the address from its self-custody
+    // eth| alias to the provided alias. Reject it while the eth| alias still
+    // holds state that the new alias could not reach, so the owner moves or
+    // uses it first. Only skipped when the address registers under its own
+    // eth| alias, where there is no such transition.
+    if (publicKey && !signers) {
+      const selfCustodyAlias = asValidUserAlias(`eth|${address}`);
+      if (userAlias !== selfCustodyAlias) {
+        await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, selfCustodyAlias);
+      }
     }
 
     // put public key only for single signed users

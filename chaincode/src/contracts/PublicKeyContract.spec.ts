@@ -19,12 +19,14 @@ import {
   GetPublicKeyDto,
   RegisterUserDto,
   SubmitCallDTO,
+  TokenBalance,
   UpdatePublicKeyDto,
   UpdateUserRolesDto,
   UserAlias,
   UserProfile,
   UserProfileStrict,
   UserRole,
+  asValidUserAlias,
   createValidDTO,
   createValidSubmitDTO,
   signatures
@@ -37,8 +39,10 @@ import {
   transactionErrorMessageContains,
   transactionSuccess
 } from "@gala-chain/test";
+import BigNumber from "bignumber.js";
 
 import { PublicKeyService } from "../services";
+import { currency, nft } from "../testdata/index";
 import { PublicKeyContract } from "./PublicKeyContract";
 import {
   createDerSignedDto,
@@ -477,6 +481,154 @@ describe("RegisterUser", () => {
         signatureQuorum: 1
       })
     );
+  });
+});
+
+describe("RegisterUser with state held under the eth address", () => {
+  async function registerDto(user: UserAlias, keyPair: { publicKey: string; privateKey: string }) {
+    const dto = await createValidSubmitDTO(RegisterUserDto, { user, publicKey: keyPair.publicKey });
+    return dto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .withPublicKeySignedBy(keyPair.privateKey)
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+  }
+
+  function ethAliasOf(keyPair: { publicKey: string }): UserAlias {
+    return asValidUserAlias(`eth|${signatures.getEthAddress(keyPair.publicKey)}`);
+  }
+
+  function emptyBalanceFor(owner: UserAlias): TokenBalance {
+    const classKey = currency.tokenClassKey();
+    return new TokenBalance({
+      owner,
+      collection: classKey.collection,
+      category: classKey.category,
+      type: classKey.type,
+      additionalKey: classKey.additionalKey
+    });
+  }
+
+  it("should reject registration when the eth address holds a non-empty balance", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const balance = emptyBalanceFor(ethAlias);
+    balance.addQuantity(new BigNumber(100));
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${ethAlias}`)
+    );
+  });
+
+  it("should reject registration when the eth address holds an NFT instance", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const nftClassKey = nft.tokenClassKey();
+    const balance = new TokenBalance({
+      owner: ethAlias,
+      collection: nftClassKey.collection,
+      category: nftClassKey.category,
+      type: nftClassKey.type,
+      additionalKey: nftClassKey.additionalKey
+    });
+    balance.addInstance(new BigNumber(1));
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${ethAlias}`)
+    );
+  });
+
+  it("should reject registration when an allowance is granted to the eth address", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${ethAlias}`)
+    );
+  });
+
+  it("should reject registration when an allowance is granted by the eth address", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = asValidUserAlias("client|admin");
+    allowance.grantedBy = ethAlias;
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${ethAlias}`)
+    );
+  });
+
+  it("should allow registration when the eth address holds only an empty balance", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const balance = emptyBalanceFor(ethAlias);
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should allow registration for a fresh address with no state", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
   });
 });
 
