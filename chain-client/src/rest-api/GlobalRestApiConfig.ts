@@ -101,8 +101,6 @@ export class GlobalRestApiConfig {
   private initialization: Record<string, RestApiInitialization> = {};
   private contractApis: Record<string, ContractApiValue> = {};
   private contractApiKeysByScope: Record<string, Set<string>> = {};
-  private authorizedFabloRest: Record<string, string> = {};
-  private usesFabloRestByUrl: Record<string, boolean> = {};
   private publishedBuilderScopes = new Set<string>();
   private publishingBuilderScopes: Record<string, Promise<void>> = {};
 
@@ -209,31 +207,6 @@ export class GlobalRestApiConfig {
     return this.contractApis[key];
   }
 
-  public setAuthorizedFabloRest(
-    apiUrl: string,
-    credentials: RestApiAdminCredentials,
-    orgMsp: string,
-    token: string
-  ) {
-    this.authorizedFabloRest[fabloAuthKey(apiUrl, credentials, orgMsp)] = token;
-  }
-
-  public getAuthorizedFabloRest(
-    apiUrl: string,
-    credentials: RestApiAdminCredentials,
-    orgMsp: string
-  ): string | undefined {
-    return this.authorizedFabloRest[fabloAuthKey(apiUrl, credentials, orgMsp)];
-  }
-
-  public setUsesFabloRest(apiUrl: string, usesFabloRest: boolean) {
-    this.usesFabloRestByUrl[normalizeRestApiUrl(apiUrl)] = usesFabloRest;
-  }
-
-  public usesFabloRest(apiUrl: string): boolean {
-    return this.usesFabloRestByUrl[normalizeRestApiUrl(apiUrl)] === true;
-  }
-
   public hasPublishedBuilderScope(scope: string): boolean {
     return this.publishedBuilderScopes.has(scope);
   }
@@ -319,10 +292,6 @@ function contractApiKey(
   scope: string
 ): string {
   return JSON.stringify([normalizeRestApiUrl(apiUrl), channel, chaincode, contract, scope]);
-}
-
-function fabloAuthKey(apiUrl: string, credentials: RestApiAdminCredentials, orgMsp: string): string {
-  return JSON.stringify([normalizeRestApiUrl(apiUrl), orgMsp, credentials.adminKey, credentials.adminSecret]);
 }
 
 export const globalRestApiConfig = new GlobalRestApiConfig();

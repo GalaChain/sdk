@@ -53,20 +53,6 @@ describe("REST cache scope", () => {
     expect(globalRestApiConfig.getContractApi(second, contract).contractPath).toBe("other/assets");
   });
 
-  it("keeps Fablo tokens per credentials and organization", () => {
-    const url = "http://fablo.example";
-    const admin = { adminKey: "admin", adminSecret: "one" };
-    const other = { adminKey: "admin", adminSecret: "two" };
-
-    globalRestApiConfig.setAuthorizedFabloRest(url, admin, "Org1", "token-a");
-    globalRestApiConfig.setAuthorizedFabloRest(`${url}/`, other, "Org1", "token-b");
-    globalRestApiConfig.setAuthorizedFabloRest(url, admin, "Org2", "token-c");
-
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, admin, "Org1")).toBe("token-a");
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, other, "Org1")).toBe("token-b");
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, admin, "Org2")).toBe("token-c");
-  });
-
   it("loads a later builder's identity and contracts on an initialized endpoint", async () => {
     const url = "https://later-builder.example";
     const firstCredentials = { adminKey: "admin", adminSecret: "one" };
