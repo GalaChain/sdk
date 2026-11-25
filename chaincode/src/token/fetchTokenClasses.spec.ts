@@ -43,6 +43,28 @@ it("should FetchTokenClasses", async () => {
   expect(response).toEqual(GalaChainResponse.Success([currencyClass, nftClass]));
 });
 
+it("should return results in the requested key order across chunked reads", async () => {
+  // Given
+  const tokenClasses = Array.from({ length: 125 }, (_, i) =>
+    currency.tokenClass((plain) => ({ ...plain, additionalKey: `key-${i}` }))
+  );
+  const keys = await Promise.all(tokenClasses.map((c) => c.getKey()));
+  // Save and request in reverse order so chunk order would otherwise not match.
+  const reversedKeys = [...keys].reverse();
+
+  const { ctx, contract } = fixture(GalaChainTokenContract).savedState(...tokenClasses);
+
+  const dto: FetchTokenClassesDto = await createValidDTO(FetchTokenClassesDto, {
+    tokenClasses: reversedKeys
+  });
+
+  // When
+  const response = await contract.FetchTokenClasses(ctx, dto);
+
+  // Then
+  expect(response).toEqual(GalaChainResponse.Success([...tokenClasses].reverse()));
+});
+
 it("should throw an error if a key is missing", async () => {
   // Given
   const savedClass = nft.tokenClass();

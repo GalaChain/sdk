@@ -14,7 +14,7 @@
  */
 import { ValidationFailedError } from "@gala-chain/api";
 
-import { takeUntilUndefined } from "./utils";
+import { readInChunks, takeUntilUndefined } from "./utils";
 
 describe("takeUntilUndefined", () => {
   it("should keep leading defined parts", () => {
@@ -75,5 +75,42 @@ describe("takeUntilUndefined", () => {
 
     // Then
     expect(result).toEqual(parts);
+  });
+});
+
+describe("readInChunks", () => {
+  it("should return all results in input order", async () => {
+    // Given
+    const items = Array.from({ length: 125 }, (_, i) => i);
+
+    // When
+    const result = await readInChunks(items, async (i) => i * 2, 10);
+
+    // Then
+    expect(result).toEqual(items.map((i) => i * 2));
+  });
+
+  it("should not start a later chunk's reads before an earlier chunk resolves", async () => {
+    // Given
+    const items = [1, 2, 3, 4];
+    const events: string[] = [];
+
+    const readOne = async (item: number) => {
+      events.push(`start-${item}`);
+      // The first chunk resolves slower, so a concurrent (non-chunked) implementation would
+      // let chunk two's reads start, and even finish, before chunk one resolves.
+      await new Promise((resolve) => setTimeout(resolve, item <= 2 ? 10 : 0));
+      events.push(`finish-${item}`);
+      return item;
+    };
+
+    // When
+    const result = await readInChunks(items, readOne, 2);
+
+    // Then
+    expect(result).toEqual(items);
+    const lastFirstChunkEvent = Math.max(events.indexOf("finish-1"), events.indexOf("finish-2"));
+    const firstSecondChunkEvent = Math.min(events.indexOf("start-3"), events.indexOf("start-4"));
+    expect(firstSecondChunkEvent).toBeGreaterThan(lastFirstChunkEvent);
   });
 });

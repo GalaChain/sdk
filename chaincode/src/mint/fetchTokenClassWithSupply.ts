@@ -17,7 +17,7 @@ import { TokenClass, TokenClassKey } from "@gala-chain/api";
 import { fetchKnownBurnCount } from "../burns/fetchBurns";
 import { TokenClassNotFoundError } from "../token/TokenError";
 import { GalaChainContext } from "../types";
-import { getObjectByKey } from "../utils";
+import { getObjectByKey, readInChunks } from "../utils";
 import { fetchMintAllowanceSupply } from "./fetchMintAllowanceSupply";
 import { readMintSupply } from "./fetchMintSupply";
 
@@ -25,9 +25,7 @@ export async function fetchTokenClassesWithSupply(
   ctx: GalaChainContext,
   tokenClasses: TokenClassKey[]
 ): Promise<TokenClass[]> {
-  const fetchOps = tokenClasses.map((c) => fetchTokenClassWithKnownSupply(ctx, c));
-
-  return await Promise.all(fetchOps);
+  return readInChunks(tokenClasses, (c) => fetchTokenClassWithKnownSupply(ctx, c));
 }
 
 export async function fetchTokenClassWithKnownSupply(

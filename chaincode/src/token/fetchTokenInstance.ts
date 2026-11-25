@@ -21,6 +21,7 @@ import {
 } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
+import { readInChunks } from "../utils";
 import { ObjectNotFoundError, getObjectByKey, getObjectsByPartialCompositeKey } from "../utils/state";
 
 export async function fetchTokenInstance(
@@ -63,6 +64,5 @@ export async function fetchTokenInstances(
   ctx: GalaChainContext,
   tokenInstances: TokenInstanceKey[]
 ): Promise<TokenInstance[]> {
-  const ops = tokenInstances.map((i) => fetchTokenInstance(ctx, i));
-  return Promise.all(ops);
+  return readInChunks(tokenInstances, (i) => fetchTokenInstance(ctx, i));
 }

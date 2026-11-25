@@ -100,6 +100,25 @@ export function takeUntilUndefined(...args: (string | undefined)[]): string[] {
   return result;
 }
 
+// Default size of each sequential batch read by readInChunks.
+export const DEFAULT_CHUNK_SIZE = 50;
+
+// Reads items in sequential chunks instead of starting every read at once, preserving order.
+export async function readInChunks<T, R>(
+  items: T[],
+  readOne: (item: T) => Promise<R>,
+  chunkSize: number = DEFAULT_CHUNK_SIZE
+): Promise<R[]> {
+  const results: R[] = [];
+
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    results.push(...(await Promise.all(chunk.map(readOne))));
+  }
+
+  return results;
+}
+
 export interface dateIndexKeys {
   year: string;
   month: string;

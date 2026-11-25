@@ -46,9 +46,15 @@ import { ChainCallDTO, SubmitCallDTO } from "./dtos";
   description: "Contains list of objects representing token classes to fetch."
 })
 export class FetchTokenClassesDto extends ChainCallDTO {
+  static readonly MAX_ARR_SIZE = 1000;
+
+  @JSONSchema({
+    description: `List of token classes to fetch. Max size: ${FetchTokenClassesDto.MAX_ARR_SIZE}.`
+  })
   @ValidateNested({ each: true })
   @Type(() => TokenClassKey)
   @ArrayNotEmpty()
+  @ArrayMaxSize(FetchTokenClassesDto.MAX_ARR_SIZE)
   tokenClasses: Array<TokenClassKey>;
 }
 
@@ -133,9 +139,15 @@ export class FetchTokenClassesResponse extends ChainCallDTO {
   description: "Contains list of objects representing token instances to fetch."
 })
 export class FetchTokenInstancesDto extends ChainCallDTO {
+  static readonly MAX_ARR_SIZE = 1000;
+
+  @JSONSchema({
+    description: `List of token instances to fetch. Max size: ${FetchTokenInstancesDto.MAX_ARR_SIZE}.`
+  })
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceKey)
   @ArrayNotEmpty()
+  @ArrayMaxSize(FetchTokenInstancesDto.MAX_ARR_SIZE)
   tokenInstances: Array<TokenInstanceKey>;
 }
 
