@@ -18,23 +18,19 @@ import BigNumber from "bignumber.js";
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
-import { StaleAllowanceRefreshError, UnauthorizedAllowanceRefreshError } from "./AllowanceError";
+import { UnauthorizedAllowanceRefreshError } from "./AllowanceError";
 
 export interface AllowanceType {
   allowanceKey: AllowanceKey;
   uses: BigNumber;
   expires: number;
-  expectedUses?: BigNumber;
-  expectedExpires?: number;
 }
 
 async function refreshAllowanceProperties(
   ctx: GalaChainContext,
   allowanceKey: AllowanceKey,
   uses: BigNumber,
-  expires: number,
-  expectedUses?: BigNumber,
-  expectedExpires?: number
+  expires: number
 ): Promise<TokenAllowance> {
   const allowanceKeys: Array<string> = [
     allowanceKey.grantedTo,
@@ -48,23 +44,11 @@ async function refreshAllowanceProperties(
     allowanceKey.created.toString()
   ];
 
-  const compositeKey = ChainObject.getCompositeKeyFromParts(TokenAllowance.INDEX_KEY, allowanceKeys);
-
-  const allowance: TokenAllowance = await getObjectByKey(ctx, TokenAllowance, compositeKey);
-
-  // A caller can sign a refresh against the uses/expires it last observed. If a different
-  // refresh has already changed the allowance since then, this request is stale and must not
-  // silently overwrite the newer restriction with the (now outdated) values it was signed for.
-  const usesMismatch = expectedUses !== undefined && !expectedUses.isEqualTo(allowance.uses);
-  const expiresMismatch = expectedExpires !== undefined && expectedExpires !== allowance.expires;
-
-  if (usesMismatch || expiresMismatch) {
-    throw new StaleAllowanceRefreshError(
-      compositeKey,
-      { uses: expectedUses?.toFixed(), expires: expectedExpires },
-      { uses: allowance.uses.toFixed(), expires: allowance.expires }
-    );
-  }
+  const allowance: TokenAllowance = await getObjectByKey(
+    ctx,
+    TokenAllowance,
+    ChainObject.getCompositeKeyFromParts(TokenAllowance.INDEX_KEY, allowanceKeys)
+  );
 
   // This method supports update of uses or expiration date,
   // but not quantity, which would require more complex checks of
@@ -117,9 +101,7 @@ export async function refreshAllowances(
       ctx,
       resolvedAllowanceKey,
       allowance.uses,
-      allowance.expires,
-      allowance.expectedUses,
-      allowance.expectedExpires
+      allowance.expires
     );
 
     results.push(update);
