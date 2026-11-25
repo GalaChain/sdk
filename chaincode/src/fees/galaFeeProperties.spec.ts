@@ -21,12 +21,13 @@ import {
   createValidDTO
 } from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
+import { plainToInstance } from "class-transformer";
 import { randomUUID } from "crypto";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
 import { GalaChainContext } from "../types";
-import { setGalaFeeProperties } from "./galaFeeProperties";
+import { galaFeePropertiesIdentifier, setGalaFeeProperties } from "./galaFeeProperties";
 
 describe("setGalaFeeProperties", () => {
   it("should persist fee properties for an existing fungible token class", async () => {
@@ -78,6 +79,77 @@ describe("setGalaFeeProperties", () => {
 
     // Then
     await expect(result).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("should allow re-setting the same token tuple", async () => {
+    // Given
+    const currencyClass: TokenClass = currency.tokenClass();
+    const { collection, category, type, additionalKey, instance } = currency.tokenInstance();
+
+    const existing = plainToInstance(FeeProperties, {
+      id: galaFeePropertiesIdentifier,
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currencyClass, existing);
+
+    const dto = await createValidDTO(FeePropertiesDto, {
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance,
+      uniqueKey: randomUUID()
+    });
+
+    // When
+    const result = await setGalaFeeProperties(ctx, dto);
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(result).toBeInstanceOf(FeeProperties);
+    expect(getWrites()).toEqual(writesMap(result));
+  });
+
+  it("should reject a different token tuple once one is configured", async () => {
+    // Given
+    const currencyClass: TokenClass = currency.tokenClass();
+    const { collection, category, type, additionalKey, instance } = currency.tokenInstance();
+
+    const existing = plainToInstance(FeeProperties, {
+      id: galaFeePropertiesIdentifier,
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currencyClass, existing);
+
+    const dto = await createValidDTO(FeePropertiesDto, {
+      collection,
+      category: `${category}2`,
+      type,
+      additionalKey,
+      instance,
+      uniqueKey: randomUUID()
+    });
+
+    // When
+    const result = setGalaFeeProperties(ctx, dto);
+
+    // Then
+    await expect(result).rejects.toBeInstanceOf(ValidationFailedError);
+    await expect(result).rejects.toThrow("fee currency cannot be changed in place");
   });
 
   it("should reject a non-fungible token class", async () => {

@@ -51,6 +51,32 @@ export async function fetchGalaFeeProperties(ctx: GalaChainContext): Promise<Fee
 export async function setGalaFeeProperties(ctx: GalaChainContext, dto: FeePropertiesDto) {
   const { collection, category, type, additionalKey, instance } = dto;
 
+  // Once a fee token tuple is configured it cannot be pointed at a different token.
+  // Outstanding fee authorizations and pending balances record only a numeric quantity,
+  // not the token that funded them, so quantities funded by different tokens would net
+  // together with no way to tell their units apart. Re-applying the same tuple, or
+  // changing unrelated fields, is still allowed; first-time setup is unaffected.
+  const existing = await fetchGalaFeeProperties(ctx);
+
+  if (existing instanceof FeeProperties) {
+    const sameToken =
+      existing.collection === collection &&
+      existing.category === category &&
+      existing.type === type &&
+      existing.additionalKey === additionalKey &&
+      existing.instance.isEqualTo(instance);
+
+    if (!sameToken) {
+      throw new ValidationFailedError(
+        `The fee currency cannot be changed in place because outstanding fee accounting is ` +
+          `denominated only by quantity. Currently configured: ` +
+          `${existing.collection}|${existing.category}|${existing.type}|${existing.additionalKey}|` +
+          `${existing.instance.toString()}; requested: ` +
+          `${collection}|${category}|${type}|${additionalKey}|${instance.toString()}`
+      );
+    }
+  }
+
   // The fee currency must reference an existing token class that can settle fees.
   // Fetching the class rejects a nonexistent selection; a non-fungible class is
   // incompatible with fractional fee calculations and burn/transfer splitting.
