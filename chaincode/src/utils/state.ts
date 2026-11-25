@@ -192,13 +192,15 @@ export async function deleteChainObject(ctx: GalaChainContext, data: ChainObject
  * @param objectType
  * @param attributes
  * @param constructor
+ * @param limit Maximum number of rows to read before failing. Defaults to TOTAL_RESULTS_LIMIT.
  * @returns Array of Chain Objects deserialized using the provided constructor
  */
 export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
   ctx: GalaChainContext,
   objectType: string,
   attributes: string[],
-  constructor: ClassConstructor<Inferred<T, ChainObject>>
+  constructor: ClassConstructor<Inferred<T, ChainObject>>,
+  limit: number = TOTAL_RESULTS_LIMIT
 ): Promise<Array<T>> {
   return withStateSpan(
     ctx,
@@ -220,9 +222,9 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
 
         // Stop as soon as the limit is reached, so we don't keep iterating
         // and deserializing results that would be rejected anyway.
-        if (allResults.length >= TOTAL_RESULTS_LIMIT) {
+        if (allResults.length >= limit) {
           const message =
-            `Reached total results limit (${TOTAL_RESULTS_LIMIT}). ` +
+            `Reached total results limit (${limit}). ` +
             `It means your results would be probably incomplete. ` +
             `Please narrow your query or use pagination.`;
 

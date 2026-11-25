@@ -232,8 +232,14 @@ export class TerminateTokenSwapDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
-    "Legacy FetchTokenSwapsDto. Provide a created-time lower bound as a Unix epoch timestamp in milliseconds (ms) to limit results, or leave empty to query all swaps."
+    "Legacy FetchTokenSwapsDto. Provide a created-time lower bound as a Unix epoch timestamp in milliseconds (ms) to limit results, or leave empty to query all swaps. " +
+    "Deprecated: use the indexed, paginated FetchTokenSwapsByInstanceOffered, FetchTokenSwapsByInstanceWanted, " +
+    "FetchTokenSwapsOfferedByUser, or FetchTokenSwapsOfferedToUser APIs instead."
 })
+/**
+ * @deprecated Use the indexed, paginated FetchTokenSwapsByInstanceOffered, FetchTokenSwapsByInstanceWanted,
+ * FetchTokenSwapsOfferedByUser, or FetchTokenSwapsOfferedToUser APIs instead.
+ */
 export class FetchTokenSwapsDto extends ChainCallDTO {
   @JSONSchema({
     description:

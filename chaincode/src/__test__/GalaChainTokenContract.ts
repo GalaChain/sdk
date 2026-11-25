@@ -760,6 +760,10 @@ export default class GalaChainTokenContract extends GalaContract {
     return terminateTokenSwap(ctx, dto.swapRequestId);
   }
 
+  /**
+   * @deprecated Use FetchTokenSwapsByInstanceOffered, FetchTokenSwapsByInstanceWanted,
+   * FetchTokenSwapsOfferedByUser, or FetchTokenSwapsOfferedToUser instead.
+   */
   @UnsignedEvaluate({
     in: FetchTokenSwapsDto,
     out: { arrayOf: TokenSwapRequest }

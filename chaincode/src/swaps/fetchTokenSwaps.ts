@@ -12,11 +12,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenSwapRequest } from "@gala-chain/api";
+import { FetchTokenSwapsByInstanceDto, TokenSwapRequest } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKey } from "../utils";
 
+/**
+ * @deprecated Use the indexed, paginated fetchTokenSwapsByInstanceOffered, fetchTokenSwapsByInstanceWanted,
+ * fetchTokenSwapsOfferedByUser, or fetchTokenSwapsOfferedToUser helpers instead. This legacy fetch is
+ * bounded to FetchTokenSwapsByInstanceDto.MAX_LIMIT matching rows and fails instead of truncating
+ * silently when more rows match.
+ */
 export async function fetchTokenSwaps(
   ctx: GalaChainContext,
   created: number | undefined
@@ -25,7 +31,8 @@ export async function fetchTokenSwaps(
     ctx,
     TokenSwapRequest.INDEX_KEY,
     [],
-    TokenSwapRequest
+    TokenSwapRequest,
+    FetchTokenSwapsByInstanceDto.MAX_LIMIT
   );
 
   if (created === undefined || !isFinite(created)) {
