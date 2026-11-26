@@ -14,7 +14,9 @@
  */
 import {
   ChainCallDTO,
+  ChainError,
   ChainObject,
+  ErrorCode,
   FeeAuthorizationDto,
   FeeAuthorizationResDto,
   FeePendingBalance,
@@ -128,14 +130,21 @@ export async function creditFeeBalance(
     userPendingAuthorizationBalanceChainKeys
   );
 
-  const existingBalance = await getObjectByKey(
+  // Only a missing record is a legitimate first credit. A read or parse failure is not proof
+  // of absence, so propagate it instead of overwriting an existing pending balance with a
+  // fresh zero record.
+  const existingBalance: FeePendingBalance | ChainError = await getObjectByKey(
     ctx,
     FeePendingBalance,
     userPendingAuthorizationBalanceChainKey
-  ).catch(() => undefined);
+  ).catch((e) => ChainError.from(e));
+
+  if (existingBalance instanceof ChainError && existingBalance.code !== ErrorCode.NOT_FOUND) {
+    throw existingBalance;
+  }
 
   const userPendingAuthorizationBalance =
-    existingBalance ??
+    (existingBalance instanceof FeePendingBalance ? existingBalance : undefined) ??
     plainToInstance(FeePendingBalance, {
       owner: authorizedBy,
       quantity: new BigNumber("0"),

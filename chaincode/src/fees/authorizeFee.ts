@@ -104,11 +104,20 @@ export async function authorizeFee(
     txId
   ]);
 
-  const existingAuthorization = await getObjectByKey(ctx, FeeAuthorization, authorizationCompositeKey).catch(
-    () => undefined
-  );
+  // Only a missing record means no prior authorization was recorded in this transaction. A
+  // read or parse failure is not proof of absence, so propagate it instead of treating the
+  // slot as free and recording a second authorization over it.
+  const existingAuthorization: FeeAuthorization | ChainError = await getObjectByKey(
+    ctx,
+    FeeAuthorization,
+    authorizationCompositeKey
+  ).catch((e) => ChainError.from(e));
 
-  if (existingAuthorization !== undefined) {
+  if (existingAuthorization instanceof ChainError && existingAuthorization.code !== ErrorCode.NOT_FOUND) {
+    throw existingAuthorization;
+  }
+
+  if (existingAuthorization instanceof FeeAuthorization) {
     throw new ConflictError(
       `FeeAuthorization already recorded for authority ${authority} in transaction ${txId}. ` +
         `Repeated fee authorizations within the same transaction are not permitted.`

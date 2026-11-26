@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FeeThresholdUses, asValidUserRef, createValidChainObject } from "@gala-chain/api";
+import { ChainObject, FeeThresholdUses, asValidUserRef, createValidChainObject } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 
@@ -96,5 +96,24 @@ describe("fetchFeeThresholdUses", () => {
     expect(result.user).toEqual(`eth|${user.ethAddress}`);
     expect(result.cumulativeUses).toEqual(new BigNumber("0"));
     expect(result.cumulativeFeeQuantity).toEqual(new BigNumber("0"));
+  });
+
+  it("should propagate a usage read failure instead of reporting zero counters", async () => {
+    // Given
+    const user = users.testUser1;
+    const useThresholdChainKey = ChainObject.getCompositeKeyFromParts(FeeThresholdUses.INDEX_KEY, [
+      feeCode,
+      user.identityKey
+    ]);
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(user)
+      .savedKVState({ key: useThresholdChainKey, value: "not-a-valid-chain-object" });
+
+    // When
+    const result = fetchFeeThresholdUses(ctx, { feeCode, user: user.identityKey });
+
+    // Then
+    await expect(result).rejects.toThrow();
   });
 });

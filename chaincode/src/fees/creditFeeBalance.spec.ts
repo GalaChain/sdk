@@ -406,6 +406,53 @@ describe("creditFeeBalance", () => {
     expect(response.Message).toContain("other-channel");
   });
 
+  it("propagates a pending balance read failure instead of crediting a fresh zero balance", async () => {
+    // Given an unparseable value stored under the authority's pending balance key
+    const authorizedFeeQuantity = new BigNumber("100");
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+      authority: feeAuthority.identityKey,
+      quantity: authorizedFeeQuantity,
+      signerPublicKey: feeAuthority.publicKey
+    });
+    authDto.sign(feeAuthority.privateKey, true);
+
+    const savedPublicKey = new TestPublicKey();
+    savedPublicKey.publicKey = feeAuthority.publicKey;
+    savedPublicKey.userId = feeAuthority.identityKey;
+
+    const pendingBalanceKey = ChainObject.getCompositeKeyFromParts(FeePendingBalance.INDEX_KEY, [
+      feeAuthority.identityKey
+    ]);
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(feeAuthority)
+      .savedState(savedPublicKey)
+      .savedKVState({ key: pendingBalanceKey, value: "not-a-valid-chain-object" });
+
+    const verificationDto = await createValidSubmitDTO(FeeVerificationDto, {
+      authorization: authDto.serialize(),
+      authority: feeAuthority.identityKey,
+      created: 1,
+      txId: "tx-1",
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "outer-key-1"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = (await contract.CreditFeeBalance(ctx, verificationDto)) as {
+      Status: GalaChainResponseType;
+    };
+
+    // Then
+    expect(response.Status).toEqual(GalaChainResponseType.Error);
+    expect(getWrites()).not.toHaveProperty(pendingBalanceKey);
+  });
+
   it("should require a unique key when setting fee properties", async () => {
     const properties = {
       collection: "GALA",

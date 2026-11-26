@@ -19,6 +19,7 @@ import {
   FeeAuthorizationResDto,
   FeeProperties,
   GalaChainResponse,
+  GalaChainResponseType,
   TokenBalance,
   TokenClass,
   TokenInstance,
@@ -236,5 +237,56 @@ describe("authorizeFee", () => {
 
     // Then
     await expect(secondAuthorization).rejects.toThrow(ConflictError);
+  });
+
+  it("propagates an authorization read failure instead of recording a second authorization", async () => {
+    // Given an unparseable value stored under this transaction's authorization key
+    const currencyInstance: TokenInstance = currency.tokenInstance();
+    const currencyClass: TokenClass = currency.tokenClass();
+    const userBalance: TokenBalance = currency.tokenBalance();
+    const authorizedFeeQuantity = new BigNumber("100");
+
+    const { collection, category, type, additionalKey, instance } = currencyInstance;
+    const feeProperties: FeeProperties = plainToInstance(FeeProperties, {
+      id: "galachain",
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance
+    });
+
+    const f = fixture(GalaChainFeeContract)
+      .registeredUsers(users.testUser1)
+      .savedState(feeProperties, currencyInstance, currencyClass, userBalance);
+
+    const { year, month, day } = txUnixTimeToDateIndexKeys(f.ctx.txUnixTime);
+    const txId = f.ctx.stub.getTxID();
+    const authorizationCompositeKey = FeeAuthorization.getCompositeKeyFromParts(FeeAuthorization.INDEX_KEY, [
+      users.testUser1.identityKey,
+      year,
+      month,
+      day,
+      txId
+    ]);
+    f.savedKVState({ key: authorizationCompositeKey, value: "not-a-valid-chain-object" });
+
+    const dto = await createValidDTO(FeeAuthorizationDto, {
+      authority: users.testUser1.identityKey,
+      quantity: authorizedFeeQuantity,
+      uniqueKey: randomUUID()
+    });
+
+    const signedDto = dto
+      .withOperation("asset-channel_basic-asset_GalaChainFee:AuthorizeFee")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = (await f.contract.AuthorizeFee(f.ctx, signedDto)) as {
+      Status: GalaChainResponseType;
+    };
+
+    // Then
+    expect(response.Status).toEqual(GalaChainResponseType.Error);
   });
 });
