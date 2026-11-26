@@ -12,7 +12,55 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import * as dataUtils from "../utils/data";
 import { TypedDataEncoder } from "./typed-data";
+
+describe("TypedDataEncoder domain.salt", () => {
+  it("accepts a 32-byte hex salt", () => {
+    // Given
+    const salt = `0x${"ab".repeat(32)}`;
+
+    // When
+    const hash = TypedDataEncoder.hashDomain({ name: "d", salt });
+
+    // Then
+    expect(hash).toEqual(expect.any(String));
+  });
+
+  it("rejects an over-width salt before decoding it", () => {
+    // Given
+    const oversizedSalt = `0x${"ab".repeat(32)}cd`; // 33 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: oversizedSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+  });
+
+  it("rejects an under-width salt", () => {
+    // Given
+    const shortSalt = `0x${"ab".repeat(31)}`; // 31 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: shortSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+  });
+
+  it("rejects a wrong-width salt without decoding it", () => {
+    // Given
+    const getBytesSpy = jest.spyOn(dataUtils, "getBytes");
+    const oversizedSalt = `0x${"ab".repeat(40)}`; // 40 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: oversizedSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+    expect(getBytesSpy.mock.calls.some((call) => call[0] === oversizedSalt)).toEqual(false);
+
+    getBytesSpy.mockRestore();
+  });
+});
 
 describe("TypedDataEncoder type graph", () => {
   it("keeps shared descendants on every parent", () => {

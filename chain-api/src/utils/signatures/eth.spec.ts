@@ -844,4 +844,49 @@ describe("EIP-712", () => {
     // When & Then
     expect(() => normalizeSecp256k1Signature(oversizedBody)).toThrow(InvalidSignatureFormatError);
   });
+
+  it("should not carry the whole oversized signature in the error message or payload", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const oversized = `1:${signature}${"0".repeat(500)}`;
+
+    // When
+    let caught: unknown;
+    try {
+      signatures.parseSecp256k1Signature(oversized);
+    } catch (e) {
+      caught = e;
+    }
+
+    // Then
+    const error = caught as InstanceType<typeof InvalidSignatureFormatError>;
+    expect(error).toBeInstanceOf(InvalidSignatureFormatError);
+    expect(error.message).not.toContain(oversized);
+    expect(JSON.stringify(error.payload)).not.toContain(oversized);
+    expect(error.payload?.length).toEqual(oversized.length);
+    expect(error.payload?.prefix).toEqual(oversized.slice(0, 16));
+  });
+
+  it("should not carry the whole oversized signature body in the error message or payload", () => {
+    // Given
+    const oversizedBody = "0".repeat(500);
+
+    // When
+    let caught: unknown;
+    try {
+      normalizeSecp256k1Signature(oversizedBody);
+    } catch (e) {
+      caught = e;
+    }
+
+    // Then
+    const error = caught as InstanceType<typeof InvalidSignatureFormatError>;
+    expect(error).toBeInstanceOf(InvalidSignatureFormatError);
+    expect(error.message).not.toContain(oversizedBody);
+    expect(JSON.stringify(error.payload)).not.toContain(oversizedBody);
+    expect(error.payload?.length).toEqual(oversizedBody.length);
+    expect(error.payload?.prefix).toEqual(oversizedBody.slice(0, 16));
+  });
 });

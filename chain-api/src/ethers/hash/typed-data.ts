@@ -185,6 +185,14 @@ function getBaseEncoder(type: string): null | ((value: any) => string) {
           "value",
           value
         );
+        // Reject a wrong-width hex string by its length before decoding it, so an
+        // oversized value cannot force decode work ahead of the fixed-width check below.
+        assertArgument(
+          typeof value !== "string" || value.length === 2 + width * 2,
+          `invalid length for ${type}`,
+          "value",
+          value
+        );
         const bytes = getBytes(value);
         assertArgument(bytes.length === width, `invalid length for ${type}`, "value", value);
         return hexPadRight(value);

@@ -269,6 +269,13 @@ const MAX_CHAIN_ID_PREFIX_LENGTH = 78;
 const MAX_SIGNATURE_BODY_LENGTH = 146;
 const MAX_SIGNATURE_LENGTH = MAX_CHAIN_ID_PREFIX_LENGTH + 1 + MAX_SIGNATURE_BODY_LENGTH;
 
+// Error payload for an oversized signature. Carry only its length and a short
+// prefix so the complete value is never reflected back in an error message or payload.
+const OVERSIZED_SIGNATURE_PREFIX_LENGTH = 16;
+function oversizedSignaturePayload(s: string): Record<string, unknown> {
+  return { length: s.length, prefix: s.slice(0, OVERSIZED_SIGNATURE_PREFIX_LENGTH) };
+}
+
 // A chain-id prefix carries the EIP-712 domain chain id of the signed payload.
 // Parse it strictly: an empty prefix clears the chain id, a run of decimal
 // digits is kept as its canonical value, and anything else is rejected. Values
@@ -297,7 +304,10 @@ function parsePrefixChainId(prefix: string): number | string | "delete" {
 // copy of the DTO, so the caller's DTO keeps reporting its original domain.
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
   if (s.length > MAX_SIGNATURE_LENGTH) {
-    throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, { signature: s });
+    throw new InvalidSignatureFormatError(
+      `Signature is too long: ${s.length} characters.`,
+      oversizedSignaturePayload(s)
+    );
   }
 
   const colonIndex = s.indexOf(":");
@@ -352,7 +362,10 @@ function isDerEncodedSignature(hex: string): boolean {
 
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
   if (s.length > MAX_SIGNATURE_BODY_LENGTH) {
-    throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, { signature: s });
+    throw new InvalidSignatureFormatError(
+      `Signature is too long: ${s.length} characters.`,
+      oversizedSignaturePayload(s)
+    );
   }
 
   // DER format, optionally preceded by 0x
