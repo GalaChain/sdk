@@ -29,6 +29,7 @@ import {
   TokenClassKey,
   TokenInstanceKey,
   TokenMintConfiguration,
+  ValidationFailedError,
   createValidChainObject
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
@@ -36,11 +37,11 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { currency } from "../testdata/index";
+import { currency, nft } from "../testdata/index";
 import { GalaChainContext } from "../types";
 import { mintTokenExitGate } from "./exitGateImplementations";
 import { percentageOfQuantity } from "./extendedFeeGateProcessing";
-import { batchMintTokenFeeGate } from "./feeGateImplementations";
+import { batchMintTokenFeeGate, mintPreProcessing } from "./feeGateImplementations";
 
 const tokenClass = {
   collection: "GALA",
@@ -290,5 +291,107 @@ describe("mintTokenExitGate", () => {
 
     // Then
     expect(getWrites()).not.toEqual({});
+  });
+
+  it("fails an NFT mint when the configuration defines a post-mint burn", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...nft.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(nft.tokenClass(), configuration);
+
+    // When
+    const result = mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: nft.tokenClassKey(),
+        quantity: new BigNumber("1"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([nft.tokenInstance1Key()])
+    );
+
+    // Then
+    await expect(result).rejects.toThrow(ValidationFailedError);
+  });
+
+  it("fails an NFT mint when the configuration defines a post-mint lock", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...nft.tokenClassKey(),
+      postMintLock: plainToInstance(PostMintLockConfiguration, {
+        lockName: "postmint",
+        lockAuthority: users.testUser1.identityKey,
+        expirationModifier: 0,
+        lockPercentage: 1
+      })
+    });
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(nft.tokenClass(), configuration);
+
+    // When
+    const result = mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: nft.tokenClassKey(),
+        quantity: new BigNumber("1"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([nft.tokenInstance1Key()])
+    );
+
+    // Then
+    await expect(result).rejects.toThrow(ValidationFailedError);
+  });
+
+  it("fails an NFT mint when the configuration defines a pre-mint burn", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...nft.tokenClassKey(),
+      preMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0.25 })
+    });
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(nft.tokenClass(), configuration);
+
+    // When
+    const result = mintPreProcessing(ctx, {
+      tokenClass: nft.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1"),
+      feeCode: FeeGateCodes.MintToken
+    });
+
+    // Then
+    await expect(result).rejects.toThrow(ValidationFailedError);
+  });
+
+  it("mints an NFT normally when the configuration defines no hooks", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...nft.tokenClassKey()
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(nft.tokenClass(), configuration);
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: nft.tokenClassKey(),
+        quantity: new BigNumber("1"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([nft.tokenInstance1Key()])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(getWrites()).toEqual({});
   });
 });

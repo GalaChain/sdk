@@ -28,6 +28,7 @@ import {
   TokenMintConfiguration,
   UserAlias,
   UserRef,
+  ValidationFailedError,
   createValidDTO
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
@@ -104,7 +105,7 @@ export interface ILockOnMintProcessing {
 }
 
 export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnMintProcessing) {
-  const { tokenClass, tokens, owner, quantity, lockConfiguration, reservedQuantity } = data;
+  const { tokenClass, owner, quantity, lockConfiguration, reservedQuantity } = data;
   const { collection, category, type, additionalKey } = tokenClass;
 
   const tokenClassEntry: TokenClass = await getObjectByKey(
@@ -138,15 +139,10 @@ export async function lockOnMintProcessing(ctx: GalaChainContext, data: ILockOnM
   // only support lock-on-mint postprocessing for fungibles, initially.
   // we would need to know a specific instance to lock for NFTs
   if (tokenClassEntry.isNonFungible) {
-    ctx.logger.info(
-      `lockOnMintProcessing called for NFT token(s) [${tokens.length}] ` +
-        `minted for owner ${owner}. TokenMintConfiguration for TokenClass ` +
-        `${[collection, category, type, additionalKey].join("|")} with ` +
-        `postMintLock configuration defined, however ` +
-        `lockOnMintProcessing does not yet support NFT post-mint locks.`
+    throw new ValidationFailedError(
+      `TokenMintConfiguration for TokenClass ${[collection, category, type, additionalKey].join("|")} ` +
+        `defines a postMintLock configuration, which is not supported for non-fungible token classes.`
     );
-
-    return;
   } else {
     if (!mintQuantityToLock.isGreaterThan(0)) {
       return;

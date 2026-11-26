@@ -28,6 +28,7 @@ import {
   TokenInstance,
   TokenInstanceKey,
   UserAlias,
+  ValidationFailedError,
   createValidDTO
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
@@ -77,7 +78,7 @@ export async function burnToMintProcessing(
   ctx: GalaChainContext,
   data: IBurnToMintProcessing
 ): Promise<BigNumber> {
-  const { tokenClass, tokens, owner, quantity, feeCode, burnConfiguration } = data;
+  const { tokenClass, owner, quantity, feeCode, burnConfiguration } = data;
   const { collection, category, type, additionalKey } = tokenClass;
 
   const burnPercentage = burnConfiguration.burnPercentage;
@@ -104,14 +105,11 @@ export async function burnToMintProcessing(
   // burning those individual instances,
   // if one were so inclined.
   if (tokenClassEntry.isNonFungible) {
-    ctx.logger.info(
-      `burnToMintProcessing called for NFT token with tokens array of length ${tokens.length}. ` +
-        `feeCode ${feeCode} and TokenMintConfiguration for TokenClass ` +
-        `${[collection, category, type, additionalKey].join("|")} defined, however ` +
-        `burnToMintProcessing does not yet support NFT post-mint or pre-mint burns.`
+    throw new ValidationFailedError(
+      `TokenMintConfiguration for TokenClass ${[collection, category, type, additionalKey].join("|")} ` +
+        `defines a preMintBurn or postMintBurn configuration, which is not supported for ` +
+        `non-fungible token classes.`
     );
-
-    return new BigNumber(0);
   } else {
     const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
 
