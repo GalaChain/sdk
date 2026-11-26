@@ -14,6 +14,7 @@
  */
 import {
   ChainObject,
+  ConflictError,
   FeeBalanceCreditReceipt,
   FeePendingBalance,
   FeeReceiptStatus,
@@ -80,6 +81,46 @@ describe("settleFeeBalances", () => {
 
     // Then
     await expect(settle).rejects.toThrow(ObjectKeyMismatchError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should leave an already settled balance unchanged", async () => {
+    // Given
+    const balance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("0")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(balance);
+
+    // When
+    const response = await settleFeeBalances(ctx, { chainKeys: [balance.getCompositeKey()] });
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(getWrites()).toEqual({});
+    expect(response.results).toHaveLength(1);
+    expect(response.results[0].receipt).toBeUndefined();
+  });
+
+  it("should reject a balance with a negative quantity", async () => {
+    // Given
+    const balance = plainToInstance(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("-5")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(balance);
+
+    // When
+    const settle = settleFeeBalances(ctx, { chainKeys: [balance.getCompositeKey()] });
+
+    // Then
+    await expect(settle).rejects.toThrow(ConflictError);
     expect(getWrites()).toEqual({});
   });
 });
