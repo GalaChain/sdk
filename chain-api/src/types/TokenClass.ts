@@ -143,11 +143,14 @@ export class TokenClass extends ChainObject {
   public decimals: number; // This can only be expanded after creation
 
   @JSONSchema({
-    description: "Maximum supply. Zero and Infinity are unlimited."
+    description:
+      "Maximum supply. Zero and Infinity are unlimited. " +
+      "Lifetime cap on gross minted supply; burns do not free room to mint more."
   })
   @IsNotEmpty()
   @BigNumberIsNotNegative()
   @BigNumberProperty({ allowInfinity: true })
+  // Lifetime cap on gross minted supply; burns do not free room to mint more.
   public maxSupply: BigNumber;
 
   @IsBoolean()
