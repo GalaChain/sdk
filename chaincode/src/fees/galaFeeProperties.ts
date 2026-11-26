@@ -15,11 +15,13 @@
 import {
   ChainError,
   ChainObject,
+  ErrorCode,
   FeeProperties,
   FeePropertiesDto,
   TokenClass,
   ValidationFailedError
 } from "@gala-chain/api";
+import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
@@ -46,6 +48,56 @@ export async function fetchGalaFeeProperties(ctx: GalaChainContext): Promise<Fee
   ).catch((e) => e);
 
   return feeProperties;
+}
+
+/**
+ * Resolves the decimal precision of the configured fee payment token, when it can be read on
+ * the current channel. Returns undefined when either the fee properties or the token class are
+ * not available here, so callers skip a precision check they cannot perform rather than block
+ * a fee on a channel that does not hold the token.
+ */
+export async function fetchGalaFeeTokenDecimals(ctx: GalaChainContext): Promise<number | undefined> {
+  const feeProperties = await fetchGalaFeeProperties(ctx);
+
+  if (!(feeProperties instanceof FeeProperties)) {
+    return undefined;
+  }
+
+  const { collection, category, type, additionalKey } = feeProperties;
+  const tokenClassKey = TokenClass.getCompositeKeyFromParts(TokenClass.INDEX_KEY, [
+    collection,
+    category,
+    type,
+    additionalKey
+  ]);
+
+  const tokenClass: TokenClass | ChainError = await getObjectByKey(ctx, TokenClass, tokenClassKey).catch(
+    (e) => ChainError.from(e)
+  );
+
+  if (tokenClass instanceof ChainError) {
+    if (tokenClass.code === ErrorCode.NOT_FOUND) {
+      return undefined;
+    }
+    throw tokenClass;
+  }
+
+  return tokenClass.decimals;
+}
+
+/**
+ * Rejects a fee quantity that carries more decimal places than the payment token supports.
+ * `description` names the amount being checked so the message points at the offending value.
+ */
+export function assertFeeTokenPrecision(description: string, amount: BigNumber, tokenDecimals: number): void {
+  const decimalPlaces = amount.decimalPlaces() ?? 0;
+
+  if (decimalPlaces > tokenDecimals) {
+    throw new ValidationFailedError(
+      `${description} ${amount.toFixed()} carries ${decimalPlaces} decimal places, more than the ` +
+        `${tokenDecimals} the payment token supports.`
+    );
+  }
 }
 
 export async function setGalaFeeProperties(ctx: GalaChainContext, dto: FeePropertiesDto) {

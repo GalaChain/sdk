@@ -16,6 +16,7 @@ import {
   FeeAccelerationRateType,
   FeeCodeDefinition,
   FeeCodeDefinitionDto,
+  FeeProperties,
   GalaChainResponse,
   TokenBalance,
   TokenClass,
@@ -23,13 +24,14 @@ import {
   UserRole,
   createValidSubmitDTO
 } from "@gala-chain/api";
-import { fixture, randomUser } from "@gala-chain/test";
+import { fixture, randomUser, transactionErrorMessageContains } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
+import { galaFeePropertiesIdentifier } from "./galaFeeProperties";
 
 describe("defineFeeSchedule", () => {
   it("should save FeeCodeDefinitions on chain", async () => {
@@ -82,5 +84,44 @@ describe("defineFeeSchedule", () => {
     });
 
     expect(response).toEqual(GalaChainResponse.Success(resDto));
+  });
+
+  it("should reject a fixed fee amount finer than the configured payment token", async () => {
+    // Given
+    const currencyInstance: TokenInstance = currency.tokenInstance();
+    const feeToken: TokenClass = currency.tokenClass();
+    feeToken.decimals = 2;
+    const userBalance: TokenBalance = currency.tokenBalance();
+
+    const feeProperties = plainToInstance(FeeProperties, {
+      id: galaFeePropertiesIdentifier,
+      ...currency.tokenClassKeyPlain(),
+      instance: new BigNumber(0)
+    });
+
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const { ctx, contract } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(feeAuthority)
+      .savedState(currencyInstance, feeToken, userBalance, feeProperties)
+      .savedRangeState([]);
+
+    const dto = await createValidSubmitDTO(FeeCodeDefinitionDto, {
+      feeCode: "TestFeeContractFunction",
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 1,
+      baseQuantity: new BigNumber("0.004"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.CuratorDefined,
+      feeAccelerationRate: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:DefineFeeSchedule")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = await contract.DefineFeeSchedule(ctx, dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("decimal places"));
   });
 });

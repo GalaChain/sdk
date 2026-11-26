@@ -19,6 +19,7 @@ import {
   FeeCodeDefinition,
   FeeCodeDefinitionDto,
   FeePendingBalance,
+  FeeProperties,
   FeeReceiptStatus,
   FeeThresholdUses,
   FeeUserPaymentReceipt,
@@ -32,9 +33,11 @@ import BigNumber from "bignumber.js";
 import { instanceToInstance, plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
+import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
 import { txUnixTimeToDateIndexKeys } from "../utils";
 import { galaFeeGate, incrementCumulativeUsesAndCalculateFee } from "./galaFeeGate";
+import { galaFeePropertiesIdentifier } from "./galaFeeProperties";
 
 describe("feeGate", () => {
   const feeCode1 = "testCode";
@@ -881,6 +884,56 @@ describe("feeGate", () => {
         expectedUsageWrite
       )
     );
+  });
+
+  it("rejects a cross-channel fee finer than the payment token before debiting pending balance", async () => {
+    // Given
+    const feeToken = currency.tokenClass();
+    feeToken.decimals = 2;
+
+    const feeProperties = plainToInstance(FeeProperties, {
+      id: galaFeePropertiesIdentifier,
+      ...currency.tokenClassKeyPlain(),
+      instance: new BigNumber(0)
+    });
+
+    // Additive tier with a zero rate charges its baseQuantity of 0.004 on every use. The gate
+    // keeps that at three decimals, more than the two-decimal payment token supports.
+    const overPreciseDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("0.004"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: true
+    });
+
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("5"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeProperties, feeToken, overPreciseDefinition, userThresholdUses, userPendingBalance);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(ValidationFailedError);
+    expect(getWrites()).toEqual({});
   });
 
   it.each(["2", "0.5"])(

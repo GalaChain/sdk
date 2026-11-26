@@ -27,6 +27,7 @@ import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKey, putChainObject } from "../utils";
+import { assertFeeTokenPrecision, fetchGalaFeeTokenDecimals } from "./galaFeeProperties";
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
@@ -111,6 +112,15 @@ export async function galaFeeGate(ctx: GalaChainContext, data: GalaFeeGateParams
   assertFeeWithinMaxAcceptable(data.feeCode, feeAmount, data.maxAcceptableFee);
 
   if (feeAmount.isGreaterThan("0")) {
+    // Reject an assessed fee that carries more decimal places than the payment token supports,
+    // before any payment path runs. The immediate payment, cross-channel pending-balance debit,
+    // receipts and usage accounting then all settle the one validated amount instead of each
+    // path quantizing it differently.
+    const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
+    if (feeTokenDecimals !== undefined) {
+      assertFeeTokenPrecision(`Assessed fee for fee code ${data.feeCode}`, feeAmount, feeTokenDecimals);
+    }
+
     const isCrossChannelFee = selectedDefinition?.isCrossChannel ?? false;
 
     if (isCrossChannelFee) {

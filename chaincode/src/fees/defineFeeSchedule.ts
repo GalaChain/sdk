@@ -17,6 +17,7 @@ import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
+import { assertFeeTokenPrecision, fetchGalaFeeTokenDecimals } from "./galaFeeProperties";
 
 export async function defineFeeSchedule(
   ctx: GalaChainContext,
@@ -43,6 +44,15 @@ export async function defineFeeSchedule(
     feeAccelerationRate,
     isCrossChannel
   });
+
+  // Reject fixed fee amounts finer than the configured payment token, when its precision can be
+  // read here, so a schedule cannot assess an amount the token cannot represent. A channel that
+  // does not hold the fee token leaves the decimals unavailable and keeps the schedule definable.
+  const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
+  if (feeTokenDecimals !== undefined) {
+    assertFeeTokenPrecision(`baseQuantity for fee code ${feeCode}`, baseQuantity, feeTokenDecimals);
+    assertFeeTokenPrecision(`maxQuantity for fee code ${feeCode}`, maxQuantity, feeTokenDecimals);
+  }
 
   await putChainObject(ctx, feeCodeDef);
 

@@ -65,7 +65,11 @@ import {
   isFeeExempt,
   writeUsageAndCalculateFeeAmount
 } from "./galaFeeGate";
-import { fetchGalaFeeProperties } from "./galaFeeProperties";
+import {
+  assertFeeTokenPrecision,
+  fetchGalaFeeProperties,
+  fetchGalaFeeTokenDecimals
+} from "./galaFeeProperties";
 import { payFeeFromCrossChannelAuthorization } from "./payFeeFromCrossChannelAuthorization";
 import { payFeeImmediatelyFromBalance } from "./payFeeImmediatelyFromBalance";
 
@@ -447,6 +451,18 @@ export async function requestTokenBridgeOutFeeGate(
   assertFeeWithinMaxAcceptable(FeeGateCodes.BridgeTokenOut, combinedFeeTotal, dto.maxAcceptableFee);
 
   if (combinedFeeTotal.isGreaterThan(0)) {
+    // Reject an assessed fee that carries more decimal places than the payment token supports,
+    // before either payment path runs, so the cross-channel debit and the receipts settle the
+    // one validated amount.
+    const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
+    if (feeTokenDecimals !== undefined) {
+      assertFeeTokenPrecision(
+        `Assessed fee for fee code ${FeeGateCodes.BridgeTokenOut}`,
+        combinedFeeTotal,
+        feeTokenDecimals
+      );
+    }
+
     // Route by the tier the user actually reached: the selected usage tier when one
     // applies, otherwise the bridge-specific multiplier tier driving the padded gas fee.
     const routingDefinition = selectedDefinition ?? txFeeAccelerationDefinition;
