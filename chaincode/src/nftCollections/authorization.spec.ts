@@ -312,6 +312,42 @@ describe("grantNftCollectionAuthorization case-variant squatting", () => {
     expect(result).toEqual(new CollectionNameAlreadyClaimedError("mirandus", claimed));
   });
 
+  it("should block a first-time variant of a legacy claim that has no reservation", async () => {
+    // Given: a legacy authorization "Foo" exists with no companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], "Foo");
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(legacy);
+
+    // When: a stranger attempts to claim the upper-case variant for the first time
+    const result = await grantNftCollectionAuthorization(ctx, "FOO", users.testUser2.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new CollectionNameAlreadyClaimedError("FOO", "Foo"));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should allow an unrelated first-time claim alongside a legacy authorization without a reservation", async () => {
+    // Given: a legacy authorization "Foo" exists with no companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], "Foo");
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(legacy);
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, "Bar", users.testUser2.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.collection).toEqual("Bar");
+    expect(result.authorizedUsers).toEqual([users.testUser2.identityKey]);
+  });
+
   it("should reserve the name on first claim so a later variant is blocked", async () => {
     // Given: nothing claimed yet
     const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)

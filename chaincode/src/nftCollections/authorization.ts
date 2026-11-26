@@ -21,7 +21,7 @@ import {
 
 import { PublicKeyService, resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
-import { getObjectByKey, objectExists, putChainObject } from "../utils";
+import { getObjectByKey, getObjectsByPartialCompositeKey, objectExists, putChainObject } from "../utils";
 import {
   CannotRevokeLastCollectionUserError,
   CollectionNameAlreadyClaimedError,
@@ -32,6 +32,11 @@ import {
 // Upper bound on how many authorized users a single collection can hold, so the record
 // stays small enough to read, update and revoke from within transaction limits.
 export const MAX_AUTHORIZED_USERS_PER_COLLECTION = 1000;
+
+// Upper bound on how many existing authorizations the legacy case-variant scan will read
+// before failing closed, so a first-time claim stays within transaction limits instead of
+// walking an unbounded range.
+export const MAX_SCANNED_COLLECTION_AUTHORIZATIONS = 10000;
 
 export async function grantNftCollectionAuthorization(
   ctx: GalaChainContext,
@@ -71,6 +76,12 @@ export async function grantNftCollectionAuthorization(
       authorization.authorizedUsers.sort(); // Keep sorted for consistency
     }
   } else {
+    // A first-time claim: the reservation index blocks case variants of names claimed after
+    // reservations existed, but not case variants of legacy authorizations created before the
+    // index, which have no companion reservation. Scan the exact-name-keyed authorizations and
+    // reject the claim if one shares this name's lower-cased form but a different exact name.
+    await assertNoLegacyCollectionNameConflict(ctx, collection);
+
     await reconcileNftCollectionNameReservation(ctx, collection);
 
     // Create new authorization object
@@ -101,6 +112,36 @@ async function reconcileNftCollectionNameReservation(
     newReservation.normalizedName = NftCollectionNameReservation.normalize(collection);
     newReservation.collection = collection;
     await putChainObject(ctx, newReservation);
+  }
+}
+
+// Reject a first-time claim whose lower-cased name collides with an existing authorization that
+// has a different exact name. Authorizations are keyed by exact name, so this needs a range read
+// over every authorization record. It exists to cover claims created before the reservation index,
+// which carry no companion reservation the normalized lookup could find. The read is bounded: if
+// there are more authorizations than the limit, getObjectsByPartialCompositeKey throws rather than
+// walking an unbounded range, so the claim fails closed.
+async function assertNoLegacyCollectionNameConflict(
+  ctx: GalaChainContext,
+  collection: string
+): Promise<void> {
+  const normalizedName = NftCollectionNameReservation.normalize(collection);
+
+  const authorizations = await getObjectsByPartialCompositeKey(
+    ctx,
+    NftCollectionAuthorization.INDEX_KEY,
+    [],
+    NftCollectionAuthorization,
+    MAX_SCANNED_COLLECTION_AUTHORIZATIONS
+  );
+
+  for (const authorization of authorizations) {
+    if (
+      authorization.collection !== collection &&
+      NftCollectionNameReservation.normalize(authorization.collection) === normalizedName
+    ) {
+      throw new CollectionNameAlreadyClaimedError(collection, authorization.collection);
+    }
   }
 }
 
