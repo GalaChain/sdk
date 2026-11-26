@@ -171,4 +171,36 @@ describe("fetchAllowances", () => {
     },
     30 * 1000
   );
+
+  test("resolves eth references to the canonical alias before building the query key", async () => {
+    // Given
+    const allowance = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(1000),
+      grantedTo: users.testUser1.identityKey,
+      grantedBy: users.tokenHolder.identityKey,
+      allowanceType: AllowanceType.Lock,
+      created: 1000
+    });
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1, users.tokenHolder)
+      .savedState(allowance);
+
+    // When - the query supplies eth references for users stored under client aliases
+    const result = await fetchAllowances(ctx, {
+      grantedTo: `eth|${users.testUser1.ethAddress}`,
+      grantedBy: `eth|${users.tokenHolder.ethAddress}`,
+      collection: allowance.collection,
+      category: allowance.category,
+      type: allowance.type,
+      additionalKey: allowance.additionalKey,
+      instance: allowance.instance.toFixed(),
+      allowanceType: AllowanceType.Lock
+    });
+
+    // Then - the record stored under the canonical alias is found
+    expect(result).toHaveLength(1);
+    expect(result[0].grantedTo).toEqual(users.testUser1.identityKey);
+    expect(result[0].grantedBy).toEqual(users.tokenHolder.identityKey);
+  });
 });

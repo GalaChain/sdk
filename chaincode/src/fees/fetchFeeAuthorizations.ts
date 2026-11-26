@@ -20,6 +20,7 @@ import {
   NotFoundError
 } from "@gala-chain/api";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
 
@@ -56,8 +57,13 @@ export async function fetchFeeAuthorizations(
   ctx: GalaChainContext,
   data: FetchFeeAuthorizationsParams
 ): Promise<FetchFeeAuthorizationsResDto> {
+  // Resolve the queried user reference to its canonical alias before building
+  // the index prefix, so a non-canonical reference matches records stored
+  // under the canonical alias.
+  const authority = data.authority !== undefined ? await resolveUserAlias(ctx, data.authority) : undefined;
+
   const queryParams: Array<string> = takeUntilUndefined(
-    data.authority,
+    authority,
     data.year,
     data.month,
     data.day,

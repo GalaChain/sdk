@@ -22,6 +22,7 @@ import {
 } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
   getObjectsByKeys,
@@ -40,7 +41,11 @@ export async function fetchTokenSwapsOfferedByUser(
   ctx: GalaChainContext,
   params: FetchTokenSwapByOfferedUser
 ): Promise<FetchTokenSwapsWithPaginationResponse> {
-  const instanceQueryKeys = takeUntilUndefined(params.user);
+  // Resolve the queried user reference to its canonical alias before building
+  // the index prefix, so a non-canonical reference matches records stored
+  // under the canonical alias.
+  const user = params.user !== undefined ? await resolveUserAlias(ctx, params.user) : undefined;
+  const instanceQueryKeys = takeUntilUndefined(user);
 
   const limit = params.limit ?? FetchTokenSwapsByUserDto.DEFAULT_LIMIT;
 
@@ -86,7 +91,11 @@ export async function fetchTokenSwapsOfferedToUser(
   ctx: GalaChainContext,
   params: FetchTokenSwapByOfferedUser
 ): Promise<FetchTokenSwapsWithPaginationResponse> {
-  const instanceQueryKeys = takeUntilUndefined(params.user);
+  // Resolve the queried user reference to its canonical alias before building
+  // the index prefix, so a non-canonical reference matches records stored
+  // under the canonical alias.
+  const user = params.user !== undefined ? await resolveUserAlias(ctx, params.user) : undefined;
+  const instanceQueryKeys = takeUntilUndefined(user);
 
   const limit = params.limit ?? FetchTokenSwapsByUserDto.DEFAULT_LIMIT;
 

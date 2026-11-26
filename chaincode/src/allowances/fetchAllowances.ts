@@ -14,6 +14,7 @@
  */
 import { AllowanceType, FetchAllowancesResponse, TokenAllowance } from "@gala-chain/api";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKey, getObjectsByPartialCompositeKeyWithPagination } from "../utils";
 import { takeUntilUndefined } from "../utils";
@@ -66,24 +67,30 @@ export async function fetchAllowances(
   ctx: GalaChainContext,
   data: FetchAllowancesParams
 ): Promise<TokenAllowance[]> {
-  const grantedByParam = data.allowanceType === undefined ? undefined : data.grantedBy;
+  // Resolve the queried user references to their canonical aliases before
+  // building the index prefix, so a non-canonical reference (for example an
+  // `eth|` address for a registered user) matches records stored by the
+  // write paths under the canonical alias.
+  const resolvedData = await resolveQueriedUsers(ctx, data);
+
+  const grantedByParam = resolvedData.allowanceType === undefined ? undefined : resolvedData.grantedBy;
 
   const queryParams: string[] = takeUntilUndefined(
-    data.grantedTo,
-    data.collection,
-    data.category,
-    data.type,
-    data.additionalKey,
-    data.instance,
-    data.allowanceType?.toString(),
+    resolvedData.grantedTo,
+    resolvedData.collection,
+    resolvedData.category,
+    resolvedData.type,
+    resolvedData.additionalKey,
+    resolvedData.instance,
+    resolvedData.allowanceType?.toString(),
     grantedByParam,
-    grantedByParam === undefined ? undefined : data.created?.toString()
+    grantedByParam === undefined ? undefined : resolvedData.created?.toString()
   );
 
   // ChainKeys 7 (`grantedBy`) and/or 8 (`created`) may not fit the indexed
   // prefix; apply them against each row's key parts while iterating instead,
   // so only matching rows count toward the results limit.
-  const keyFilter = buildAllowanceKeyFilter(data, queryParams.length);
+  const keyFilter = buildAllowanceKeyFilter(resolvedData, queryParams.length);
 
   const getObjectsResponse: TokenAllowance[] = await getObjectsByPartialCompositeKey(
     ctx,
@@ -117,22 +124,28 @@ export async function fetchAllowancesWithPagination(
   ctx: GalaChainContext,
   data: FetchAllowancesParams & { bookmark?: string; limit: number }
 ): Promise<FetchAllowancesResponse> {
+  // Resolve the queried user references to their canonical aliases before
+  // building the index prefix, so a non-canonical reference (for example an
+  // `eth|` address for a registered user) matches records stored by the
+  // write paths under the canonical alias.
+  const resolvedData = await resolveQueriedUsers(ctx, data);
+
   const queryParams: string[] = takeUntilUndefined(
-    data.grantedTo,
-    data.collection,
-    data.category,
-    data.type,
-    data.additionalKey,
-    data.instance,
-    data.allowanceType?.toString()
+    resolvedData.grantedTo,
+    resolvedData.collection,
+    resolvedData.category,
+    resolvedData.type,
+    resolvedData.additionalKey,
+    resolvedData.instance,
+    resolvedData.allowanceType?.toString()
   );
 
   // `grantedBy` (ChainKey 7) is never part of this prefix; apply it against
   // each row's key parts while iterating instead of after the page is collected.
   const keyFilter: ((keyParts: string[]) => boolean) | undefined =
-    data.grantedBy === undefined
+    resolvedData.grantedBy === undefined
       ? undefined
-      : (keyParts) => keyParts[GRANTED_BY_KEY_POSITION] === data.grantedBy;
+      : (keyParts) => keyParts[GRANTED_BY_KEY_POSITION] === resolvedData.grantedBy;
 
   const getObjectsResponse = await getObjectsByPartialCompositeKeyWithPagination(
     ctx,
@@ -150,6 +163,20 @@ export async function fetchAllowancesWithPagination(
   sort(response.results);
 
   return response;
+}
+
+// Resolves the `grantedTo` and `grantedBy` user references to their canonical
+// aliases, matching how the write paths store them, and returns a copy of the
+// params with the resolved values.
+async function resolveQueriedUsers(
+  ctx: GalaChainContext,
+  data: FetchAllowancesParams
+): Promise<FetchAllowancesParams> {
+  return {
+    ...data,
+    grantedTo: await resolveUserAlias(ctx, data.grantedTo),
+    grantedBy: data.grantedBy === undefined ? undefined : await resolveUserAlias(ctx, data.grantedBy)
+  };
 }
 
 // Builds a predicate over split composite key parts for the `grantedBy`
