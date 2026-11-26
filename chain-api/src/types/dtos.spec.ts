@@ -324,6 +324,62 @@ describe("ChainCallDTO", () => {
     expect(signatures.isValid(signature2, stringPayload, pk2.publicKey)).toBe(true);
   });
 
+  it("should accept a uniqueKey at the maximum length", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      uniqueKey: "k".repeat(ChainCallDTO.MAX_UNIQUE_KEY_LENGTH)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "uniqueKey")).toBe(false);
+  });
+
+  it("should reject a uniqueKey beyond the maximum length", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      uniqueKey: "k".repeat(ChainCallDTO.MAX_UNIQUE_KEY_LENGTH + 1)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "uniqueKey")).toBe(true);
+  });
+
+  it("should accept multisig at the maximum number of signers", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      multisig: Array.from({ length: ChainCallDTO.MAX_MULTISIG_SIGNERS }, (_, i) => `sig-${i}`)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "multisig")).toBe(false);
+  });
+
+  it("should reject multisig beyond the maximum number of signers", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      multisig: Array.from({ length: ChainCallDTO.MAX_MULTISIG_SIGNERS + 1 }, (_, i) => `sig-${i}`)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "multisig")).toBe(true);
+  });
+
   it("should throw an error when signing a multisig DTO with DER signatures", () => {
     // Given
     const k1 = signatures.genKeyPair();

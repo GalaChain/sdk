@@ -77,3 +77,49 @@ describe("UserProfile ethAddress", () => {
     await expect(failed).rejects.not.toThrow(oversizedValue);
   });
 });
+
+describe("UserProfile signers and roles", () => {
+  it("should accept signers at the maximum count", async () => {
+    // Given
+    const plain = {
+      alias: "client|123",
+      signers: Array.from({ length: UserProfile.MAX_SIGNERS }, (_, i) => `client|signer-${i}`)
+    };
+
+    // When & Then
+    await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).resolves.toBeDefined();
+  });
+
+  it("should reject signers beyond the maximum count", async () => {
+    // Given
+    const plain = {
+      alias: "client|123",
+      signers: Array.from({ length: UserProfile.MAX_SIGNERS + 1 }, (_, i) => `client|signer-${i}`)
+    };
+
+    // When & Then
+    await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).rejects.toThrow();
+  });
+
+  it("should accept roles at the maximum count", async () => {
+    // Given
+    const plain = {
+      alias: "client|123",
+      roles: Array.from({ length: UserProfile.MAX_ROLES }, (_, i) => `role-${i}`)
+    };
+
+    // When & Then
+    await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).resolves.toBeDefined();
+  });
+
+  it("should reject roles beyond the maximum count", async () => {
+    // Given
+    const plain = {
+      alias: "client|123",
+      roles: Array.from({ length: UserProfile.MAX_ROLES + 1 }, (_, i) => `role-${i}`)
+    };
+
+    // When & Then
+    await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).rejects.toThrow();
+  });
+});

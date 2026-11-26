@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ArrayMaxSize,
   IsInt,
   IsOptional,
   IsString,
@@ -61,6 +62,8 @@ function IsEthAddress() {
 export class UserProfile extends ChainObject {
   static ADMIN_ROLES = [UserRole.CURATOR, UserRole.REGISTRAR] as const;
   static DEFAULT_ROLES = [UserRole.EVALUATE, UserRole.SUBMIT] as const;
+  static MAX_SIGNERS = 32;
+  static MAX_ROLES = 64;
 
   @JSONSchema({
     description:
@@ -78,19 +81,23 @@ export class UserProfile extends ChainObject {
   ethAddress?: string;
 
   @JSONSchema({
-    description: "Signers of the virtual multisig profile."
+    description: `Signers of the virtual multisig profile. Max size: ${UserProfile.MAX_SIGNERS}.`
   })
   @IsOptional()
   @IsUserAlias({ each: true })
+  @ArrayMaxSize(UserProfile.MAX_SIGNERS)
   signers?: UserAlias[];
 
   @JSONSchema({
-    description: `Roles assigned to the user. Predefined roles are: ${Object.values(UserRole)
-      .sort()
-      .join(", ")}, but you can use arbitrary strings to define your own roles.`
+    description:
+      `Roles assigned to the user. Predefined roles are: ${Object.values(UserRole)
+        .sort()
+        .join(", ")}, but you can use arbitrary strings to define your own roles. ` +
+      `Max size: ${UserProfile.MAX_ROLES}.`
   })
   @IsOptional()
   @IsString({ each: true })
+  @ArrayMaxSize(UserProfile.MAX_ROLES)
   roles?: string[];
 
   @JSONSchema({

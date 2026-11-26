@@ -76,4 +76,48 @@ describe("user admin lists", () => {
     const errors = await validate(dto);
     expect(errors.some((error) => error.property === "roles")).toBe(true);
   });
+
+  it("accepts a role update with the maximum number of roles", async () => {
+    const dto = plainToInstance(UpdateUserRolesDto, {
+      user: "client|alice",
+      roles: Array.from({ length: UpdateUserRolesDto.MAX_ROLES }, (_, i) => `role-${i}`),
+      uniqueKey: "roles-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "roles")).toBe(false);
+  });
+
+  it("rejects a role update beyond the maximum number of roles", async () => {
+    const dto = plainToInstance(UpdateUserRolesDto, {
+      user: "client|alice",
+      roles: Array.from({ length: UpdateUserRolesDto.MAX_ROLES + 1 }, (_, i) => `role-${i}`),
+      uniqueKey: "roles-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "roles")).toBe(true);
+  });
+
+  it("accepts registration with the maximum number of signers", async () => {
+    const dto = plainToInstance(RegisterUserDto, {
+      user: "client|alice",
+      signers: Array.from({ length: RegisterUserDto.MAX_SIGNERS }, (_, i) => `client|signer-${i}`),
+      uniqueKey: "register-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "signers")).toBe(false);
+  });
+
+  it("rejects registration beyond the maximum number of signers", async () => {
+    const dto = plainToInstance(RegisterUserDto, {
+      user: "client|alice",
+      signers: Array.from({ length: RegisterUserDto.MAX_SIGNERS + 1 }, (_, i) => `client|signer-${i}`),
+      uniqueKey: "register-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "signers")).toBe(true);
+  });
 });
