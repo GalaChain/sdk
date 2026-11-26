@@ -89,6 +89,13 @@ export interface CommonTransactionOptions<In extends ChainCallDTO, Out> {
   allowedRoles?: string[];
   allowedOriginChaincodes?: string[];
   quorum?: number;
+  /**
+   * Optional alias under which this method can be selected in REST routes, in a
+   * BatchSubmit/BatchEvaluate operation's `method` field, and in DryRun's `method` field.
+   * GetContractAPI always reports the canonical method name (the decorated method's name),
+   * never this alias. A signed call must always use the canonical method name as its
+   * `dtoOperation`; a `dtoOperation` built from this alias is rejected.
+   */
   apiMethodName?: string;
   sequence?: MethodAPI[];
   before?: GalaTransactionBeforeFn<In>;

@@ -109,8 +109,10 @@ All decorators support the following parameters:
   If not provided, defaults to `SUBMIT` for submit transactions and `EVALUATE` for evaluate transactions.
 - `quorum` - optional parameter to override the user's signature quorum requirement.
   This allows you to require fewer signatures than the user's configured quorum for specific operations.
-- `apiMethodName` - optional name of the contract method that should be used in the GalaChain REST API.
-  If not provided, the name of the contract method is used.
+- `apiMethodName` - optional alias for the contract method.
+  If provided, the alias can be used to select the method in GalaChain REST API routes, in a `BatchSubmit`/`BatchEvaluate` operation's `method` field, and in `DryRun`'s `method` field.
+  `GetContractAPI` always reports the canonical method name (the decorated method's name), never the alias.
+  A signed call must always use the canonical method name as its `dtoOperation`; a `dtoOperation` built from the alias is rejected.
 - `sequence` - optional parameter for advanced use cases.
   It means that the method call should actually be defined as a sequence of calls.
   It is useful when a GalaChain REST API call should consist of multiple calls, and each call should be executed in a separate transaction in a separate block.
