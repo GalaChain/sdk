@@ -110,6 +110,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "Name of the signing authoritative oracle defined on chain."
   })
   @ChainKey({ position: 0 })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
@@ -117,6 +118,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "Signing identity making the assertion contained within the DTO."
   })
   @ChainKey({ position: 1 })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 

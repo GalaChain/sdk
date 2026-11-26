@@ -19,6 +19,7 @@ import { validate } from "class-validator";
 import { generateSchema } from "../utils/generate-schema";
 import { OracleDefinition } from "./OracleDefinition";
 import { ExternalToken, OraclePriceAssertion } from "./OraclePriceAssertion";
+import { OraclePriceCrossRateAssertion } from "./OraclePriceCrossRateAssertion";
 import { TokenClassKey } from "./TokenClass";
 import { TokenInstanceKey } from "./TokenInstance";
 import { createValidChainObject } from "./createValidChainObject";
@@ -398,6 +399,119 @@ describe("oracle.ts", () => {
         externalQuoteToken: usdDetails
       })
     ).rejects.toThrow(/name/);
+  });
+
+  test("oracle name, oracle and identity fields must be strings", async () => {
+    // Given
+    const assertionFields = {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      externalBaseToken: tonDetails,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber("1"),
+      timestamp: 0
+    };
+
+    // When & Then: OracleDefinitionDto.name
+    await expect(
+      createValidSubmitDTO(OracleDefinitionDto, { name: 123 as unknown as string })
+    ).rejects.toThrow(/name/);
+
+    // OraclePriceAssertionDto.oracle / identity
+    await expect(
+      createValidSubmitDTO(OraclePriceAssertionDto, {
+        ...assertionFields,
+        oracle: 123 as unknown as string
+      })
+    ).rejects.toThrow(/oracle/);
+    await expect(
+      createValidSubmitDTO(OraclePriceAssertionDto, {
+        ...assertionFields,
+        identity: 123 as unknown as string
+      })
+    ).rejects.toThrow(/identity/);
+
+    // stored OraclePriceAssertion model
+    await expect(
+      createValidChainObject(OraclePriceAssertion, {
+        ...assertionFields,
+        txid: "tx-1",
+        oracle: 123 as unknown as string
+      })
+    ).rejects.toThrow(/oracle/);
+    await expect(
+      createValidChainObject(OraclePriceAssertion, {
+        ...assertionFields,
+        txid: "tx-1",
+        identity: 123 as unknown as string
+      })
+    ).rejects.toThrow(/identity/);
+
+    const baseTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, assertionFields);
+    const quoteTokenCrossRate = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseToken: galaTokenInstanceKey,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber("0.025"),
+      timestamp: 0
+    });
+    const crossRateFields = {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseTokenCrossRate,
+      quoteTokenCrossRate,
+      externalCrossRateToken: usdDetails,
+      crossRate: new BigNumber("220")
+    };
+
+    // OraclePriceCrossRateAssertionDto.oracle / identity
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        ...crossRateFields,
+        oracle: 123 as unknown as string
+      })
+    ).rejects.toThrow(/oracle/);
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        ...crossRateFields,
+        identity: 123 as unknown as string
+      })
+    ).rejects.toThrow(/identity/);
+
+    const storedBaseTokenCrossRate = await createValidChainObject(OraclePriceAssertion, {
+      ...assertionFields,
+      txid: "tx-1"
+    });
+    const storedQuoteTokenCrossRate = await createValidChainObject(OraclePriceAssertion, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      txid: "tx-1",
+      baseToken: galaTokenInstanceKey,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber("0.025"),
+      timestamp: 0
+    });
+
+    // stored OraclePriceCrossRateAssertion model
+    await expect(
+      createValidChainObject(OraclePriceCrossRateAssertion, {
+        oracle: 123 as unknown as string,
+        identity: mockOracleIdentity,
+        txid: "tx-1",
+        baseTokenCrossRate: storedBaseTokenCrossRate,
+        quoteTokenCrossRate: storedQuoteTokenCrossRate
+      })
+    ).rejects.toThrow(/oracle/);
+    await expect(
+      createValidChainObject(OraclePriceCrossRateAssertion, {
+        oracle: mockOracle,
+        identity: 123 as unknown as string,
+        txid: "tx-1",
+        baseTokenCrossRate: storedBaseTokenCrossRate,
+        quoteTokenCrossRate: storedQuoteTokenCrossRate
+      })
+    ).rejects.toThrow(/identity/);
   });
 
   test("oracle authorities reject an empty list and invalid entries", async () => {

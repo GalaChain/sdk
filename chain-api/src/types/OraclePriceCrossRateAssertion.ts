@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { Type } from "class-transformer";
-import { IsNotEmpty, ValidateNested } from "class-validator";
+import { IsNotEmpty, IsString, ValidateNested } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ChainKey } from "../utils";
@@ -37,6 +37,7 @@ export class OraclePriceCrossRateAssertion extends ChainObject {
     description: "Name of the signing authoritative oracle defined on chain."
   })
   @ChainKey({ position: 0 })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
@@ -44,6 +45,7 @@ export class OraclePriceCrossRateAssertion extends ChainObject {
     description: "Signing identity making the assertion within the DTO."
   })
   @ChainKey({ position: 1 })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 

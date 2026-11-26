@@ -19,6 +19,7 @@ import {
   FeeAuthorizationDto,
   FeeAuthorizationResDto,
   FeePendingBalance,
+  FeeProperties,
   FeePropertiesDto,
   FeeVerificationDto,
   GalaChainResponse,
@@ -448,6 +449,32 @@ describe("creditFeeBalance", () => {
     ).rejects.toThrow(/type/);
     await expect(
       createValidDTO(FeePropertiesDto, { ...properties, additionalKey: 123 as unknown as string })
+    ).rejects.toThrow(/additionalKey/);
+  });
+
+  it("should reject non-string identifier fields on the stored FeeProperties model", async () => {
+    // Given
+    const properties = {
+      id: "galachain",
+      collection: "GALA",
+      category: "Unit",
+      type: "none",
+      additionalKey: "none",
+      instance: new BigNumber("0")
+    };
+
+    // When & Then
+    await expect(
+      createValidChainObject(FeeProperties, { ...properties, collection: 123 as unknown as string })
+    ).rejects.toThrow(/collection/);
+    await expect(
+      createValidChainObject(FeeProperties, { ...properties, category: 123 as unknown as string })
+    ).rejects.toThrow(/category/);
+    await expect(
+      createValidChainObject(FeeProperties, { ...properties, type: 123 as unknown as string })
+    ).rejects.toThrow(/type/);
+    await expect(
+      createValidChainObject(FeeProperties, { ...properties, additionalKey: 123 as unknown as string })
     ).rejects.toThrow(/additionalKey/);
   });
 });

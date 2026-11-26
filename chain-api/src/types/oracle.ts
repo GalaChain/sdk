@@ -57,6 +57,7 @@ export class OracleDefinitionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle. Unique chain key."
   })
+  @IsString()
   @IsNotEmpty()
   public name: string;
 
@@ -169,12 +170,14 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle defined on chain."
   })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
   @JSONSchema({
     description: "Signing identity making the assertion contained within the DTO."
   })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 
@@ -304,12 +307,14 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle defined on chain."
   })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
   @JSONSchema({
     description: "Signing identity making the assertion contained within the DTO."
   })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 
