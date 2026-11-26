@@ -714,12 +714,25 @@ export class DryRunResultDto extends ChainCallDTO {
   /**
    * @description
    *
-   * The `reads` from the Hyperledger Fabric Read/Write set that would have been
-   * read from world state, if the provided inputs had been sent to the provided method
-   * with a valid signature. See the Hyperledger Fabric documentation on
-   * [Valid Transactions](https://hyperledger-fabric.readthedocs.io/en/release-2.5/smartcontract/smartcontract.html#valid-transactions)
-   * for more details on the importantce of Read/Write sets.
+   * The keys read directly by the simulated call, each mapped to the first value seen
+   * for that key during the simulation. A key keeps its first value even if the
+   * simulated call goes on to write or delete it, so a later write never removes the
+   * key from `reads`.
+   *
+   * This excludes range reads (partial composite key queries) and excludes reads made
+   * in a nested batch or queued-request context. This is not the Hyperledger Fabric
+   * read set: it is a simulation-time record of the point reads the simulated call
+   * depended on.
    */
+  @JSONSchema({
+    description:
+      "The keys read directly by the simulated call, each mapped to the first value seen for that key " +
+      "during the simulation. A key keeps its first value even if the simulated call goes on to write or " +
+      "delete it, so a later write never removes the key from `reads`. This excludes range reads " +
+      "(partial composite key queries) and excludes reads made in a nested batch or queued-request " +
+      "context. This is not the Hyperledger Fabric read set: it is a simulation-time record of the point " +
+      "reads the simulated call depended on."
+  })
   @IsNotEmpty()
   @IsObject()
   public reads: Record<string, string>;
