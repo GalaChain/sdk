@@ -12,9 +12,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createRequire } from "module";
 import path from "path";
 
 import { getCPPs } from "./connection-profile";
+
+const nodeRequire = createRequire(__filename);
 
 describe("getCPPs", () => {
   it("uses the orderer organization TLS CA when TLS and an explicit orderer are set", () => {
@@ -93,5 +96,21 @@ describe("getCPPs", () => {
 
     // Then
     expect(profiles.curator.certificateAuthorities?.["ca.curator.local"].httpOptions?.verify).toBe(false);
+  });
+
+  it("warns once per process when asLocalhost disables CA certificate verification", () => {
+    // Given
+    jest.resetModules();
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation();
+    const { getCPPs: freshGetCPPs } = nodeRequire("./connection-profile");
+
+    // When
+    freshGetCPPs("/crypto-config", ["product-channel"], "localhost", true, true, false);
+    freshGetCPPs("/crypto-config", ["product-channel"], "localhost", true, true, false);
+
+    // Then
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    warnSpy.mockRestore();
   });
 });

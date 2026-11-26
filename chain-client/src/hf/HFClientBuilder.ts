@@ -21,6 +21,15 @@ import { validateConnectionProfile } from "./validateConnectionProfile";
 
 export class HFClientBuilder extends ChainClientBuilder {
   public readonly useServiceDiscovery: boolean;
+
+  /**
+   * True when the connection profile's peer URLs resolve to a loopback address, meaning the
+   * profile is the development opt-in that redirects traffic to localhost instead of the real
+   * org hostnames. Connection profiles generated this way also disable CA certificate
+   * verification, since the CA hostname is replaced by localhost and would otherwise fail
+   * certificate checks. Profiles used outside local development should not resolve to
+   * loopback addresses.
+   */
   public readonly asLocalhost: boolean;
   private readonly caClient: CAClient;
 
