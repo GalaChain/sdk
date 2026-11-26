@@ -192,7 +192,11 @@ export class TokenBalance extends ChainObject {
   public limit?: TokenBalanceLimit;
 
   @JSONSchema({
-    description: "Optional destination restrictions for fungible subtract."
+    description:
+      "Optional destination restrictions for fungible subtract. When restricted to a non-empty allow " +
+      "list, burn is not an allowed target, so a fee charged against this balance can only be paid if " +
+      "its split sends the whole quantity to allow-listed recipients; a split with a positive burn " +
+      "share is rejected."
   })
   @IsOptional()
   @ValidateNested()

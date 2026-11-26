@@ -43,6 +43,13 @@ export interface payFeeImmediatelyParams {
 // rather than authoritatively across channels.
 // payFeeImmediatelyFromBalance, on the channel where Gala balances are stored (assets).
 // do not use on non-assets channels where users don't hold Gala.
+//
+// If the paying user's balance has destination restrictions (TokenBalanceTargets with a non-empty
+// allow list), burn is not an allowed target for that balance. A missing split formula burns the
+// whole fee here, so it is only payable from such a balance when the fee quantity is zero. A
+// configured split formula with a positive burn share is rejected the same way in
+// splitFeeImmediatelyWithBurnAndTransfer; only splits that route the whole quantity to allow-listed
+// recipients remain payable.
 export async function payFeeImmediatelyFromBalance(ctx: GalaChainContext, data: payFeeImmediatelyParams) {
   const payingUser = ctx.callingUser;
   const { feeCode, quantity } = data;

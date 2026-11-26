@@ -57,7 +57,10 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
   // A split that routes the whole fee to transfers calculates a zero burn share. Skipping the
   // no-op burn keeps a zero-quantity leg from being rejected by destination restrictions the
   // paying user may have set on their balance, so allow-listing the split recipients is enough
-  // to keep the fee-gated operation available.
+  // to keep the fee-gated operation available. A split with a positive burn share still calls
+  // burnTokens below, and that is rejected for a balance with a non-empty destination allow
+  // list, because burn is not an allowed target for such a balance; allow-listing the transfer
+  // recipients does not change that.
   if (!burnFeeQuantity.isZero()) {
     const burnQuantity: BurnTokenQuantity = {
       quantity: burnFeeQuantity,
