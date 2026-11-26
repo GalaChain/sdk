@@ -32,20 +32,16 @@ const CURVE_ORDER = new BN("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD2
 
 const secpPrivKeyLength = {
   secpBase64: 44,
-  secpHex1: 62,
-  secpHex2: 64,
-  secpHex3: 66,
+  secpHexMin: 61,
+  secpHexMax: 64,
 
-  isHex: (length: number) => length >= secpPrivKeyLength.secpHex1 - 1 && length <= secpPrivKeyLength.secpHex3,
-
-  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64,
-
-  isMissingTrailing0: (length: number) =>
-    length === secpPrivKeyLength.secpHex1 - 1 ||
-    length === secpPrivKeyLength.secpHex2 - 1 ||
-    length === secpPrivKeyLength.secpHex3 - 1
+  isHex: (length: number) => length >= secpPrivKeyLength.secpHexMin && length <= secpPrivKeyLength.secpHexMax,
+  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64
 };
 
+// Shared with ChainUser's key normalization: accept 61-64 hex digits (optionally
+// 0x-prefixed) or a 44-char base64 string, and always return exactly 32 bytes, so
+// every signing path (DTO signing, ChainUser) ends up with the same key bytes.
 function normalizePrivateKey(input: string): Buffer {
   // Determine the encoding before stripping a hexadecimal prefix. A base64 key
   // can legitimately begin with the letters "0x", so recognize a base64 key by
@@ -65,18 +61,18 @@ function normalizePrivateKey(input: string): Buffer {
       : undefined;
 
   if (encoding !== undefined) {
-    const missing0 = secpPrivKeyLength.isMissingTrailing0(length) ? "0" : "";
-    if (isValidHex(inputNo0x) || isValidBase64(inputNo0x)) {
-      return Buffer.from(missing0 + inputNo0x, encoding);
+    const isValid = encoding === "hex" ? isValidHex(inputNo0x) : isValidBase64(inputNo0x);
+    if (isValid) {
+      const normalized = encoding === "hex" ? inputNo0x.padStart(64, "0") : inputNo0x;
+      return Buffer.from(normalized, encoding);
     }
     throw new InvalidKeyError("Invalid private key.");
   } else {
     const excl0x = startsWith0x ? " (excluding trailing '0x')" : "";
     const errorMessage =
       `Cannot normalize secp256k1 private key. Got string of length ${length}, ` +
-      `but expected ${secpPrivKeyLength.secpBase64} for base46 encoding, ` +
-      `or ${secpPrivKeyLength.secpHex1}, ${secpPrivKeyLength.secpHex2} ` +
-      `or ${secpPrivKeyLength.secpHex3} for hex encoding${excl0x}.`;
+      `but expected ${secpPrivKeyLength.secpBase64} for base64 encoding, ` +
+      `or ${secpPrivKeyLength.secpHexMin} to ${secpPrivKeyLength.secpHexMax} for hex encoding${excl0x}.`;
     throw new InvalidKeyError(errorMessage);
   }
 }

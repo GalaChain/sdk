@@ -51,12 +51,12 @@ describe("keys", () => {
   });
 
   it.each([
-    ["empty", ""],
-    ["too short hex", "abcd"],
-    ["non-hex characters", "z".repeat(64)],
-    ["invalid base64", "!".repeat(44)]
-  ])("should reject %s private key", (_, privateKey) => {
+    ["empty", "", "Cannot normalize secp256k1 private key"],
+    ["too short hex", "abcd", "Cannot normalize secp256k1 private key"],
+    ["non-hex characters", "z".repeat(64), "Invalid private key"],
+    ["invalid base64", "!".repeat(44), "Invalid private key"]
+  ])("should reject %s private key", (_, privateKey, expectedMessage) => {
     // When & Then
-    expect(() => normalizePrivateKey(privateKey)).toThrow("Cannot normalize secp256k1 private key");
+    expect(() => normalizePrivateKey(privateKey)).toThrow(expectedMessage);
   });
 });

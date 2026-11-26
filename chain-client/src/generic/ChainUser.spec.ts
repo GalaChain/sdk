@@ -12,7 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { GetMyProfileDto } from "@gala-chain/api";
+import { GetMyProfileDto, RegisterUserDto, signatures } from "@gala-chain/api";
+import { instanceToInstance } from "class-transformer";
 
 import { ChainUser } from "./ChainUser";
 import { genKeyPair, getEthAddress, getPublicKey } from "./keys";
@@ -110,16 +111,18 @@ describe("ChainUser", () => {
   });
 
   describe("sign", () => {
-    // private key with a leading zero byte, so its hex form can be written with 62 chars
-    const canonicalHex = "00f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff";
-    const shortHex = canonicalHex.slice(2);
+    // private key with 3 leading zero nibbles, so stripping 0-3 of them covers
+    // every accepted hex length (61-64) while padding back to the same bytes
+    const canonicalHex = "0000000000000000000000000000000000000000000000000000000000000001";
     const base64 = Buffer.from(canonicalHex, "hex").toString("base64");
     const expectedPublicKey = getPublicKey(canonicalHex);
 
     it.each([
-      ["canonical hex", canonicalHex],
-      ["hex without leading zero byte", shortHex],
-      ["0x-prefixed short hex", `0x${shortHex}`],
+      ["64-digit hex", canonicalHex],
+      ["63-digit hex", canonicalHex.slice(1)],
+      ["62-digit hex", canonicalHex.slice(2)],
+      ["61-digit hex", canonicalHex.slice(3)],
+      ["0x-prefixed 61-digit hex", `0x${canonicalHex.slice(3)}`],
       ["base64", base64]
     ])("derives the identity and signs with %s private key", (_, privateKey) => {
       // Given
@@ -127,10 +130,30 @@ describe("ChainUser", () => {
 
       // When
       const signed = user.sign(new GetMyProfileDto());
+      const signedInPlace = user.signInPlace(new GetMyProfileDto());
+      const signedPublicKey = user.signPublicKey(new RegisterUserDto());
 
       // Then
       expect(user.publicKey).toEqual(expectedPublicKey);
       expect(signed.isSignatureValid(user.publicKey)).toBe(true);
+      expect(signedInPlace.isSignatureValid(user.publicKey)).toBe(true);
+
+      const payload = instanceToInstance(signedPublicKey);
+      delete payload.publicKeySignature;
+      const isValid = signatures.isValidSignature(
+        signedPublicKey.publicKeySignature as string,
+        payload,
+        user.publicKey
+      );
+      expect(isValid).toBe(true);
+    });
+
+    it.each([
+      ["60-digit hex", canonicalHex.slice(4)],
+      ["65-digit hex", `0${canonicalHex}`]
+    ])("rejects a %s private key", (_, privateKey) => {
+      // When & Then
+      expect(() => new ChainUser({ privateKey })).toThrow("Cannot normalize secp256k1 private key");
     });
   });
 });
