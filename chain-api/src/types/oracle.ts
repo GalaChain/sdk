@@ -526,8 +526,23 @@ export class DeleteOracleDefinitionDto extends SubmitCallDTO {
   name: string;
 }
 
+/**
+ * Response with signed bridging fee data.
+ *
+ * `estimatedTotalTxFeeInGala` is the authoritative amount charged for the bridge-out
+ * transaction. The gas-unit count, unit price, and external-token total reported alongside
+ * it are informational values supplied by the trusted oracle; they are not reconciled
+ * against `estimatedTotalTxFeeInGala` or against each other. A zero `estimatedTotalTxFeeInGala`
+ * is a valid assertion and results in a free bridge transaction.
+ */
 @JSONSchema({
-  description: "Response with signed bridging fee data."
+  description:
+    "Response with signed bridging fee data. `estimatedTotalTxFeeInGala` is the " +
+    "authoritative amount charged for the bridge-out transaction. The gas-unit count, unit " +
+    "price, and external-token total reported alongside it are informational values " +
+    "supplied by the trusted oracle; they are not reconciled against " +
+    "`estimatedTotalTxFeeInGala` or against each other. A zero `estimatedTotalTxFeeInGala` " +
+    "is a valid assertion and results in a free bridge transaction."
 })
 export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
   @JSONSchema({
@@ -580,14 +595,20 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
   public bridgeTokenIsNonFungible: boolean;
 
   @JSONSchema({
-    description: "Estimated number of gas units required for the transaction."
+    description:
+      "Estimated number of gas units required for the transaction. Informational: reported " +
+      "by the trusted oracle and not reconciled against estimatedTotalTxFeeInGala, the " +
+      "authoritative charged amount."
   })
   @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTxFeeUnitsTotal: BigNumber;
 
   @JSONSchema({
-    description: "Estimated price per unit of gas, as retrieved approximately " + "at the time of assertion."
+    description:
+      "Estimated price per unit of gas, as retrieved approximately at the time of " +
+      "assertion. Informational: reported by the trusted oracle and not reconciled against " +
+      "estimatedTotalTxFeeInGala, the authoritative charged amount."
   })
   @BigNumberIsNotNegative()
   @BigNumberProperty()
@@ -603,16 +624,31 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
       "galaExchangeRate.externalQuoteToken property. " +
       "This total is calculated by multiplying the `estimatedTxFeeUnitsTotal` " +
       "times the `estimatedPricePerTxFeeUnit`, and then, if necessary, converting " +
-      "the result to the `galaExchangeRate.externalQuoteToken unit denomination.`"
+      "the result to the `galaExchangeRate.externalQuoteToken unit denomination.` " +
+      "Informational: reported by the trusted oracle and not reconciled against " +
+      "estimatedTotalTxFeeInGala, the authoritative charged amount."
   })
   @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTotalTxFeeInExternalToken: BigNumber;
 
+  /**
+   * Conversion of the estimated transaction fee calculated for the destination chain,
+   * converted to $GALA, for payment on GalaChain.
+   *
+   * This is the authoritative amount charged for the bridge-out transaction. The
+   * gas-unit, unit-price, and external-token fields on this assertion are informational
+   * values reported by the trusted oracle and are not reconciled against this total. A
+   * value of zero is allowed and results in a free bridge transaction.
+   */
   @JSONSchema({
     description:
       "Conversion of the estimated transaction fee calculated for the " +
-      "destination chain, converted to $GALA, for payment on GalaChain"
+      "destination chain, converted to $GALA, for payment on GalaChain. This is the " +
+      "authoritative amount charged for the bridge-out transaction. The gas-unit, " +
+      "unit-price, and external-token fields on this assertion are informational values " +
+      "reported by the trusted oracle and are not reconciled against this total. A value " +
+      "of zero is allowed and results in a free bridge transaction."
   })
   @BigNumberIsNotNegative()
   @BigNumberProperty()
