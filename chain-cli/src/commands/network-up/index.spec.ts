@@ -276,6 +276,32 @@ describe("network path checks", () => {
       )
     ).toThrow(networkRoot);
   });
+
+  it("treats a channel named like an inherited object property as an ordinary key", () => {
+    // Given
+    const networkFlags = flags({
+      channel: ["constructor", "constructor"],
+      channelType: ["curator", "curator"],
+      chaincodeName: ["product", "asset"]
+    });
+
+    // When & Then
+    expect(() => customValidation(networkFlags)).not.toThrow();
+  });
+
+  it("still rejects an inconsistent channel type for a channel named like an inherited object property", () => {
+    // Given
+    const networkFlags = flags({
+      channel: ["constructor", "constructor"],
+      channelType: ["curator", "partner"],
+      chaincodeName: ["product", "asset"]
+    });
+
+    // When & Then
+    expect(() => customValidation(networkFlags)).toThrow(
+      /Channel constructor is provided both as curator and partner/
+    );
+  });
 });
 
 describe("copyEnvFile", () => {

@@ -734,21 +734,19 @@ export function customValidation(flags: any): void {
   /*
     Channel types need to be consistend
   */
-  channel.reduce(
-    (types: Record<string, "curator" | "partner">, ch: string, i: number) => {
-      if (!types[ch]) {
-        types[ch] = channelType[i];
-        return types;
-      } else if (types[ch] !== channelType[i]) {
-        throw new Error(
-          `Error: Channel ${ch} is provided both as ${types[ch]} and ${channelType[i]}. It should be consistent.`
-        );
-      } else {
-        return types;
-      }
-    },
-    {} as Record<string, "curator" | "partner">
-  );
+  channel.reduce((types: Map<string, "curator" | "partner">, ch: string, i: number) => {
+    const existing = types.get(ch);
+    if (existing === undefined) {
+      types.set(ch, channelType[i]);
+      return types;
+    } else if (existing !== channelType[i]) {
+      throw new Error(
+        `Error: Channel ${ch} is provided both as ${existing} and ${channelType[i]}. It should be consistent.`
+      );
+    } else {
+      return types;
+    }
+  }, new Map<string, "curator" | "partner">());
 
   /*
     (channel, chaincodeName) pairs should be unique
