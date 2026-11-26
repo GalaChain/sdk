@@ -25,6 +25,7 @@ import {
   MintTokenDto,
   PaymentRequiredError,
   PostMintLockConfiguration,
+  TokenBurn,
   TokenClass,
   TokenClassKey,
   TokenInstanceKey,
@@ -127,6 +128,33 @@ describe("mintTokenExitGate", () => {
     );
 
     expect(getWrites()).toEqual({});
+  });
+
+  it("writes no TokenBurn when the computed post-mint burn quantity is zero", async () => {
+    // Given
+    const configuration = await createValidChainObject(TokenMintConfiguration, {
+      ...currency.tokenClassKey(),
+      postMintBurn: plainToInstance(BurnToMintConfiguration, { burnPercentage: 0 })
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), currency.tokenBalance(), configuration);
+
+    // When
+    await mintTokenExitGate(
+      ctx,
+      {
+        tokenClass: currency.tokenClassKey(),
+        quantity: new BigNumber("4"),
+        owner: users.testUser1.identityKey
+      } as MintTokenDto,
+      GalaChainResponse.Success([{} as TokenInstanceKey])
+    );
+    await ctx.stub.flushWrites();
+
+    // Then
+    const writes = Object.keys(getWrites());
+    expect(writes.some((key) => key.includes(TokenBurn.INDEX_KEY))).toBe(false);
   });
 
   it("rejects the post-mint burn when minting to another recipient without burn authority", async () => {

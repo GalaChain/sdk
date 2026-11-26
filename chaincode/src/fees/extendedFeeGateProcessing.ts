@@ -111,6 +111,10 @@ export async function burnToMintProcessing(
         `non-fungible token classes.`
     );
   } else {
+    if (!mintQuantityToBurn.isGreaterThan(0)) {
+      return mintQuantityToBurn;
+    }
+
     const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
 
     const token: TokenInstanceKey = await createValidDTO(TokenInstanceKey, {
