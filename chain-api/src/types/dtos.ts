@@ -271,6 +271,8 @@ export class ChainCallDTO {
       "Maximum total fee, in GALA, the caller is willing to pay for this operation. " +
       "When set, a fee gate rejects the transaction if the calculated fee exceeds this amount, " +
       "so a schedule or quote change cannot charge more than the caller approved. " +
+      "For a batch request, this limits the combined total fee charged for every item in the " +
+      "batch, not any single item. " +
       "Leave unset to accept the fee calculated from the current schedule."
   })
   @IsOptional()

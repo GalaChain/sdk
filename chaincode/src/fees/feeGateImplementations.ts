@@ -98,13 +98,56 @@ export async function batchFillTokenSwapFeeGate(ctx: GalaChainContext, dto: Batc
 export async function batchMintTokenFeeGate(ctx: GalaChainContext, dto: BatchMintTokenDto) {
   const feeCode = FeeGateCodes.BatchMintToken;
   const batchPayments: PaymentRequiredError[] = [];
+  const isExempt = await isFeeExempt(ctx, ctx.callingUser, feeCode);
+
+  let totalFee = new BigNumber("0");
+  let selectedDefinition: FeeCodeDefinition | undefined;
 
   for (const mintDto of dto.mintDtos) {
     const owner = mintDto.owner ? await resolveUserAlias(ctx, mintDto.owner) : ctx.callingUser;
     const tokenClass = mintDto.tokenClass;
     const quantity = mintDto.quantity;
 
-    await combinedMintFees(ctx, { feeCode, tokenClass, owner, quantity }).catch((e) => {
+    await mintPreProcessing(ctx, { tokenClass, owner, quantity, feeCode }).catch((e) => {
+      if (e instanceof ChainError && e.code === ErrorCode.PAYMENT_REQUIRED) {
+        batchPayments.push(e);
+      } else {
+        throw e;
+      }
+    });
+
+    if (isExempt) {
+      continue;
+    }
+
+    const additionalFeeInGala = await resolveMintAdditionalFee(ctx, tokenClass);
+
+    const { feeAmount, selectedDefinition: itemDefinition } = await writeUsageAndCalculateFeeAmount(ctx, {
+      feeCode,
+      additionalFee: additionalFeeInGala
+    });
+
+    totalFee = totalFee.plus(feeAmount);
+    selectedDefinition = itemDefinition ?? selectedDefinition;
+  }
+
+  // Sum every mint's fee before paying any of it, so a batch that exceeds the caller's
+  // maxAcceptableFee is rejected before the first GALA is charged, matching the one
+  // signature covering the whole batch request.
+  assertFeeWithinMaxAcceptable(feeCode, totalFee, dto.maxAcceptableFee);
+
+  if (totalFee.isGreaterThan("0")) {
+    const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
+    if (feeTokenDecimals !== undefined) {
+      assertFeeTokenPrecision(`Assessed fee for fee code ${feeCode}`, totalFee, feeTokenDecimals);
+    }
+
+    const isCrossChannelFee = selectedDefinition?.isCrossChannel ?? false;
+    const payment = isCrossChannelFee
+      ? payFeeFromCrossChannelAuthorization(ctx, { quantity: totalFee, feeCode })
+      : payFeeImmediatelyFromBalance(ctx, { quantity: totalFee, feeCode });
+
+    await payment.catch((e) => {
       if (e instanceof ChainError && e.code === ErrorCode.PAYMENT_REQUIRED) {
         batchPayments.push(e);
       } else {
@@ -119,8 +162,6 @@ export async function batchMintTokenFeeGate(ctx: GalaChainContext, dto: BatchMin
       { payments: batchPayments }
     );
   }
-
-  return Promise.resolve();
 }
 
 export async function burnTokensFeeGate(ctx: GalaChainContext, dto: BurnTokensDto) {
@@ -566,8 +607,38 @@ export async function galaSwapFillFeeGate(ctx: GalaChainContext, dto: FillTokenS
 }
 
 export async function galaSwapBatchFillFeeGate(ctx: GalaChainContext, dto: BatchFillTokenSwapDto) {
+  const feeCode = FeeGateCodes.SwapTokenFill;
+
+  if (await isFeeExempt(ctx, ctx.callingUser, feeCode)) {
+    return;
+  }
+
+  let totalFee = new BigNumber("0");
+  let selectedDefinition: FeeCodeDefinition | undefined;
+
   for (let i = 0; i < dto.swapDtos.length; i++) {
-    await galaFeeGate(ctx, { feeCode: FeeGateCodes.SwapTokenFill });
+    const result = await writeUsageAndCalculateFeeAmount(ctx, { feeCode });
+    totalFee = totalFee.plus(result.feeAmount);
+    selectedDefinition = result.selectedDefinition ?? selectedDefinition;
+  }
+
+  assertFeeWithinMaxAcceptable(feeCode, totalFee, dto.maxAcceptableFee);
+
+  if (totalFee.isGreaterThan("0")) {
+    // Reject an assessed fee that carries more decimal places than the payment token supports,
+    // before any payment path runs, matching the single-fill fee gate.
+    const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
+    if (feeTokenDecimals !== undefined) {
+      assertFeeTokenPrecision(`Assessed fee for fee code ${feeCode}`, totalFee, feeTokenDecimals);
+    }
+
+    const isCrossChannelFee = selectedDefinition?.isCrossChannel ?? false;
+
+    if (isCrossChannelFee) {
+      await payFeeFromCrossChannelAuthorization(ctx, { quantity: totalFee, feeCode });
+    } else {
+      await payFeeImmediatelyFromBalance(ctx, { quantity: totalFee, feeCode });
+    }
   }
 }
 
@@ -674,6 +745,21 @@ export interface ICombinedMintFees {
   maxAcceptableFee?: BigNumber | undefined;
 }
 
+async function resolveMintAdditionalFee(
+  ctx: GalaChainContext,
+  tokenClass: TokenClassKey
+): Promise<BigNumber | undefined> {
+  const { collection, category, type, additionalKey } = tokenClass;
+  const mintConfiguration: TokenMintConfiguration | undefined = await fetchTokenMintConfiguration(ctx, {
+    collection,
+    category,
+    type,
+    additionalKey
+  });
+
+  return mintConfiguration?.additionalFee?.flatFee;
+}
+
 export async function combinedMintFees(ctx: GalaChainContext, data: ICombinedMintFees): Promise<void> {
   const paymentErrors: PaymentRequiredError[] = [];
 
@@ -685,15 +771,7 @@ export async function combinedMintFees(ctx: GalaChainContext, data: ICombinedMin
     }
   });
 
-  const { collection, category, type, additionalKey } = data.tokenClass;
-  const mintConfiguration: TokenMintConfiguration | undefined = await fetchTokenMintConfiguration(ctx, {
-    collection,
-    category,
-    type,
-    additionalKey
-  });
-
-  const additionalFeeInGala: BigNumber | undefined = mintConfiguration?.additionalFee?.flatFee;
+  const additionalFeeInGala = await resolveMintAdditionalFee(ctx, data.tokenClass);
 
   await galaFeeGate(ctx, {
     feeCode: data.feeCode,

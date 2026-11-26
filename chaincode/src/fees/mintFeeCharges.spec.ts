@@ -105,6 +105,43 @@ describe("batchMintTokenFeeGate", () => {
     expect(usage.cumulativeUses).toBe("2");
     expect(usage.cumulativeFeeQuantity).toBe("10");
   });
+
+  it("rejects a batch mint fee total that exceeds the caller's maximum acceptable fee", async () => {
+    // Given a per-mint fee of 5, under a maxAcceptableFee of 7, but a batch of two mints
+    // summing to 10
+    const definition = await createValidChainObject(FeeCodeDefinition, {
+      feeCode: FeeGateCodes.BatchMintToken,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: true
+    });
+    const balance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("100")
+    });
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(definition, balance);
+
+    const dto = {
+      mintDtos: [
+        { tokenClass, quantity: new BigNumber("1") },
+        { tokenClass, quantity: new BigNumber("1") }
+      ],
+      maxAcceptableFee: new BigNumber("7")
+    } as BatchMintTokenDto;
+
+    // When
+    const runGate = batchMintTokenFeeGate(ctx, dto);
+
+    // Then the gate rejects before any balance is debited
+    await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
 });
 
 describe("mintTokenExitGate", () => {
