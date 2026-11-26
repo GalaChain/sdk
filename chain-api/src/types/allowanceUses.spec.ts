@@ -93,3 +93,31 @@ it("should store an allowance with zero uses", async () => {
     createValidChainObject(TokenAllowance, { ...fields, uses: new BigNumber("-1") })
   ).rejects.toThrow(/uses/);
 });
+
+it("should reject a stored allowance with a fractional finite use count", async () => {
+  // Given
+  const fields = {
+    grantedTo: "client|testUser1" as UserAlias,
+    collection: "TEST",
+    category: "Item",
+    type: "Potion",
+    additionalKey: "Elixir",
+    instance: new BigNumber("1"),
+    allowanceType: AllowanceType.Lock,
+    grantedBy: "client|testUser2" as UserAlias,
+    created: 1,
+    expires: 0,
+    quantity: new BigNumber("100")
+  };
+
+  // When & Then
+  await expect(
+    createValidChainObject(TokenAllowance, { ...fields, uses: new BigNumber("1.5") })
+  ).rejects.toThrow(/uses/);
+  await expect(
+    createValidChainObject(TokenAllowance, { ...fields, uses: new BigNumber("2") })
+  ).resolves.toBeDefined();
+  await expect(
+    createValidChainObject(TokenAllowance, { ...fields, uses: new BigNumber(Infinity) })
+  ).resolves.toBeDefined();
+});
