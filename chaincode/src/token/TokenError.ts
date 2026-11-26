@@ -47,8 +47,8 @@ export class NotATokenAuthorityError extends ForbiddenError {
 export class NftInstanceAllowanceMismatchError extends ValidationFailedError {
   constructor(instance: BigNumber, allowanceType: AllowanceType) {
     super(
-      `For NFTs Mint Allowances require an instance id of zero. ` +
-        `All other allowance types require a non-zero instance id. ` +
+      `Mint Allowances require an instance id of zero, for both fungible and non-fungible classes. ` +
+        `All other allowance types require a non-zero instance id for non-fungible classes. ` +
         `Instance id: (${instance}). AllowanceType: ${allowanceType}.`,
       { instance }
     );

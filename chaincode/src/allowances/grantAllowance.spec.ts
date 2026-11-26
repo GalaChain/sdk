@@ -39,7 +39,11 @@ import { instanceToInstance, instanceToPlain, plainToInstance } from "class-tran
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
 import { currency, nft } from "../testdata/index";
-import { InvalidDecimalError, NotATokenAuthorityError } from "../token/TokenError";
+import {
+  InvalidDecimalError,
+  NftInstanceAllowanceMismatchError,
+  NotATokenAuthorityError
+} from "../token/TokenError";
 import { inverseEpoch, inverseTime } from "../utils";
 import {
   DuplicateAllowanceError,
@@ -765,6 +769,69 @@ describe("GrantAllowance", () => {
       )
     );
     expect(getWrites()).toEqual({});
+  });
+
+  it("rejects a fungible Mint allowance grant at a nonzero instance", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const nonzeroInstance = new BigNumber("1");
+    const currencyInstanceQueryKey = await createValidDTO(TokenInstanceQueryKey, {
+      ...currency.tokenInstanceKeyPlain(),
+      instance: nonzeroInstance
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance);
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("100") }],
+      allowanceType: AllowanceType.Mint,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      GalaChainResponse.Error(new NftInstanceAllowanceMismatchError(nonzeroInstance, AllowanceType.Mint))
+    );
+    expect(getWrites()).toEqual({});
+  });
+
+  it("grants a fungible Mint allowance at instance zero", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance);
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("100") }],
+      allowanceType: AllowanceType.Mint,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success(expect.any(Array)));
+    expect(Object.keys(getWrites()).length).toBeGreaterThan(0);
   });
 
   it("should fail to grant Infinite Mint allowance", async () => {

@@ -598,7 +598,10 @@ export async function grantAllowance(
       );
     }
 
-    if (tokenClass.isNonFungible && !instanceKey.instance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
+    // Mint allowances are always redeemed at the fungible instance, for both fungible and
+    // non-fungible classes: the actual NFT instance is not known until mint time. Reject any
+    // other instance instead of granting into a namespace redemption will never query.
+    if (!instanceKey.instance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
       throw new NftInstanceAllowanceMismatchError(instanceKey.instance, AllowanceType.Mint);
     }
 
