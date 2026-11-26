@@ -22,12 +22,8 @@ import {
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import {
-  getObjectByKey,
-  getObjectsByKeysMatching,
-  getObjectsByPartialCompositeKey,
-  putChainObject
-} from "../utils";
+import { getObjectByKey, getObjectsByKeysMatching, putChainObject } from "../utils";
+import { deriveUserPaymentReceiptStatus } from "./deriveUserPaymentReceiptStatus";
 
 export interface SettleFeePaymentReceiptsParams {
   chainKeys: string[];
@@ -62,35 +58,12 @@ export async function settleFeePaymentReceipts(
     userReceiptKeys.add(userReceiptKey);
   }
 
-  const channelReceiptsByDay = new Map<string, FeeChannelPaymentReceipt[]>();
-
   for (const userReceiptKey of userReceiptKeys) {
     const userReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
 
     const { paidByUser, year, month, day, txId } = userReceipt;
 
-    // The fee code precedes the user and transaction in the channel receipt
-    // key, so query the day and filter to the components of this user receipt.
-    const dayKey = `${year}/${month}/${day}`;
-    let dayReceipts = channelReceiptsByDay.get(dayKey);
-    if (dayReceipts === undefined) {
-      dayReceipts = await getObjectsByPartialCompositeKey(
-        ctx,
-        FeeChannelPaymentReceipt.INDEX_KEY,
-        [year, month, day],
-        FeeChannelPaymentReceipt
-      );
-      channelReceiptsByDay.set(dayKey, dayReceipts);
-    }
-
-    const components = dayReceipts.filter(
-      (receipt) => receipt.paidByUser === paidByUser && receipt.txId === txId
-    );
-
-    const allSettled =
-      components.length > 0 && components.every((receipt) => receipt.status === FeeReceiptStatus.Settled);
-
-    userReceipt.status = allSettled ? FeeReceiptStatus.Settled : FeeReceiptStatus.Open;
+    userReceipt.status = await deriveUserPaymentReceiptStatus(ctx, { paidByUser, year, month, day, txId });
 
     await putChainObject(ctx, userReceipt);
   }

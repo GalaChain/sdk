@@ -18,6 +18,7 @@ import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
 import { ObjectNotFoundError, getObjectByKey, putChainObject } from "../utils";
+import { deriveUserPaymentReceiptStatus } from "./deriveUserPaymentReceiptStatus";
 
 export interface WriteUserPaymentReceiptParams {
   paidByUser: string;
@@ -44,6 +45,15 @@ export async function writeUserPaymentReceipt(
       throw err;
     }
   }
+
+  const { paidByUser, year, month, day, txId } = userPaymentReceipt;
+  userPaymentReceipt.status = await deriveUserPaymentReceiptStatus(ctx, {
+    paidByUser,
+    year,
+    month,
+    day,
+    txId
+  });
 
   await putChainObject(ctx, userPaymentReceipt);
 }

@@ -181,6 +181,76 @@ describe("fee receipts", () => {
     expect(aggregatedUserReceipt.status).toBe(FeeReceiptStatus.Settled);
   });
 
+  it("keeps the user receipt open when an immediate payment follows an open cross-channel component", async () => {
+    // Given
+    const base = {
+      year: "2026",
+      month: "01",
+      day: "02",
+      paidByUser,
+      txId: "tx-1"
+    };
+    const { ctx } = fixture(GalaChainFeeContract);
+
+    // When - a cross-channel component is charged and left open
+    await writeChannelPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "TransferToken",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    await writeUserPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "TransferToken",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+
+    // When - an immediate payment for a different fee code settles on write
+    await writeChannelPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Settled
+    });
+    await writeUserPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Settled
+    });
+    await ctx.stub.flushWrites();
+
+    // Then - the aggregate receipt stays open while the cross-channel component is open
+    const userReceiptKey = (
+      await createValidChainObject(FeeUserPaymentReceipt, {
+        ...base,
+        quantity: new BigNumber("5"),
+        status: FeeReceiptStatus.Open
+      })
+    ).getCompositeKey();
+    const openAggregate = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
+
+    expect(openAggregate.quantity).toEqual(new BigNumber("5"));
+    expect(openAggregate.status).toBe(FeeReceiptStatus.Open);
+
+    // When - the remaining open component settles
+    const openChannelKey = (
+      await createValidChainObject(FeeChannelPaymentReceipt, {
+        ...base,
+        feeCode: "TransferToken",
+        quantity: new BigNumber("1"),
+        status: FeeReceiptStatus.Open
+      })
+    ).getCompositeKey();
+    await settleFeePaymentReceipts(ctx, { chainKeys: [openChannelKey] });
+
+    // Then - the aggregate receipt becomes settled
+    const settledAggregate = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
+
+    expect(settledAggregate.status).toBe(FeeReceiptStatus.Settled);
+  });
+
   it("finds a channel payment when feeCode is queried without an hour", async () => {
     const receipt = await createValidChainObject(FeeChannelPaymentReceipt, {
       year: "2026",
