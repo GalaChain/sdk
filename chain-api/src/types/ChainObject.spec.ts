@@ -145,6 +145,37 @@ it("rejects the Fabric range sentinel character inside a composite key part", ()
   expect(() => ChainObject.getCompositeKeyFromParts(`id${sentinel}x`, ["a"])).toThrow(/sentinel/);
 });
 
+it("rejects a lone UTF-16 surrogate inside a composite key part", () => {
+  // Given
+  const loneHighSurrogate = "a\uD800b";
+  const loneLowSurrogate = "a\uDC00b";
+
+  // When & Then
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneHighSurrogate, "c"])).toThrow(
+    InvalidCompositeKeyError
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneHighSurrogate, "c"])).toThrow(
+    /not well-formed UTF-16/
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneLowSurrogate, "c"])).toThrow(
+    /not well-formed UTF-16/
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts(`id${loneHighSurrogate}x`, ["a"])).toThrow(
+    /not well-formed UTF-16/
+  );
+});
+
+it("accepts a composite key part with a valid astral character", () => {
+  // Given
+  const astralChar = "a😀b"; // U+1F600 GRINNING FACE, a valid surrogate pair
+
+  // When
+  const key = ChainObject.getCompositeKeyFromParts("idx", [astralChar, "c"]);
+
+  // Then
+  expect(key).toEqual(`\u0000idx\u0000${astralChar}\u0000c\u0000`);
+});
+
 it("rejects composite key parts that only look like nested composite keys", () => {
   // Given
   const nul = "\u0000";

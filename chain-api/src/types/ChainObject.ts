@@ -174,12 +174,18 @@ export abstract class ChainObject {
       .join(ChainObject.MIN_UNICODE_RUNE_VALUE);
   }
 
+  private static LONE_SURROGATE_PATTERN =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
   public static rejectEmbeddedNul(text: string, label: string): string {
     if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
       throw new InvalidCompositeKeyError(`${label} contains a NUL character`);
     }
     if (text.includes(ChainObject.MAX_UNICODE_RUNE_VALUE)) {
       throw new InvalidCompositeKeyError(`${label} contains a reserved Fabric range sentinel character`);
+    }
+    if (ChainObject.LONE_SURROGATE_PATTERN.test(text)) {
+      throw new InvalidCompositeKeyError(`${label} is not well-formed UTF-16: it contains a lone surrogate`);
     }
     return text;
   }
