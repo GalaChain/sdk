@@ -633,6 +633,72 @@ describe("GalaContract.DryRun", () => {
       )
     );
   });
+
+  it("loads the stored roles when simulating on behalf of a registered signer address", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const storedRoles = [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort();
+    const profile = await createValidChainObject(UserProfile, {
+      alias: user.identityKey as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: storedRoles,
+      signatureQuorum: 1
+    });
+    const profileKey = `\u0000GCUP\u0000${user.ethAddress}\u0000`;
+    const chaincode = new TestChaincode([TestGalaContract], { [profileKey]: profile.serialize() });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: user.identityKey as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: storedRoles,
+            isMultisig: false,
+            signatureQuorum: 1,
+            allowedSigners: [user.identityKey]
+          })
+        })
+      )
+    );
+  });
+
+  it("keeps default roles when simulating on behalf of an unknown signer address", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: user.identityKey as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: [...UserProfile.DEFAULT_ROLES],
+            isMultisig: false,
+            signatureQuorum: 0,
+            allowedSigners: [user.identityKey]
+          })
+        })
+      )
+    );
+  });
 });
 
 describe("unique keys", () => {

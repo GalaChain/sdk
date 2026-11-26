@@ -283,13 +283,26 @@ export abstract class GalaContract extends Contract {
     }
 
     // If the signer address is provided, we use it to set the dry run on behalf of the user.
-    // Initially we don't fetch the actual registered user to get actual roles, but we use the default roles.
-    // That might be a future improvement.
+    // For an eth|<address> signer we load the stored profile by its address, so the preview
+    // uses the same alias, roles, signers and quorum a real authenticated call would. When no
+    // profile is saved for that address we keep the defaults below. Other alias forms (for
+    // example client| users) are not looked up and keep the defaults.
     else if (dto.signerAddress && isValidUserAlias(dto.signerAddress)) {
-      ctx.setDryRunOnBehalfOf({
-        alias: dto.signerAddress,
-        roles: [...UserProfile.DEFAULT_ROLES]
-      });
+      const ethAddress = dto.signerAddress.startsWith("eth|")
+        ? dto.signerAddress.slice("eth|".length)
+        : undefined;
+      const savedProfile = ethAddress ? await PublicKeyService.getUserProfile(ctx, ethAddress) : undefined;
+
+      if (savedProfile) {
+        ctx.setDryRunOnBehalfOf({
+          ...savedProfile
+        });
+      } else {
+        ctx.setDryRunOnBehalfOf({
+          alias: dto.signerAddress,
+          roles: [...UserProfile.DEFAULT_ROLES]
+        });
+      }
     }
 
     // If neither callerPublicKey nor signerAddress is provided, we throw an error.
