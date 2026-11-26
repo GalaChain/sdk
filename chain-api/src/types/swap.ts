@@ -317,7 +317,7 @@ export class FetchTokenSwapsByInstanceDto extends ChainCallDTO {
   @Max(FetchTokenSwapsByInstanceDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchTokenSwapsByInstanceDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -348,7 +348,7 @@ export class FetchTokenSwapsByUserDto extends ChainCallDTO {
   @Max(FetchTokenSwapsByUserDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchTokenSwapsByUserDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

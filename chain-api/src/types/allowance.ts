@@ -123,7 +123,7 @@ export class FetchAllowancesDto extends ChainCallDTO {
   @Max(FetchAllowancesDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchAllowancesDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

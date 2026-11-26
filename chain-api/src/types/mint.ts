@@ -231,7 +231,7 @@ export class FetchMintRequestsDto extends ChainCallDTO {
   @IsOptional()
   @IsInt()
   @Min(1)
-  limit?: number;
+  limit?: number = FetchMintRequestsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -483,7 +483,7 @@ export class FetchTokenMintConfigurationsDto extends ChainCallDTO {
   })
   @IsOptional()
   @IsNumber()
-  limit?: number;
+  limit?: number = FetchTokenMintConfigurationsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

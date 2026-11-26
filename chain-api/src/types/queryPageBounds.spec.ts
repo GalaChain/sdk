@@ -16,11 +16,22 @@ import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
 import { TokenInstanceQueryKey } from "./TokenInstance";
-import { FetchBurnsDto } from "./burn";
+import { FetchTokenInstanceMetadataWithPaginationDto } from "./TokenInstanceMetadata";
+import { FetchAllowancesDto } from "./allowance";
+import { FetchBurnCountersWithPaginationDto, FetchBurnsDto } from "./burn";
 import { GetObjectHistoryDto } from "./dtos";
-import { FetchFeeAuthorizationsDto } from "./fee";
+import {
+  FetchFeeAuthorizationsDto,
+  FetchFeeChannelPaymentsDto,
+  FetchFeeCreditReceiptsDto,
+  FetchFeePendingBalancesDto,
+  FetchFeeThresholdUsesWithPaginationDto
+} from "./fee";
+import { FetchMintRequestsDto, FetchTokenMintConfigurationsDto } from "./mint";
 import { FetchNftCollectionAuthorizationsWithPaginationDto } from "./nftCollection";
 import { FetchOracleAssertionsDto, FetchOracleDefinitionsDto } from "./oracle";
+import { FetchTokenSwapsByInstanceDto, FetchTokenSwapsByUserDto } from "./swap";
+import { FetchBalancesWithPaginationDto, FetchTokenClassesWithPaginationDto } from "./token";
 
 it("should reject a token query key that skips a component", async () => {
   const gapped = plainToInstance(TokenInstanceQueryKey, { collection: "TEST", type: "Potion" });
@@ -103,7 +114,17 @@ it("should apply the DTO's own default limit when the limit is omitted", async (
   const dtoClasses = [
     FetchFeeAuthorizationsDto,
     FetchNftCollectionAuthorizationsWithPaginationDto,
-    FetchOracleAssertionsDto
+    FetchOracleAssertionsDto,
+    FetchFeeChannelPaymentsDto,
+    FetchFeeCreditReceiptsDto,
+    FetchFeePendingBalancesDto,
+    FetchFeeThresholdUsesWithPaginationDto,
+    FetchTokenInstanceMetadataWithPaginationDto,
+    FetchBurnCountersWithPaginationDto,
+    FetchTokenClassesWithPaginationDto,
+    FetchBalancesWithPaginationDto,
+    FetchTokenSwapsByInstanceDto,
+    FetchTokenSwapsByUserDto
   ];
 
   for (const dtoClass of dtoClasses) {
@@ -113,4 +134,33 @@ it("should apply the DTO's own default limit when the limit is omitted", async (
     expect(dtoClass.DEFAULT_LIMIT).toBeLessThanOrEqual(dtoClass.MAX_LIMIT);
     expect(await validate(omitted)).toEqual([]);
   }
+});
+
+it("should apply the DTO's own default limit when the limit is omitted, given required properties", async () => {
+  const allowances = plainToInstance(FetchAllowancesDto, { grantedTo: "client|testUser1" });
+  expect(allowances.limit).toBe(FetchAllowancesDto.DEFAULT_LIMIT);
+  expect(await validate(allowances)).toEqual([]);
+
+  const burns = plainToInstance(FetchBurnsDto, { burnedBy: "client|testUser1" });
+  expect(burns.limit).toBe(FetchBurnsDto.DEFAULT_LIMIT);
+  expect(await validate(burns)).toEqual([]);
+
+  const mintRequests = plainToInstance(FetchMintRequestsDto, {
+    collection: "TEST",
+    category: "Item",
+    type: "Potion",
+    additionalKey: "none",
+    startTimestamp: 0,
+    endTimestamp: 1
+  });
+  expect(mintRequests.limit).toBe(FetchMintRequestsDto.DEFAULT_LIMIT);
+  expect(await validate(mintRequests)).toEqual([]);
+
+  const mintConfigurations = plainToInstance(FetchTokenMintConfigurationsDto, { bookmark: "" });
+  expect(mintConfigurations.limit).toBe(FetchTokenMintConfigurationsDto.DEFAULT_LIMIT);
+  expect(await validate(mintConfigurations)).toEqual([]);
+
+  const objectHistory = plainToInstance(GetObjectHistoryDto, { objectId: "key1" });
+  expect(objectHistory.limit).toBe(GetObjectHistoryDto.DEFAULT_LIMIT);
+  expect(await validate(objectHistory)).toEqual([]);
 });

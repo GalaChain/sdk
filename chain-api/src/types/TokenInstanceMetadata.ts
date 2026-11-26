@@ -376,7 +376,7 @@ export class FetchTokenInstanceMetadataWithPaginationDto extends ChainCallDTO {
   @Max(FetchTokenInstanceMetadataWithPaginationDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchTokenInstanceMetadataWithPaginationDto.DEFAULT_LIMIT;
 }
 
 export class FetchTokenInstanceMetadataResponse extends ChainCallDTO {

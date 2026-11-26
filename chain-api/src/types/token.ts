@@ -112,7 +112,7 @@ export class FetchTokenClassesWithPaginationDto extends ChainCallDTO {
   @Max(FetchTokenClassesWithPaginationDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchTokenClassesWithPaginationDto.DEFAULT_LIMIT;
 }
 
 export class FetchTokenClassesResponse extends ChainCallDTO {
@@ -487,7 +487,7 @@ export class FetchBalancesWithPaginationDto extends ChainCallDTO {
   @Max(FetchBalancesWithPaginationDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchBalancesWithPaginationDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

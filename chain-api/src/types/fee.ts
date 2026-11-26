@@ -284,6 +284,9 @@ export class FetchFeeAuthorizationsResDto extends ChainCallDTO {
   description: "Fetch fee receipts."
 })
 export class FetchFeeChannelPaymentsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Year from timestamp of authorizaiton. Chain Key used for partial querying. " + "String in YYYY format."
@@ -338,13 +341,15 @@ export class FetchFeeChannelPaymentsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeChannelPaymentsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeChannelPaymentsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeChannelPaymentsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchFeeChannelPaymentsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -380,6 +385,9 @@ export class FetchFeeChannelPaymentsResDto extends ChainCallDTO {
   description: "Fetch fee receipts."
 })
 export class FetchFeeCreditReceiptsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Year from timestamp of authorizaiton. Chain Key used for partial querying. " + "String in YYYY format."
@@ -453,13 +461,15 @@ export class FetchFeeCreditReceiptsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeCreditReceiptsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeCreditReceiptsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeCreditReceiptsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchFeeCreditReceiptsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -520,6 +530,9 @@ export class FetchFeeScheduleResDto extends ChainCallDTO {
   description: "Fetch Pending Fee Balances. Optionally limit query to a single user. "
 })
 export class FetchFeePendingBalancesDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({ description: "(optional) Limit results to a single owner." })
   @IsOptional()
   @IsUserRef()
@@ -534,13 +547,15 @@ export class FetchFeePendingBalancesDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeePendingBalancesDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeePendingBalancesDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeePendingBalancesDto.MAX_LIMIT)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchFeePendingBalancesDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -863,6 +878,9 @@ export class FetchFeeThresholdUsesResDto extends ChainCallDTO {
   description: "Fetch Fee Threshold Uses with pagination. Optionally limit by feeCode."
 })
 export class FetchFeeThresholdUsesWithPaginationDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "feeCode identifier to limit search results."
   })
@@ -877,13 +895,15 @@ export class FetchFeeThresholdUsesWithPaginationDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeThresholdUsesWithPaginationDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeThresholdUsesWithPaginationDto.MAX_LIMIT)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({

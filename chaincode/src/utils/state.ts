@@ -32,6 +32,11 @@ import { GalaChainContext } from "../types";
 // see https://hyperledger-fabric.readthedocs.io/en/latest/performance.html#total-query-limit
 export const TOTAL_RESULTS_LIMIT = 100 * 1000;
 
+// Fallback page size for getObjectsByPartialCompositeKeyWithPagination() when the caller
+// omits a limit. DTOs should apply their own default before calling this helper; this is
+// the last-resort bound if one does not.
+const DEFAULT_PAGE_LIMIT = 1000;
+
 /**
  * State helper span. Parents to otel fallback (EVALUATE/SERVER), and binds
  * the new span as stub parent so nested stub.getState/etc. nest under this helper
@@ -293,7 +298,7 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
   attributes: string[],
   constructor: ClassConstructor<Inferred<T, ChainObject>>,
   bookmark: string | undefined,
-  limit: number = TOTAL_RESULTS_LIMIT,
+  limit: number = DEFAULT_PAGE_LIMIT,
   keyFilter?: (keyParts: string[]) => boolean
 ): Promise<{ results: Array<T>; metadata: QueryResponseMetadata }> {
   const pageLimit = clampQueryPageLimit(limit);

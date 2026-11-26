@@ -132,7 +132,7 @@ export class FetchBurnsDto extends ChainCallDTO {
   @IsOptional()
   @IsInt()
   @Min(1)
-  limit?: number;
+  limit?: number = FetchBurnsDto.DEFAULT_LIMIT;
 }
 
 @JSONSchema({
@@ -253,7 +253,7 @@ export class FetchBurnCountersWithPaginationDto extends ChainCallDTO {
   @Max(FetchBurnCountersWithPaginationDto.MAX_LIMIT)
   @Min(1)
   @IsInt()
-  limit?: number;
+  limit?: number = FetchBurnCountersWithPaginationDto.DEFAULT_LIMIT;
 }
 
 export class FetchBurnCountersResponse extends ChainCallDTO {
