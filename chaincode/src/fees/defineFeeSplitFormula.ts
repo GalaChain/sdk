@@ -12,12 +12,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FeeCodeSplitFormula, FeeCodeSplitFormulaDto, UserAlias } from "@gala-chain/api";
+import { FeeCodeDefinition, FeeCodeSplitFormula, FeeCodeSplitFormulaDto, UserAlias } from "@gala-chain/api";
 import { plainToClass as plainToInstance } from "class-transformer";
 
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
-import { putChainObject } from "../utils";
+import { getObjectsByPartialCompositeKeyWithPagination, putChainObject } from "../utils";
 
 export async function defineFeeSplitFormula(
   ctx: GalaChainContext,
@@ -54,6 +54,23 @@ export async function defineFeeSplitFormula(
   // assets channel, while still giving cross-channel fee curators freedom to define their own fee terms.
 
   await putChainObject(ctx, splitFormula);
+
+  const matchingDefinitions = await getObjectsByPartialCompositeKeyWithPagination(
+    ctx,
+    FeeCodeDefinition.INDEX_KEY,
+    [feeCode],
+    FeeCodeDefinition,
+    undefined,
+    1
+  );
+
+  if (matchingDefinitions.results.length === 0) {
+    const warning =
+      `No FeeCodeDefinition exists yet for feeCode ${feeCode}. This split formula will only apply ` +
+      `when a fee is charged with exactly this feeCode; a fee without a matching formula burns in full.`;
+    ctx.logger.warn(warning);
+    splitFormula.warning = warning;
+  }
 
   return splitFormula;
 }

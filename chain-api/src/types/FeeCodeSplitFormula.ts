@@ -18,6 +18,7 @@ import {
   ArrayMinSize,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsString,
   Max,
   Min,
@@ -138,6 +139,16 @@ export class FeeCodeSplitFormula extends ChainObject {
   @ValidateNested({ each: true })
   @Type(() => FeeCodeTransferPercentage)
   public transferPercentages: FeeCodeTransferPercentage[];
+
+  @JSONSchema({
+    description:
+      "Present only in the response to DefineFeeSplitFormula when no FeeCodeDefinition exists yet " +
+      "for feeCode. This formula will only apply when a fee is charged with exactly this feeCode; " +
+      "a fee without a matching formula burns in full. Not persisted on chain."
+  })
+  @IsOptional()
+  @IsString()
+  public warning?: string;
 
   @Exclude()
   public calculateAmounts(
