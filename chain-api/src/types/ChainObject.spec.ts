@@ -15,7 +15,7 @@
 import { BigNumber } from "bignumber.js";
 import bs58 from "bs58";
 import { Transform } from "class-transformer";
-import { IsString } from "class-validator";
+import { IsNotEmpty, IsString } from "class-validator";
 
 import { ChainKey } from "../utils";
 import { BigNumberProperty } from "../validators";
@@ -269,4 +269,25 @@ it("should use custom serializers while constructing composite key", () => {
 
   // Then
   expect(key).toEqual(expectedKey);
+});
+
+class TestClassWithManyInvalidFields extends ChainObject {
+  static INDEX_KEY = "test-many-invalid-fields";
+}
+const MANY_INVALID_FIELD_COUNT = 100;
+for (let i = 0; i < MANY_INVALID_FIELD_COUNT; i++) {
+  IsNotEmpty()(TestClassWithManyInvalidFields.prototype, `field${i}`);
+}
+
+it("should cap the combined message for an object with many invalid fields", async () => {
+  // Given
+  const obj = new TestClassWithManyInvalidFields();
+
+  // When
+  const failed = obj.validateOrReject();
+
+  // Then
+  await expect(failed).rejects.toThrow(/\.\.\. \(truncated\)$/);
+  const error: Error = await failed.catch((e) => e);
+  expect(error.message.length).toBeLessThan(4200);
 });

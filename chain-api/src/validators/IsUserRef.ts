@@ -22,6 +22,7 @@ import {
 
 import { signatures } from "../utils";
 import { UserAliasValidationResult, validateUserAlias } from "./IsUserAlias";
+import { excerptRejectedValue, excerptRejectedValues } from "./rejectedValueExcerpt";
 
 export enum UserRefValidationResult {
   VALID_USER_ALIAS,
@@ -94,12 +95,16 @@ class IsUserRefConstraint implements ValidatorConstraintInterface {
     const value = args.value;
     if (Array.isArray(value)) {
       const invalidValues = value.filter((val) => !meansValidUserRef(validateUserRef(val)));
-      return `${args.property} property with values ${invalidValues} are not valid GalaChain user ref. ${genericMessage}`;
+      const shownText = excerptRejectedValues(invalidValues);
+      return `${args.property} property with values ${shownText} are not valid GalaChain user ref. ${genericMessage}`;
     }
     const cachedResult = value === this.lastValidatedValue ? this.lastValidationResult : undefined;
     const result = cachedResult ?? validateUserRef(value);
     const details = customMessages[result] ?? genericMessage;
-    return `${args.property} property with value ${value} is not a valid GalaChain user ref. ${details}`;
+    return (
+      `${args.property} property with value ${excerptRejectedValue(value)} is not a valid ` +
+      `GalaChain user ref. ${details}`
+    );
   }
 }
 

@@ -13,7 +13,12 @@
  * limitations under the License.
  */
 import { ValidationFailedError } from "../utils";
-import { UserRefValidationResult, meansValidUserRef, validateUserRef } from "../validators";
+import {
+  UserRefValidationResult,
+  excerptRejectedValue,
+  meansValidUserRef,
+  validateUserRef
+} from "../validators";
 import { UserAlias } from "./UserAlias";
 
 /**
@@ -33,7 +38,7 @@ export function asValidUserRef(value: unknown): UserRef {
   const result = validateUserRef(value);
   if (!meansValidUserRef(result)) {
     const key = UserRefValidationResult[result];
-    throw new ValidationFailedError(`Invalid user reference (${key}): ${value}`);
+    throw new ValidationFailedError(`Invalid user reference (${key}): ${excerptRejectedValue(value)}`);
   }
   return value as UserRef;
 }

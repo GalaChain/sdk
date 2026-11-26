@@ -30,3 +30,20 @@ export function getValidationErrorMessages(validationErrors: ValidationError[]):
     })
     .flat();
 }
+
+// Keeps a DTO or chain object with many invalid fields from producing a proportionally
+// large diagnostic: the per-field messages are already bounded individually, but their
+// combined length still grows with the number of errors, so the joined result is capped
+// here and marked when truncated.
+export const MAX_COMBINED_VALIDATION_MESSAGE_LENGTH = 4096;
+const TRUNCATION_MARKER = "... (truncated)";
+
+export function joinValidationErrorMessages(messages: string[]): string {
+  const joined = messages.map((s, i) => `(${i + 1}) ${s}`).join(", ");
+  if (joined.length <= MAX_COMBINED_VALIDATION_MESSAGE_LENGTH) {
+    return joined;
+  }
+  return (
+    joined.slice(0, MAX_COMBINED_VALIDATION_MESSAGE_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER
+  );
+}

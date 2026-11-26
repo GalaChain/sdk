@@ -14,7 +14,7 @@
  */
 import deserialize from "./deserialize";
 import { Primitive, generateResponseSchema, generateSchema } from "./generate-schema";
-import { getValidationErrorMessages } from "./getValidationErrorMessages";
+import { getValidationErrorMessages, joinValidationErrorMessages } from "./getValidationErrorMessages";
 import serialize from "./serialize";
 import signatures from "./signatures";
 
@@ -31,6 +31,7 @@ export {
   generateSchema,
   generateResponseSchema,
   getValidationErrorMessages,
+  joinValidationErrorMessages,
   Primitive,
   signatures
 };

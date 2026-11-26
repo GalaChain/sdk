@@ -14,13 +14,13 @@
  */
 import BigNumber from "bignumber.js";
 import { instanceToPlain, plainToInstance } from "class-transformer";
-import { ArrayMinSize, ArrayNotEmpty, IsString } from "class-validator";
+import { ArrayMinSize, ArrayNotEmpty, IsNotEmpty, IsString } from "class-validator";
 
 import { getValidationErrorMessages, signatures } from "../utils";
 import { getPayloadToSign } from "../utils/signatures/getPayloadToSign";
 import { BigNumberArrayProperty, BigNumberProperty } from "../validators";
 import { asValidUserRef } from "./UserRef";
-import { ChainCallDTO, ClassConstructor } from "./dtos";
+import { ChainCallDTO, ClassConstructor, validateDTO } from "./dtos";
 
 const getInstanceOrErrorInfo = async <T extends ChainCallDTO>(
   constructor: ClassConstructor<T>,
@@ -96,6 +96,25 @@ it("should reject a types object nested deeper than the supported budget", async
 
   // Then
   expect(errors).toEqual(expect.arrayContaining([expect.stringContaining("isBoundedObject")]));
+});
+
+class TestDtoWithManyInvalidFields extends ChainCallDTO {}
+const MANY_INVALID_FIELD_COUNT = 100;
+for (let i = 0; i < MANY_INVALID_FIELD_COUNT; i++) {
+  IsNotEmpty()(TestDtoWithManyInvalidFields.prototype, `field${i}`);
+}
+
+it("should cap the combined message for a DTO with many invalid fields", async () => {
+  // Given
+  const dto = plainToInstance(TestDtoWithManyInvalidFields, {});
+
+  // When
+  const failed = validateDTO(dto);
+
+  // Then
+  await expect(failed).rejects.toThrow(/\.\.\. \(truncated\)$/);
+  const error: Error = await failed.catch((e) => e);
+  expect(error.message.length).toBeLessThan(4200);
 });
 
 it("should parse TestDtoWithArray", async () => {

@@ -24,7 +24,7 @@ import {
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { signatures } from "../utils";
-import { IsUserAlias } from "../validators";
+import { IsUserAlias, excerptRejectedValue } from "../validators";
 import { ChainObject } from "./ChainObject";
 import { UserAlias } from "./UserAlias";
 
@@ -48,7 +48,10 @@ function IsEthAddress() {
           );
         },
         defaultMessage(args: ValidationArguments) {
-          return `${args.property} must be a checksummed Ethereum address without a 0x prefix but is ${args.value}`;
+          return (
+            `${args.property} must be a checksummed Ethereum address without a 0x prefix but is ` +
+            excerptRejectedValue(args.value)
+          );
         }
       }
     });

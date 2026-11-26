@@ -43,6 +43,7 @@ import {
   ValidationFailedError,
   deserialize,
   getValidationErrorMessages,
+  joinValidationErrorMessages,
   randomUniqueKey,
   serialize,
   signatures
@@ -74,7 +75,7 @@ export interface ClassConstructor<T> {
 class DtoValidationFailedError extends ValidationFailedError {
   constructor(errors: ValidationError[]) {
     const messages = getValidationErrorMessages(errors);
-    const messagesString = messages.map((s, i) => `(${i + 1}) ${s}`).join(", ");
+    const messagesString = joinValidationErrorMessages(messages);
     super(`DTO validation failed: ${messagesString}`, messages);
   }
 }

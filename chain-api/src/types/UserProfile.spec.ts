@@ -63,4 +63,17 @@ describe("UserProfile ethAddress", () => {
     // When & Then
     await expect(createValidChainObject(UserProfile, plain as unknown as UserProfile)).rejects.toThrow();
   });
+
+  it("should bound an oversized ethAddress in the error message", async () => {
+    // Given
+    const oversizedValue = "a".repeat(200);
+    const plain = { alias: "client|123", ethAddress: oversizedValue };
+
+    // When
+    const failed = createValidChainObject(UserProfile, plain as unknown as UserProfile);
+
+    // Then
+    await expect(failed).rejects.toThrow(`${"a".repeat(64)}...`);
+    await expect(failed).rejects.not.toThrow(oversizedValue);
+  });
 });

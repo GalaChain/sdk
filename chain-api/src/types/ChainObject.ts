@@ -22,6 +22,7 @@ import {
   ValidationFailedError,
   deserialize,
   getValidationErrorMessages,
+  joinValidationErrorMessages,
   serialize,
   stripUnknownProperties
 } from "../utils";
@@ -30,7 +31,7 @@ import { ClassConstructor, Inferred } from "./dtos";
 export class ObjectValidationFailedError extends ValidationFailedError {
   constructor(errors: ValidationError[]) {
     const messages = getValidationErrorMessages(errors);
-    const messagesString = messages.map((s, i) => `(${i + 1}) ${s}`).join(", ");
+    const messagesString = joinValidationErrorMessages(messages);
     super(`Object validation failed: ${messagesString}`, messages);
   }
 }

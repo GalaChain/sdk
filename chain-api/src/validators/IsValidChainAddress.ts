@@ -22,6 +22,7 @@ import {
 
 import { signatures } from "../utils";
 import { isValidUserAlias } from "./IsUserAlias";
+import { excerptRejectedValue, excerptRejectedValues } from "./rejectedValueExcerpt";
 
 export enum ChainAddressValidationResult {
   VALID_ETHEREUM,
@@ -296,11 +297,15 @@ class IsValidChainAddressConstraint implements ValidatorConstraintInterface {
     const value = args.value;
     if (Array.isArray(value)) {
       const invalidValues = value.filter((val) => !meansValidChainAddress(validateChainAddress(val)));
-      return `${args.property} property with values ${invalidValues} are not valid chain addresses. ${genericMessage}`;
+      const shownText = excerptRejectedValues(invalidValues);
+      return `${args.property} property with values ${shownText} are not valid chain addresses. ${genericMessage}`;
     }
     const result = validateChainAddress(args.value);
     const details = customMessages[result] ?? genericMessage;
-    return `${args.property} property with value ${args.value} is not a valid chain address. ${details}`;
+    return (
+      `${args.property} property with value ${excerptRejectedValue(args.value)} is not a valid ` +
+      `chain address. ${details}`
+    );
   }
 }
 
