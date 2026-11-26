@@ -156,7 +156,7 @@ describe("EIP-712 Signing", () => {
             collection: "GALA",
             category: "Unit",
             additionalKey: "none",
-            instance: "0",
+            instance: "1",
             type: "none"
           })
         }

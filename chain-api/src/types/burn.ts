@@ -17,6 +17,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsDefined,
   IsInt,
   IsNotEmpty,
@@ -37,6 +38,32 @@ import { TokenInstance } from "./TokenInstance";
 import { UserRef } from "./UserRef";
 import { ChainCallDTO, SubmitCallDTO } from "./dtos";
 import { BatchMintTokenDto } from "./mint";
+
+function burnTokenQuantityIdentity(entry: BurnTokenQuantity): string {
+  const tokenInstanceKey = entry?.tokenInstanceKey;
+  if (!tokenInstanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(tokenInstanceKey.instance)
+    ? tokenInstanceKey.instance.toString()
+    : `${tokenInstanceKey.instance ?? ""}`;
+
+  const parts = [
+    tokenInstanceKey.collection,
+    tokenInstanceKey.category,
+    tokenInstanceKey.type,
+    tokenInstanceKey.additionalKey,
+    instance
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
+}
 
 @JSONSchema({
   description: "Contains parameters for fetching burns."
@@ -151,6 +178,7 @@ export class BurnTokensDto extends SubmitCallDTO {
   @Type(() => BurnTokenQuantity)
   @ArrayNotEmpty()
   @ArrayMaxSize(BurnTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(burnTokenQuantityIdentity)
   tokenInstances: Array<BurnTokenQuantity>;
 
   @JSONSchema({
@@ -173,8 +201,12 @@ export class BurnTokensDto extends SubmitCallDTO {
     "All operations occur in the same transaction, meaning either all succeed or none are written to chain."
 })
 export class BurnAndMintDto extends SubmitCallDTO {
-  // burnDto.tokenInstances is capped by BurnTokensDto.MAX_ARR_SIZE and mintDto.mintDtos is capped by
-  // BatchMintTokenDto.MAX_ARR_SIZE, enforced through their own nested validation.
+  /**
+   * @deprecated burnDto.tokenInstances is capped by BurnTokensDto.MAX_ARR_SIZE and mintDto.mintDtos is
+   * capped by BatchMintTokenDto.MAX_ARR_SIZE, enforced through their own nested validation. Kept for
+   * compatibility.
+   */
+  static MAX_ARR_SIZE = 1000;
 
   @JSONSchema({
     description: "A valid BurnTokensDto, properly signed by the owner of the tokens to be burned."

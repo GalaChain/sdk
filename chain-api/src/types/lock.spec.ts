@@ -100,10 +100,40 @@ describe("LockTokensDto", () => {
 
   it("accepts token instances up to the max array size", async () => {
     // Given
-    const tokenInstances = new Array(LockTokensDto.MAX_ARR_SIZE).fill({
-      tokenInstanceKey: tokenInstance,
+    const tokenInstances = Array.from({ length: LockTokensDto.MAX_ARR_SIZE }, (_, i) => ({
+      tokenInstanceKey: { ...tokenInstance, instance: `${i}` },
       quantity: "1"
-    });
+    }));
+    const dto = plainToInstance(LockTokensDto, { tokenInstances, uniqueKey: "lock-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "tokenInstances")).toBe(false);
+  });
+
+  it("rejects duplicate token instance keys", async () => {
+    // Given
+    const tokenInstances = [
+      { tokenInstanceKey: tokenInstance, quantity: "1" },
+      { tokenInstanceKey: { ...tokenInstance }, quantity: "2" }
+    ];
+    const dto = plainToInstance(LockTokensDto, { tokenInstances, uniqueKey: "lock-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "tokenInstances")).toBe(true);
+  });
+
+  it("accepts the same token instance key for different owners", async () => {
+    // Given
+    const tokenInstances = [
+      { tokenInstanceKey: tokenInstance, quantity: "1", owner: "client|user1" },
+      { tokenInstanceKey: tokenInstance, quantity: "1", owner: "client|user2" }
+    ];
     const dto = plainToInstance(LockTokensDto, { tokenInstances, uniqueKey: "lock-key" });
 
     // When
@@ -132,10 +162,10 @@ describe("UnlockTokensDto", () => {
 
   it("accepts token instances up to the max array size", async () => {
     // Given
-    const tokenInstances = new Array(UnlockTokensDto.MAX_ARR_SIZE).fill({
-      tokenInstanceKey: tokenInstance,
+    const tokenInstances = Array.from({ length: UnlockTokensDto.MAX_ARR_SIZE }, (_, i) => ({
+      tokenInstanceKey: { ...tokenInstance, instance: `${i}` },
       quantity: "1"
-    });
+    }));
     const dto = plainToInstance(UnlockTokensDto, { tokenInstances, uniqueKey: "unlock-key" });
 
     // When
@@ -143,5 +173,20 @@ describe("UnlockTokensDto", () => {
 
     // Then
     expect(errors.some((e) => e.property === "tokenInstances")).toBe(false);
+  });
+
+  it("rejects duplicate token instance keys", async () => {
+    // Given
+    const tokenInstances = [
+      { tokenInstanceKey: tokenInstance, quantity: "1" },
+      { tokenInstanceKey: { ...tokenInstance }, quantity: "2" }
+    ];
+    const dto = plainToInstance(UnlockTokensDto, { tokenInstances, uniqueKey: "unlock-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "tokenInstances")).toBe(true);
   });
 });

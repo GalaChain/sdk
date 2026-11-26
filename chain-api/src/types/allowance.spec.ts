@@ -54,11 +54,41 @@ describe("RefreshAllowancesDto", () => {
 
   it("accepts allowances up to the max array size", async () => {
     // Given
-    const allowances = new Array(RefreshAllowancesDto.MAX_ARR_SIZE).fill({
-      allowanceKey,
+    const allowances = Array.from({ length: RefreshAllowancesDto.MAX_ARR_SIZE }, (_, i) => ({
+      allowanceKey: { ...allowanceKey, instance: `${i}` },
       uses: "1",
       expires: 0
-    });
+    }));
+    const dto = plainToInstance(RefreshAllowancesDto, { allowances, uniqueKey: "refresh-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "allowances")).toBe(false);
+  });
+
+  it("rejects duplicate allowance keys", async () => {
+    // Given
+    const allowances = [
+      { allowanceKey, uses: "1", expires: 0 },
+      { allowanceKey: { ...allowanceKey }, uses: "2", expires: 0 }
+    ];
+    const dto = plainToInstance(RefreshAllowancesDto, { allowances, uniqueKey: "refresh-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "allowances")).toBe(true);
+  });
+
+  it("accepts the same token key for different grantedTo users", async () => {
+    // Given
+    const allowances = [
+      { allowanceKey: { ...allowanceKey, grantedTo: "client|user1" }, uses: "1", expires: 0 },
+      { allowanceKey: { ...allowanceKey, grantedTo: "client|user2" }, uses: "1", expires: 0 }
+    ];
     const dto = plainToInstance(RefreshAllowancesDto, { allowances, uniqueKey: "refresh-key" });
 
     // When

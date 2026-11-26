@@ -17,6 +17,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -32,6 +33,33 @@ import { LockTokenQuantity } from "./LockTokenQuantity";
 import { TokenInstance, TokenInstanceKey } from "./TokenInstance";
 import { UserRef } from "./UserRef";
 import { SubmitCallDTO } from "./dtos";
+
+function lockTokenQuantityIdentity(entry: LockTokenQuantity): string {
+  const tokenInstanceKey = entry?.tokenInstanceKey;
+  if (!tokenInstanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(tokenInstanceKey.instance)
+    ? tokenInstanceKey.instance.toString()
+    : `${tokenInstanceKey.instance ?? ""}`;
+
+  const parts = [
+    tokenInstanceKey.collection,
+    tokenInstanceKey.category,
+    tokenInstanceKey.type,
+    tokenInstanceKey.additionalKey,
+    instance,
+    entry.owner ?? ""
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
+}
 
 @JSONSchema({
   description: "Describes an action to lock a token."
@@ -115,6 +143,7 @@ export class LockTokensDto extends SubmitCallDTO {
   })
   @ArrayNotEmpty()
   @ArrayMaxSize(LockTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(lockTokenQuantityIdentity)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;
@@ -196,6 +225,7 @@ export class UnlockTokensDto extends SubmitCallDTO {
   })
   @ArrayNotEmpty()
   @ArrayMaxSize(UnlockTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(lockTokenQuantityIdentity)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;

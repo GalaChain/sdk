@@ -17,6 +17,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -419,6 +420,36 @@ export class FullAllowanceCheckResDto extends ChainCallDTO {
   missing?: Array<TokenInstanceKey>;
 }
 
+function refreshAllowanceIdentity(entry: RefreshAllowanceDto): string {
+  const allowanceKey = entry?.allowanceKey;
+  if (!allowanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(allowanceKey.instance)
+    ? allowanceKey.instance.toString()
+    : `${allowanceKey.instance ?? ""}`;
+
+  const parts = [
+    allowanceKey.grantedTo,
+    allowanceKey.collection,
+    allowanceKey.category,
+    allowanceKey.type,
+    allowanceKey.additionalKey,
+    instance,
+    allowanceKey.allowanceType,
+    allowanceKey.grantedBy,
+    allowanceKey.created
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
+}
+
 @JSONSchema({
   description:
     "Refresh the uses or expiration date of an existing allowance. " +
@@ -458,5 +489,6 @@ export class RefreshAllowancesDto extends SubmitCallDTO {
   @Type(() => RefreshAllowanceDto)
   @ArrayNotEmpty()
   @ArrayMaxSize(RefreshAllowancesDto.MAX_ARR_SIZE)
+  @ArrayUnique(refreshAllowanceIdentity)
   allowances: Array<RefreshAllowanceDto>;
 }

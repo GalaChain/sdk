@@ -15,7 +15,7 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
-import { BurnTokensDto, FetchBurnCountersWithPaginationDto, FetchBurnsDto } from "./burn";
+import { BurnAndMintDto, BurnTokensDto, FetchBurnCountersWithPaginationDto, FetchBurnsDto } from "./burn";
 
 const tokenInstance = {
   collection: "CC",
@@ -43,10 +43,10 @@ describe("BurnTokensDto", () => {
 
   it("accepts token instances up to the max array size", async () => {
     // Given
-    const tokenInstances = new Array(BurnTokensDto.MAX_ARR_SIZE).fill({
-      tokenInstanceKey: tokenInstance,
+    const tokenInstances = Array.from({ length: BurnTokensDto.MAX_ARR_SIZE }, (_, i) => ({
+      tokenInstanceKey: { ...tokenInstance, instance: `${i}` },
       quantity: "1"
-    });
+    }));
     const dto = plainToInstance(BurnTokensDto, { tokenInstances, uniqueKey: "burn-key" });
 
     // When
@@ -54,6 +54,28 @@ describe("BurnTokensDto", () => {
 
     // Then
     expect(errors.some((e) => e.property === "tokenInstances")).toBe(false);
+  });
+
+  it("rejects duplicate token instance keys", async () => {
+    // Given
+    const tokenInstances = [
+      { tokenInstanceKey: tokenInstance, quantity: "1" },
+      { tokenInstanceKey: { ...tokenInstance }, quantity: "2" }
+    ];
+    const dto = plainToInstance(BurnTokensDto, { tokenInstances, uniqueKey: "burn-key" });
+
+    // When
+    const errors = await validate(dto);
+
+    // Then
+    expect(errors.some((e) => e.property === "tokenInstances")).toBe(true);
+  });
+});
+
+describe("BurnAndMintDto", () => {
+  it("keeps a deprecated MAX_ARR_SIZE constant for compatibility", () => {
+    // When & Then
+    expect(BurnAndMintDto.MAX_ARR_SIZE).toBe(1000);
   });
 });
 
