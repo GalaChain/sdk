@@ -21,6 +21,7 @@ import {
 } from "class-validator";
 
 import { UserAlias } from "../types";
+import { ChainObject } from "../types/ChainObject";
 import { signatures } from "../utils";
 import { excerptRejectedValue, excerptRejectedValues } from "./rejectedValueExcerpt";
 
@@ -38,12 +39,15 @@ export function meansValidUserAlias(result: UserAliasValidationResult) {
   );
 }
 
-// A client| or service| user id must not contain NUL or the reserved U+10FFFF sentinel;
-// the composite-key builder (rejectEmbeddedNul) rejects both. $ is allowed: the composite-key
-// builder accepts it, so stored aliases may already contain it and must keep validating.
-// Checked via includes() rather than a regex to avoid a control-char literal (eslint no-control-regex).
+// A client| or service| user id must not contain NUL, the reserved U+10FFFF sentinel, or a lone
+// UTF-16 surrogate; the composite-key builder (rejectEmbeddedNul) rejects all three. $ is allowed:
+// the composite-key builder accepts it, so stored aliases may already contain it and must keep validating.
+// NUL/sentinel are checked via includes() rather than a regex to avoid a control-char literal
+// (eslint no-control-regex); the lone-surrogate check reuses rejectEmbeddedNul's own pattern.
 function containsInvalidUserIdCharacters(value: string): boolean {
-  return value.includes("\0") || value.includes("\u{10FFFF}");
+  return (
+    value.includes("\0") || value.includes("\u{10FFFF}") || ChainObject.LONE_SURROGATE_PATTERN.test(value)
+  );
 }
 
 export function isValidSystemUser(value: string): boolean {

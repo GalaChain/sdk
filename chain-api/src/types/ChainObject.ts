@@ -176,7 +176,7 @@ export abstract class ChainObject {
       .join(ChainObject.MIN_UNICODE_RUNE_VALUE);
   }
 
-  private static LONE_SURROGATE_PATTERN =
+  public static LONE_SURROGATE_PATTERN =
     /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
   public static rejectEmbeddedNul(text: string, label: string): string {

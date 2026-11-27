@@ -40,6 +40,7 @@ test.each<[string, string, string]>([
   ["valid legacy service alias", "service|123", "service|123"],
   ["valid legacy alias ($ in id)", "client|12$34", "client|12$34"],
   ["valid service alias ($ in id)", "service|12$34", "service|12$34"],
+  ["valid client alias (astral character in id)", "client|12\u{1F600}34", "client|12\u{1F600}34"],
   ["valid eth alias", `eth|${validEthAddress}`, `eth|${validEthAddress}`],
   ["valid bridge (eth)", `EthereumBridge`, `EthereumBridge`],
   ["valid bridge (ton)", `TonBridge`, `TonBridge`],
@@ -64,6 +65,21 @@ test.each<[string, string, string]>([
   [
     "invalid service alias (U+10FFFF in id)",
     `service|12\u{10FFFF}34`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid client alias (lone high surrogate in id)",
+    `client|12\uD80034`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid client alias (lone low surrogate in id)",
+    `client|12\uDC0034`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid service alias (lone high surrogate in id)",
+    `service|12\uD80034`,
     "Expected string following the format"
   ],
   ["invalid eth alias (lower-cased eth)", `eth|${lowerCasedEth}`, "'eth|' must end with valid checksumed"],
