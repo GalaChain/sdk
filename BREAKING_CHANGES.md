@@ -161,6 +161,20 @@ This is useful when, for instance, you have an ethereum address, and you want to
 Prior to version `2.0.0`, user related fields were string fields with no additional validation.
 This change primarily affects the DTOs, the chain objects that have user related fields, and the methods that use them.
 
+## Version 3.4.0
+
+### Changes to API Contracts
+
+#### Chaincode calls are limited to one level
+
+Only the chaincode that received the client's signed request may call out to another chaincode with `invokeChaincode`.
+A chaincode reached through `invokeChaincode` now gets a `NestedInvokeChaincodeError` if it tries to call out itself.
+This means call chains deeper than one level (for example `A -> B -> C`, where `B` only calls `C` because it was itself called by `A`) are no longer supported; `B` must be the chaincode the client invoked directly if it is to call out to `C`.
+
+Sending another chaincode the same arguments as the client's signed request is also refused, with a `ForwardedInvokeChaincodeError`. Build a request for the called method instead of forwarding the original arguments.
+
+See [Authentication and authorization: Chaincode calls are limited to one level](docs/authorization.md#chaincode-calls-are-limited-to-one-level) for details.
+
 ## Template: Version A.B.C
 
 <i>Repeat the structure for each major release, documenting the breaking changes specific to that version. Update this document on each PR that makes breaking changes.</i>

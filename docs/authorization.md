@@ -487,6 +487,14 @@ If you want to call external chaincode and authorize your call as a chaincode:
 
 Remember to allow the chaincode in `allowedOriginChaincodes` transaction property in the target chaincode.
 
+### Chaincode calls are limited to one level
+
+Only the chaincode that received the client's signed request may call out to another chaincode with `invokeChaincode`.
+A chaincode reached through `invokeChaincode` gets a `NestedInvokeChaincodeError` if it tries to call out itself.
+Because of this, the `trusted-chaincode -> other-chaincode -> current-chaincode` chain described above can no longer be produced through `invokeChaincode`: `other-chaincode` would have to be the chaincode the client invoked directly, not a chaincode reached by another call. The `allowedOriginChaincodes` check still resolves to the chaincode from the signed proposal regardless of call depth; it is the ability to reach that depth through `invokeChaincode` that is limited to one level.
+
+A called chaincode also cannot be forwarded the client's own request unchanged: sending another chaincode the same arguments as the client's signed proposal is refused with `ForwardedInvokeChaincodeError`. Build a request for the called method instead of forwarding the original arguments.
+
 ## Optional User Registration
 
 By default, GalaChain requires every user to be registered before they can interact with the chaincode. However, in scenarios with a large number of users, you might want to make user registration optional.
