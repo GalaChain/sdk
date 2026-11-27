@@ -99,7 +99,9 @@ const dto = await createValidDTO(MyDtoClass, {
 
 Providing explicit operation ID in `dtoOperation` field in DTO is a way to improve security. It prevents from using the DTO as a parameter for a different operation that is was supposed (either by accident or man-in-the middle attack).
 
-The `dtoOperation` name must contain channel, chaincode, and the exact method name as is used by calling the chain (like: `asset-channel_basic-asset_GalaChainToken:TransferToken` or `asset-channel_basic-asset_PublicKeyContract:GetPublicProfile`). It is optional for single signature calls, but required for multisig.
+The `dtoOperation` name must contain channel, chaincode, and the exact method name as is used by calling the chain (like: `asset-channel_basic-asset_GalaChainToken:TransferToken` or `asset-channel_basic-asset_PublicKeyContract:GetPublicProfile`). It is required on every signed call, not just multisig: the chain rejects a signed DTO with no `dtoOperation`.
+
+The `@gala-chain/connect` signing clients (`SigningClient`, `BrowserConnectClient`) derive `dtoOperation` for you from the `channel`, `chaincode`, and `contract` configured on the client, so you usually don't need to set it yourself. A `dtoOperation` already present on the payload is kept as-is. When neither the client configuration nor the payload can supply all three parts, the client refuses to sign locally instead of asking the wallet to approve an incomplete request; configure the client's `channel`/`chaincode`/`contract`, or set `dtoOperation` on the payload, to resolve it.
 
 ### Signing the transaction payload
 

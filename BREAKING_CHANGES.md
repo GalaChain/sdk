@@ -175,6 +175,12 @@ Sending another chaincode the same arguments as the client's signed request is a
 
 See [Authentication and authorization: Chaincode calls are limited to one level](docs/authorization.md#chaincode-calls-are-limited-to-one-level) for details.
 
+#### `dtoOperation` is required on every signed call
+
+The chain now rejects a signed DTO with no `dtoOperation`, not just multisig DTOs. The `@gala-chain/connect` signing clients (`SigningClient`, `BrowserConnectClient`) derive `dtoOperation` from the `channel`, `chaincode`, and `contract` configured on the client and refuse to sign locally when it cannot be derived, so most callers need no code change as long as the client is fully configured. If you build and sign payloads by hand without going through these clients, set `dtoOperation` on the payload yourself before signing.
+
+See [Authentication and authorization: DTO operation name](docs/authorization.md#dto-operation-name) for details.
+
 ## Template: Version A.B.C
 
 <i>Repeat the structure for each major release, documenting the breaking changes specific to that version. Update this document on each PR that makes breaking changes.</i>
