@@ -1241,6 +1241,62 @@ describe("feeGate", () => {
     expect(result.feeAmount.isEqualTo(0)).toBe(true);
   });
 
+  it("keeps the growth of a rate just above one for a large use count", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1000"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("1.00000000000000001")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("999999999"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    // chargeableUses is 1e9. A native-number rate would round to exactly one and suppress all
+    // growth, leaving the fee at baseQuantity; BigNumber arithmetic keeps the rate distinct.
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isFinite()).toBe(true);
+    expect(result.feeAmount.isGreaterThan(definition.baseQuantity)).toBe(true);
+    expect(result.feeAmount.decimalPlaces() ?? 0).toBeLessThanOrEqual(FeeCodeDefinition.DECIMAL_PRECISION);
+  });
+
+  it("charges the cap when the exponential use count exceeds the supported exponent", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1000"),
+      maxQuantity: new BigNumber("50"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("1.00000000000000001")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("1000000000"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    // chargeableUses is 1e9 + 1, beyond the supported exponent, so the fee is treated as
+    // non-finite and bounded by maxQuantity.
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(50)).toBe(true);
+  });
+
   it("charges the real logarithmic fee when the argument exceeds the native range", () => {
     // Given
     const definition = plainToInstance(FeeCodeDefinition, {

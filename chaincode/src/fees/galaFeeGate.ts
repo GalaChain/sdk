@@ -274,13 +274,16 @@ function calculateFeeAmountBasedOnAccelerationRateType(
       case FeeAccelerationRateType.Exponential:
         if (billableCode.baseQuantity.isZero()) {
           // A zero base keeps the exponential fee at zero for any rate or use count. Handle it
-          // here so a 0 * Infinity native result is not produced and later mistaken for a
-          // non-finite fee that gets charged the cap.
+          // here so a 0 * Infinity result is not produced and later mistaken for a non-finite
+          // fee that gets charged the cap.
           feeAmount = new BigNumber("0");
         } else {
+          // baseQuantity * feeAccelerationRate^chargeableUses, computed with BigNumber arithmetic
+          // so a rate configured just above one keeps its configured growth instead of being
+          // flattened to one by a native-number conversion.
           feeAmount = billableCode.baseQuantity.multipliedBy(
-            Math.pow(billableCode.feeAccelerationRate.toNumber(), chargeableUses.toNumber())
-          ); // baseQuantity * feeAccelerationRate^chargeableUses
+            exponentialFactor(billableCode.feeAccelerationRate, chargeableUses)
+          );
         }
         break;
       case FeeAccelerationRateType.Logarithmic: {
@@ -356,6 +359,60 @@ function calculateFeeAmountBasedOnAccelerationRateType(
   }
 
   return { feeAmount, selectedDefinition };
+}
+
+// Working precision for the repeated-squaring exponentiation below. The acceleration rate can
+// differ from one only in a far decimal place (for example 1.00000000000000001). Converting it to
+// a native number, as Math.pow requires, rounds that difference away and flattens the configured
+// growth to nothing. Multiplying BigNumbers kept at 50 decimal places keeps a rate that close to
+// one distinct from one and compounds its growth. 50 places is far more than the 8 decimals the
+// fee is finally rounded to, so the retained precision never limits the result; truncating toward
+// zero at each step keeps the running value from overcharging.
+const EXPONENTIAL_WORKING_DECIMALS = 50;
+
+// Largest integer exponent (chargeable use count) the exponentiation accepts. A larger count is
+// treated as a non-finite result so the loop stays bounded; the existing cap handling then charges
+// maxQuantity or rejects the fee, matching the uncapped-overflow behavior.
+const EXPONENTIAL_MAX_EXPONENT = new BigNumber("1e9");
+
+// Once the running factor grows past this, the fee is already larger than any payable amount, so it
+// is treated as a non-finite result instead of accumulating an ever-longer BigNumber. The cap
+// handling then charges maxQuantity or rejects the fee.
+const EXPONENTIAL_MAX_FACTOR = new BigNumber("1e18");
+
+function exponentialFactor(rate: BigNumber, exponent: BigNumber): BigNumber {
+  // exponent (chargeableUses) is a non-negative integer, so feeAccelerationRate^exponent is
+  // computed by repeated squaring over BigNumbers rather than native Math.pow.
+  if (exponent.isGreaterThan(EXPONENTIAL_MAX_EXPONENT)) {
+    return new BigNumber(Infinity);
+  }
+
+  const overflowed = (value: BigNumber): boolean =>
+    !value.isFinite() || value.isGreaterThan(EXPONENTIAL_MAX_FACTOR);
+
+  let result = new BigNumber("1");
+  let base = rate;
+  let remaining = exponent;
+
+  while (remaining.isGreaterThan(0)) {
+    if (!remaining.modulo(2).isZero()) {
+      result = result.multipliedBy(base).decimalPlaces(EXPONENTIAL_WORKING_DECIMALS, BigNumber.ROUND_DOWN);
+      if (overflowed(result)) {
+        return new BigNumber(Infinity);
+      }
+    }
+
+    remaining = remaining.dividedToIntegerBy(2);
+
+    if (remaining.isGreaterThan(0)) {
+      base = base.multipliedBy(base).decimalPlaces(EXPONENTIAL_WORKING_DECIMALS, BigNumber.ROUND_DOWN);
+      if (overflowed(base)) {
+        return new BigNumber(Infinity);
+      }
+    }
+  }
+
+  return result;
 }
 
 function naturalLogarithm(value: BigNumber): number {
