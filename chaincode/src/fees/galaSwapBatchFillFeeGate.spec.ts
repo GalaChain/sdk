@@ -87,6 +87,7 @@ describe("galaSwapBatchFillFeeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [FeeGateCodes.SwapTokenFill],
       year,
       month,
       day,

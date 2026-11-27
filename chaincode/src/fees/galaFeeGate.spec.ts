@@ -136,6 +136,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -232,6 +233,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -308,6 +310,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -380,6 +383,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -457,6 +461,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -538,6 +543,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -774,6 +780,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -865,6 +872,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -996,6 +1004,7 @@ describe("feeGate", () => {
       });
 
       const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+        openFeeCodes: [feeCode1],
         year,
         month,
         day,
@@ -1075,6 +1084,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,

@@ -87,7 +87,8 @@ describe("fee receipts", () => {
     const expected = plainToInstance(FeeUserPaymentReceipt, {
       ...base,
       feeCode: "SwapTokenFill",
-      quantity: new BigNumber("5")
+      quantity: new BigNumber("5"),
+      openFeeCodes: ["SwapTokenFill", "TransferToken"]
     });
 
     expect(getWrites()).toEqual(writesMap(expected));
@@ -291,6 +292,70 @@ describe("fee receipts", () => {
     const writtenReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
 
     expect(writtenReceipt.status).toBe(FeeReceiptStatus.Settled);
+    expect(scanSpy).not.toHaveBeenCalledWith(FeeChannelPaymentReceipt.INDEX_KEY, expect.anything());
+  });
+
+  it("settles a user receipt without reading unrelated receipts of the same day", async () => {
+    // Given - the user receipt and its open component written through the write path, so
+    // the receipt stores its open fee codes, plus an unrelated receipt on the same day
+    const base = {
+      year: "2026",
+      month: "01",
+      day: "02",
+      paidByUser
+    };
+    const unrelatedReceipt = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "TransferToken",
+      paidByUser: users.testUser2.identityKey,
+      txId: "tx-unrelated",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    const { ctx } = fixture(GalaChainFeeContract).savedState(unrelatedReceipt);
+
+    await writeChannelPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "TransferToken",
+      txId: "tx-1",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    await writeUserPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "TransferToken",
+      txId: "tx-1",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    await ctx.stub.flushWrites();
+
+    const channelKey = (
+      await createValidChainObject(FeeChannelPaymentReceipt, {
+        ...base,
+        feeCode: "TransferToken",
+        txId: "tx-1",
+        quantity: new BigNumber("1"),
+        status: FeeReceiptStatus.Open
+      })
+    ).getCompositeKey();
+    const scanSpy = jest.spyOn(ctx.stub, "getCachedStateByPartialCompositeKey");
+
+    // When - the only open component settles
+    await settleFeePaymentReceipts(ctx, { chainKeys: [channelKey] });
+
+    // Then - the aggregate settles from its stored fee codes, without scanning the day
+    const userReceiptKey = (
+      await createValidChainObject(FeeUserPaymentReceipt, {
+        ...base,
+        txId: "tx-1",
+        quantity: new BigNumber("1"),
+        status: FeeReceiptStatus.Open
+      })
+    ).getCompositeKey();
+    const settledReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
+
+    expect(settledReceipt.status).toBe(FeeReceiptStatus.Settled);
     expect(scanSpy).not.toHaveBeenCalledWith(FeeChannelPaymentReceipt.INDEX_KEY, expect.anything());
   });
 

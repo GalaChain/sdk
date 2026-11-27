@@ -85,7 +85,7 @@ describe("setTokenInstanceMetadataFeeGate", () => {
 
     return {
       channelReceipt: plainToInstance(FeeChannelPaymentReceipt, common),
-      userReceipt: plainToInstance(FeeUserPaymentReceipt, common)
+      userReceipt: plainToInstance(FeeUserPaymentReceipt, { ...common, openFeeCodes: [feeCode] })
     };
   }
 

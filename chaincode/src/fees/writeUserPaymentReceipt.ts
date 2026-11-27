@@ -36,26 +36,29 @@ export async function writeUserPaymentReceipt(
 ): Promise<void> {
   const userPaymentReceipt: FeeUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, data);
 
-  let status = data.status;
+  // Track which fee codes are still open on the receipt itself. Each fee code maps to
+  // one channel receipt for this payer, date and transaction, so folding the component
+  // being written into this list keeps the status correct without re-reading the day.
+  let openFeeCodes: string[] = [];
 
   try {
     const existing = await getObjectByKey(ctx, FeeUserPaymentReceipt, userPaymentReceipt.getCompositeKey());
     userPaymentReceipt.quantity = existing.quantity.plus(userPaymentReceipt.quantity);
-
-    // Every component of a user receipt shares this transaction and is written
-    // here, so combine the component being written with the receipt written so
-    // far: keep it open while either is open, settled only when both are.
-    status =
-      existing.status === FeeReceiptStatus.Settled && status === FeeReceiptStatus.Settled
-        ? FeeReceiptStatus.Settled
-        : FeeReceiptStatus.Open;
+    openFeeCodes = existing.openFeeCodes ?? [];
   } catch (err) {
     if (!(err instanceof ObjectNotFoundError)) {
       throw err;
     }
   }
 
-  userPaymentReceipt.status = status;
+  openFeeCodes = openFeeCodes.filter((feeCode) => feeCode !== data.feeCode);
+  if (data.status !== FeeReceiptStatus.Settled) {
+    openFeeCodes.push(data.feeCode);
+  }
+  openFeeCodes.sort();
+
+  userPaymentReceipt.openFeeCodes = openFeeCodes;
+  userPaymentReceipt.status = openFeeCodes.length === 0 ? FeeReceiptStatus.Settled : FeeReceiptStatus.Open;
 
   await putChainObject(ctx, userPaymentReceipt);
 }

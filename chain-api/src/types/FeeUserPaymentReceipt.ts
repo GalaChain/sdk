@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { BigNumber } from "bignumber.js";
-import { IsNotEmpty } from "class-validator";
+import { ArrayUnique, IsNotEmpty, IsOptional, IsString } from "class-validator";
 
 import { ChainKey } from "../utils";
 import { BigNumberIsNotNegative, BigNumberProperty, EnumProperty, IsUserAlias } from "../validators";
@@ -62,4 +62,14 @@ export class FeeUserPaymentReceipt extends ChainObject {
 
   @EnumProperty(FeeReceiptStatus)
   public status: FeeReceiptStatus;
+
+  // Fee codes whose contributing channel receipt is still open. Each fee code maps
+  // to one channel receipt for this payer, date and transaction, so the receipt is
+  // settled exactly when this list is empty. Writers and the settle path keep it in
+  // step with the channel receipts, which lets the status update without re-reading
+  // every receipt of the day. Absent on receipts written before this field existed.
+  @IsOptional()
+  @ArrayUnique()
+  @IsString({ each: true })
+  public openFeeCodes?: string[];
 }
