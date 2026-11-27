@@ -199,7 +199,7 @@ export async function deleteChainObject(ctx: GalaChainContext, data: ChainObject
  * @param constructor
  * @param limit Maximum number of rows to read before failing. Defaults to TOTAL_RESULTS_LIMIT.
  * @param keyFilter Optional predicate over the split composite key parts of each row.
- * Rows that do not match are skipped before deserialization and do not count toward `limit`.
+ * Rows that do not match are skipped before deserialization, but still count toward `limit`.
  * @returns Array of Chain Objects deserialized using the provided constructor
  */
 export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
@@ -223,21 +223,24 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
       const iterator = ctx.stub.getCachedStateByPartialCompositeKey(objectType, attributes);
 
       const allResults: Array<T> = [];
+      let scannedCount = 0;
 
       for await (const res of iterator) {
-        // Check the cheap, already-parsed key parts before deserializing the
-        // record, so rows the caller does not want neither pay the
-        // deserialization cost nor count toward the limit below.
-        if (keyFilter && !keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
-          continue;
-        }
+        scannedCount++;
 
-        const stringResult = Buffer.from(res.value).toString("utf8");
-        allResults.push(ChainObject.deserialize(constructor, stringResult));
+        // Check the cheap, already-parsed key parts before deserializing the
+        // record, so rows the caller does not want don't pay the
+        // deserialization cost. A rejected row still counts toward the limit
+        // below, so a filtered query fails here instead of scanning past a
+        // range Fabric may silently cut off mid-scan.
+        if (!keyFilter || keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
+          const stringResult = Buffer.from(res.value).toString("utf8");
+          allResults.push(ChainObject.deserialize(constructor, stringResult));
+        }
 
         // Stop as soon as the limit is reached, so we don't keep iterating
         // and deserializing results that would be rejected anyway.
-        if (allResults.length >= limit) {
+        if (scannedCount >= limit) {
           const message =
             `Reached total results limit (${limit}). ` +
             `It means your results would be probably incomplete. ` +

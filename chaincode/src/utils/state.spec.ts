@@ -165,7 +165,7 @@ describe("getObjectsByPartialCompositeKey", () => {
   });
 
   it(
-    "should not count rows rejected by keyFilter toward the limit",
+    "should count rows rejected by keyFilter toward the limit",
     async () => {
       // Given - more non-matching rows than the limit, then a couple of matching rows
       const smallLimit = 3;
@@ -173,7 +173,7 @@ describe("getObjectsByPartialCompositeKey", () => {
       const ctx = ctxReturningKeyed(iterable);
 
       // When
-      const results = await getObjectsByPartialCompositeKey(
+      const result = getObjectsByPartialCompositeKey(
         ctx,
         TestKeyedObject.INDEX_KEY,
         [],
@@ -182,11 +182,33 @@ describe("getObjectsByPartialCompositeKey", () => {
         matchesKeyFilter
       );
 
-      // Then
-      expect(results).toHaveLength(2);
+      // Then - the non-matching rows alone exceed the limit, so the query fails
+      // here instead of scanning past the range Fabric may cut off mid-scan
+      await expect(result).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(result).rejects.toThrow("Reached total results limit");
     },
     30 * 1000
   );
+
+  it("should return matching results when rejected rows stay under the limit", async () => {
+    // Given - fewer non-matching rows than the limit, then a couple of matching rows
+    const smallLimit = 10;
+    const iterable = keyedIterable(3, 2);
+    const ctx = ctxReturningKeyed(iterable);
+
+    // When
+    const results = await getObjectsByPartialCompositeKey(
+      ctx,
+      TestKeyedObject.INDEX_KEY,
+      [],
+      TestKeyedObject,
+      smallLimit,
+      matchesKeyFilter
+    );
+
+    // Then
+    expect(results).toHaveLength(2);
+  });
 
   it("should still enforce the limit once keyFilter is applied", async () => {
     // Given - more matching rows than the limit

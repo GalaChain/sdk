@@ -110,7 +110,7 @@ describe("fetchAllowances", () => {
   });
 
   test(
-    "returns the matching allowance for a grantee with many allowances from other grantors, without hitting the results limit",
+    "throws the results limit error when rows skipped by the grantedBy filter exceed the limit",
     async () => {
       // Given
       const grantedTo = users.testUser1.identityKey;
@@ -163,14 +163,71 @@ describe("fetchAllowances", () => {
       });
 
       // When - a narrow grantedBy filter over a grantedTo-only indexed prefix
-      const result = await fetchAllowances(ctx, { grantedTo, grantedBy: matchingGrantedBy });
+      const result = fetchAllowances(ctx, { grantedTo, grantedBy: matchingGrantedBy });
 
-      // Then - the other grantors' rows never deserialize or count toward the limit
-      expect(result).toHaveLength(1);
-      expect(result[0].grantedBy).toEqual(matchingGrantedBy);
+      // Then - the other grantors' rows are skipped but still count toward the limit,
+      // so the query fails here instead of scanning past the range Fabric may cut off
+      await expect(result).rejects.toThrow("Reached total results limit");
     },
     30 * 1000
   );
+
+  test("returns the matching allowance when rows skipped by the grantedBy filter stay under the limit", async () => {
+    // Given
+    const grantedTo = users.testUser1.identityKey;
+    const matchingGrantedBy = users.tokenHolder.identityKey;
+
+    const matchingAllowance = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(1000),
+      grantedTo,
+      grantedBy: matchingGrantedBy,
+      allowanceType: AllowanceType.Lock,
+      created: 1000
+    });
+
+    const otherRowsCount = 5;
+    const otherValue = Buffer.from("not-a-valid-allowance-record");
+    const matchingValue = Buffer.from(matchingAllowance.serialize());
+
+    let index = 0;
+    const iterator: AsyncIterator<CachedKV> = {
+      next: async () => {
+        if (index < otherRowsCount) {
+          index += 1;
+          return { value: { key: `other-${index}`, value: otherValue }, done: false };
+        }
+        if (index === otherRowsCount) {
+          index += 1;
+          return { value: { key: "match-1", value: matchingValue }, done: false };
+        }
+        return { value: undefined as unknown as CachedKV, done: true };
+      },
+      return: async () => ({ value: undefined as unknown as CachedKV, done: true })
+    };
+
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1, users.tokenHolder);
+    ctx.stub.getCachedStateByPartialCompositeKey = () => fabricIterable(iterator);
+    ctx.stub.splitCompositeKey = (key: string) => ({
+      objectType: TokenAllowance.INDEX_KEY,
+      attributes: [
+        grantedTo,
+        "TEST",
+        "Unit",
+        "none",
+        "none",
+        "0",
+        AllowanceType.Lock.toString(),
+        key.startsWith("match") ? matchingGrantedBy : "someone-else"
+      ]
+    });
+
+    // When - a narrow grantedBy filter over a grantedTo-only indexed prefix
+    const result = await fetchAllowances(ctx, { grantedTo, grantedBy: matchingGrantedBy });
+
+    // Then - the other grantors' rows are skipped, and the scan stays under the limit
+    expect(result).toHaveLength(1);
+    expect(result[0].grantedBy).toEqual(matchingGrantedBy);
+  });
 
   test("resolves eth references to the canonical alias before building the query key", async () => {
     // Given

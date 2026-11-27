@@ -44,8 +44,9 @@ const CREATED_KEY_POSITION = 8;
  * ChainKeys 0 through 7 on the `TokenAllowance` class definition are not all
  * provided, this function will scan a larger range of World State than is
  * returned. `grantedBy` (and `created`, see below) are checked against each
- * row's key while scanning that range, so a row is only counted toward the
- * results limit once it matches.
+ * row's key while scanning that range, so a row that does not match is
+ * skipped without being deserialized, but still counts toward the results
+ * limit.
  *
  * `created` is ChainKey 8, the last one. It is only included in the indexed
  * lookup when `grantedBy` (ChainKey 7) was also included, otherwise it is
@@ -89,7 +90,8 @@ export async function fetchAllowances(
 
   // ChainKeys 7 (`grantedBy`) and/or 8 (`created`) may not fit the indexed
   // prefix; apply them against each row's key parts while iterating instead,
-  // so only matching rows count toward the results limit.
+  // so a non-matching row is skipped before deserialization but still counts
+  // toward the results limit.
   const keyFilter = buildAllowanceKeyFilter(resolvedData, queryParams.length);
 
   const getObjectsResponse: TokenAllowance[] = await getObjectsByPartialCompositeKey(
@@ -182,7 +184,7 @@ async function resolveQueriedUsers(
 // Builds a predicate over split composite key parts for the `grantedBy`
 // and/or `created` ChainKeys that could not be included in `queryParams`,
 // so `getObjectsByPartialCompositeKey` can apply them while iterating and
-// only count matching rows toward its results limit.
+// skip deserializing rows that do not match.
 function buildAllowanceKeyFilter(
   data: FetchAllowancesParams,
   queryParamsLength: number
