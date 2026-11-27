@@ -579,8 +579,10 @@ describe("RegisterUser with state held under the eth address", () => {
     );
   });
 
-  it("should reject registration when an allowance is granted by the eth address", async () => {
+  it("should allow registration when an allowance is only granted by the eth address", async () => {
     // Given
+    // Allowances are indexed by grantedTo, not by grantor, so grants made by
+    // the eth address are not checked and do not block registration.
     const keyPair = signatures.genKeyPair();
     const ethAlias = ethAliasOf(keyPair);
     const allowance = currency.tokenAllowance();
@@ -595,10 +597,7 @@ describe("RegisterUser with state held under the eth address", () => {
     const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
 
     // Then
-    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
-    expect(response).toEqual(
-      transactionErrorMessageContains(`already holds assets or allowances under ${ethAlias}`)
-    );
+    expect(response).toEqual(transactionSuccess());
   });
 
   it("should allow registration when the eth address holds only an empty balance", async () => {
@@ -749,6 +748,89 @@ describe("UpdatePublicKey", () => {
         roles: expectedRoles,
         signatureQuorum: 1
       })
+    );
+  });
+
+  it("should reject rotating a key into an address that holds a non-empty balance", async () => {
+    // Given
+    const newPrivateKey = "62fa12aaf85829fab618755747a7f75c256bfc5ceab2cc24c668c55f1985cfad";
+    const newPublicKey =
+      "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
+    const newAddress = signatures.getEthAddress(newPublicKey);
+    const newEthAlias = asValidUserAlias(`eth|${newAddress}`);
+    const classKey = currency.tokenClassKey();
+    const balance = new TokenBalance({
+      owner: newEthAlias,
+      collection: classKey.collection,
+      category: classKey.category,
+      type: classKey.type,
+      additionalKey: classKey.additionalKey
+    });
+    balance.addQuantity(new BigNumber(100));
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const user = await createRegisteredUser(chaincode);
+    chaincode.setCallingUser(user.alias);
+
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
+    const signedUpdateDto = updateDto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newPrivateKey)
+      .signed(user.privateKey);
+
+    // When
+    const updateResponse = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedUpdateDto);
+
+    // Then
+    expect(updateResponse).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(updateResponse).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${newEthAlias}`)
+    );
+
+    // the old key is kept, so the rotation did not take effect
+    expect(await getPublicKey(chaincode, user.alias)).toEqual(
+      transactionSuccess({
+        publicKey: PublicKeyService.normalizePublicKey(user.publicKey)
+      })
+    );
+  });
+
+  it("should reject rotating a key into an address that an allowance is granted to", async () => {
+    // Given
+    const newPrivateKey = "62fa12aaf85829fab618755747a7f75c256bfc5ceab2cc24c668c55f1985cfad";
+    const newPublicKey =
+      "040e8bda5af346c5a7a7312a94b34023e8c9610abf40e550de9696422312a9a67ea748dbe2686f9a115c58021fe538163285a97368f44b6bf8b13a8306c86e8c5a";
+    const newAddress = signatures.getEthAddress(newPublicKey);
+    const newEthAlias = asValidUserAlias(`eth|${newAddress}`);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = newEthAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const user = await createRegisteredUser(chaincode);
+    chaincode.setCallingUser(user.alias);
+
+    const updateDto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newPublicKey,
+      userAlias: user.alias
+    });
+    const signedUpdateDto = updateDto
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newPrivateKey)
+      .signed(user.privateKey);
+
+    // When
+    const updateResponse = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedUpdateDto);
+
+    // Then
+    expect(updateResponse).toEqual(transactionErrorKey("ORPHANED_STATE"));
+    expect(updateResponse).toEqual(
+      transactionErrorMessageContains(`already holds assets or allowances under ${newEthAlias}`)
     );
   });
 

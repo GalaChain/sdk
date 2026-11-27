@@ -337,33 +337,18 @@ export class PublicKeyService {
   }
 
   private static async holdsAnyAllowance(ctx: GalaChainContext, alias: UserAlias): Promise<boolean> {
-    // Allowances granted to the alias: grantedTo is the leading chain key, so
-    // the alias targets the records directly.
-    const grantedTo = await PublicKeyService.firstAllowanceMatch(ctx, [alias], () => true);
-    if (grantedTo) {
+    // Only allowances granted to the alias are checked. grantedTo is the
+    // leading chain key, so the alias targets those records directly and the
+    // query stops at the first match.
+    //
+    // Allowances granted by the alias are not checked: the allowance index is
+    // keyed by grantedTo, not by grantor, so there is no bounded query for
+    // them. Walking the whole allowance table on every registration is not
+    // acceptable, so grants made by the address are left out of this check.
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, [alias]);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    for await (const _res of iterator) {
       return true;
-    }
-
-    // Allowances granted by the alias: grantedBy is not the leading chain key,
-    // so it cannot be targeted directly. Walk the allowance index and stop at
-    // the first record granted by the alias.
-    return PublicKeyService.firstAllowanceMatch(ctx, [], (a) => a.grantedBy === alias);
-  }
-
-  private static async firstAllowanceMatch(
-    ctx: GalaChainContext,
-    attributes: string[],
-    predicate: (allowance: TokenAllowance) => boolean
-  ): Promise<boolean> {
-    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, attributes);
-    for await (const res of iterator) {
-      const allowance = ChainObject.deserialize<TokenAllowance>(
-        TokenAllowance,
-        Buffer.from(res.value).toString("utf8")
-      );
-      if (predicate(allowance)) {
-        return true;
-      }
     }
     return false;
   }
@@ -556,6 +541,16 @@ export class PublicKeyService {
       (await PublicKeyService.isRoleOnlyProfile(ctx, newUserProfile, newAddress));
     if (newUserProfile !== undefined && !replacesRoleOnlyProfile) {
       throw new ProfileExistsError(newAddress, newUserProfile.alias);
+    }
+
+    // Rotating the key binds the alias to a new address. If that address still
+    // has a self-custody eth| alias holding state, moving the alias onto it
+    // would leave that state unreachable under the alias, so reject the
+    // rotation until the owner moves or uses it first. Skipped when the alias
+    // is that same eth| alias, where there is no such transition.
+    const newSelfCustodyAlias = asValidUserAlias(`eth|${newAddress}`);
+    if (userAlias !== newSelfCustodyAlias) {
+      await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, newSelfCustodyAlias);
     }
 
     const newNormalizedPublicKey = PublicKeyService.normalizePublicKey(newPublicKey);
