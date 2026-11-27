@@ -1123,6 +1123,41 @@ describe("GalaContract.Batch", () => {
     );
   });
 
+  it("should count rows fetched by a paginated read toward the reads limit", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const adminPrivateKey = process.env.DEV_ADMIN_PRIVATE_KEY as string;
+
+    const createSuperhero = (dto: SuperheroDto) =>
+      chaincode.invoke(
+        "TestGalaContract:CreateSuperhero",
+        dto
+          .withOperation("asset-channel_basic-asset_TestGalaContract:CreateSuperhero")
+          .signed(adminPrivateKey)
+          .serialize()
+      );
+
+    await createSuperhero(SuperheroDto.create("Batman", 32));
+    await createSuperhero(SuperheroDto.create("Penguin", 55));
+    await createSuperhero(SuperheroDto.create("Joker", 44));
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "QuerySuperheroesWithPagination", dto: { limit: 10 } },
+        { method: "QuerySuperheroesWithPagination", dto: { limit: 10 } }
+      ],
+      readsLimit: 2
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([transactionSuccess(), transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")])
+    );
+  });
+
   it("should fail on duplicate unique keys", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

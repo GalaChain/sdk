@@ -52,7 +52,11 @@ import {
 } from "../contracts";
 import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
-import { getObjectsByPartialCompositeKey, putChainObject } from "../utils";
+import {
+  getObjectsByPartialCompositeKey,
+  getObjectsByPartialCompositeKeyWithPagination,
+  putChainObject
+} from "../utils";
 
 export class SuperheroDto extends SubmitCallDTO {
   @IsNotEmpty()
@@ -78,6 +82,16 @@ export class SuperheroQueryDto extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => SuperheroDto)
   public saveBeforeReturn: SuperheroDto[];
+}
+
+export class SuperheroPaginationDto extends ChainCallDTO {
+  @IsOptional()
+  @IsString()
+  public bookmark?: string;
+
+  @IsOptional()
+  @IsPositive()
+  public limit?: number;
 }
 
 export class Superhero extends ChainObject {
@@ -353,6 +367,22 @@ export default class TestGalaContract extends GalaContract {
     );
 
     return getObjectsByPartialCompositeKey(ctx, Superhero.INDEX_KEY, [], Superhero);
+  }
+
+  @GalaTransaction({
+    type: EVALUATE,
+    in: SuperheroPaginationDto,
+    out: "object"
+  })
+  public async QuerySuperheroesWithPagination(ctx: GalaChainContext, dto: SuperheroPaginationDto) {
+    return getObjectsByPartialCompositeKeyWithPagination(
+      ctx,
+      Superhero.INDEX_KEY,
+      [],
+      Superhero,
+      dto.bookmark,
+      dto.limit
+    );
   }
 
   @GalaTransaction({

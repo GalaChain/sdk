@@ -44,6 +44,54 @@ function copyBytesMap(map: Record<string, Uint8Array>): Record<string, Uint8Arra
 }
 
 /**
+ * Wrap a range/partial-key/pagination response so every row a `for await` caller
+ * consumes from it calls `onRow`. These reads never go through getCachedState, so
+ * nothing else counts the rows they return toward the batch sandbox's reads budget.
+ */
+function countAsyncIteratorRows<T extends AsyncIterable<unknown>>(response: T, onRow: () => void): T {
+  const originalAsyncIterator = response[Symbol.asyncIterator].bind(response);
+  (response as AsyncIterable<unknown>)[Symbol.asyncIterator] = () => {
+    const iterator = originalAsyncIterator();
+    return {
+      next: async () => {
+        const result = await iterator.next();
+        if (!result.done) {
+          onRow();
+        }
+        return result;
+      },
+      return: iterator.return?.bind(iterator)
+    };
+  };
+  return response;
+}
+
+/**
+ * Wrap a history response so every row consumed calls `onRow`. getHistoryForKey has
+ * no `for await` caller: the only reader awaits the promise and calls `.next()` on
+ * the resolved iterator directly, so the row count has to be attached there instead
+ * of on `Symbol.asyncIterator`.
+ */
+function countHistoryRows<T extends Promise<{ next: () => Promise<{ done?: boolean }> }>>(
+  response: T,
+  onRow: () => void
+): T {
+  // Attached before this function returns, so it resolves ahead of any `then`/`await`
+  // the caller registers afterwards, and mutates the same resolved iterator they read.
+  void response.then((iterator) => {
+    const originalNext = iterator.next.bind(iterator);
+    iterator.next = async () => {
+      const result = await originalNext();
+      if (!result.done) {
+        onRow();
+      }
+      return result;
+    };
+  });
+  return response;
+}
+
+/**
  * The main purpose of this class is to keep the state clean when the transaction fails. In this
  * case (1) we don't want to save any keys and (2) we want to have all errors caught to produce
  * meaningful error messages. However, when transaction does not end uncaught error, Fabric updates
@@ -69,6 +117,11 @@ class StubCache {
   // value cache evicted whenever the same key is written or deleted, this keeps every key the
   // execution depended on, so the reported read set stays complete even after later writes.
   private readDependencies: Record<string, Uint8Array> = Object.create(null);
+
+  // Rows consumed from range, partial-key, paginated or history iterators. These never
+  // populate readDependencies (there is no single key to dedupe against), so they are
+  // counted separately and added to it in getReadRowCount.
+  private iteratorRowsRead = 0;
 
   private deletes: Record<string, true> = Object.create(null);
 
@@ -147,17 +200,36 @@ class StubCache {
   getStateByRange(startKey: string, endKey: string): FabricIterable<CachedKV> {
     // No span here: this only creates an iterator (would always be ~0ms).
     // Higher-level state helpers time the full iteration.
-    return this.stub.getStateByRange(startKey, endKey) as FabricIterable<CachedKV>;
+    return countAsyncIteratorRows(
+      this.stub.getStateByRange(startKey, endKey) as FabricIterable<CachedKV>,
+      () => this.iteratorRowsRead++
+    );
   }
 
   getStateByPartialCompositeKey(objectType: string, attributes: string[]): FabricIterable<CachedKV> {
     // No span here: iterator creation only. See state.getObjectsByPartialCompositeKey*.
-    return this.stub.getStateByPartialCompositeKey(objectType, attributes) as FabricIterable<CachedKV>;
+    return countAsyncIteratorRows(
+      this.stub.getStateByPartialCompositeKey(objectType, attributes) as FabricIterable<CachedKV>,
+      () => this.iteratorRowsRead++
+    );
+  }
+
+  getStateByPartialCompositeKeyWithPagination(
+    objectType: string,
+    attributes: string[],
+    pageSize: number,
+    bookmark?: string
+  ): ReturnType<ChaincodeStub["getStateByPartialCompositeKeyWithPagination"]> {
+    // No span here: iterator creation only. See state.getObjectsByPartialCompositeKeyWithPagination.
+    return countAsyncIteratorRows(
+      this.stub.getStateByPartialCompositeKeyWithPagination(objectType, attributes, pageSize, bookmark),
+      () => this.iteratorRowsRead++
+    );
   }
 
   getHistoryForKey(key: string): ReturnType<ChaincodeStub["getHistoryForKey"]> {
     // No span here: may return a Promise/iterator before work runs. See state.getObjectHistory.
-    return this.stub.getHistoryForKey(key);
+    return countHistoryRows(this.stub.getHistoryForKey(key), () => this.iteratorRowsRead++);
   }
 
   async getCachedState(key: string): Promise<Uint8Array> {
@@ -431,6 +503,13 @@ class StubCache {
     return copyBytesMap(this.readDependencies);
   }
 
+  // Total rows this execution read: single keys (deduped by key) plus every row
+  // consumed from a range, partial-key, paginated or history iterator (not deduped,
+  // since each one is a separate ledger row read).
+  getReadRowCount(): number {
+    return Object.keys(this.readDependencies).length + this.iteratorRowsRead;
+  }
+
   getWrites(): Record<string, Uint8Array> {
     return copyBytesMap(this.writes);
   }
@@ -513,6 +592,8 @@ export interface GalaChainStub extends ChaincodeStub {
   flushWrites(): Promise<void>;
 
   getReads(): Record<string, Uint8Array>;
+
+  getReadRowCount(): number;
 
   getWrites(): Record<string, Uint8Array>;
 

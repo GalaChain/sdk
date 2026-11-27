@@ -514,8 +514,8 @@ export abstract class GalaContract extends Contract {
           }
 
           // Each operation gets a fresh sandbox, so its read set reflects only the
-          // keys that operation read. Sum it into the running total across the batch.
-          readsCount += Object.keys(sandboxCtx.stub.getReads()).length;
+          // rows that operation read. Sum it into the running total across the batch.
+          readsCount += sandboxCtx.stub.getReadRowCount();
 
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
