@@ -702,12 +702,17 @@ async function resolveAllowanceOverwrite(
   }
 
   // The existing allowance at this key is exhausted or expired. Merge the new grant into it,
-  // like mint allowance requests merge, instead of replacing it: add the granted quantity and
-  // uses and adopt the new expiry, keeping quantitySpent and usesSpent. Because the spent use
-  // counter is kept, the next claim continues at usesSpent + 1 and does not reuse an earlier
-  // TokenClaim key recorded under this same allowance key.
-  existing.quantity = existing.quantity.plus(tokenAllowance.quantity);
-  existing.uses = existing.uses.plus(tokenAllowance.uses);
+  // like mint allowance requests merge, instead of replacing it, and adopt the new expiry.
+  // The existing allowance counts as exhausted once either its uses or its quantity run out,
+  // so its unspent remainder must not be restored by the merge. Build the merged totals on top
+  // of the spent counters rather than the old totals: quantity = quantitySpent + new quantity
+  // and uses = usesSpent + new uses, so only the new grant is available. Keeping quantitySpent
+  // and usesSpent also means the next claim continues at usesSpent + 1 and does not reuse an
+  // earlier TokenClaim key recorded under this same allowance key.
+  const quantitySpent = existing.quantitySpent ?? new BigNumber(0);
+  const usesSpent = existing.usesSpent ?? new BigNumber(0);
+  existing.quantity = quantitySpent.plus(tokenAllowance.quantity);
+  existing.uses = usesSpent.plus(tokenAllowance.uses);
   existing.expires = tokenAllowance.expires;
 
   return existing;

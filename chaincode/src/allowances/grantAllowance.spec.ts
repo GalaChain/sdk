@@ -1146,6 +1146,75 @@ describe("GrantAllowance", () => {
     expect(getWrites()).toEqual(writesMap(merged));
   });
 
+  it("merges without restoring the unspent uses of a quantity-exhausted allowance", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const currencyClassKey = currency.tokenClassKey();
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const currencyBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...currencyClassKey });
+    currencyBalance.addQuantity(new BigNumber("1000"));
+
+    const f = fixture(GalaChainTokenContract).registeredUsers(users.testUser2);
+
+    // This allowance is exhausted because its quantity is spent, even though only 2 of its 5 uses
+    // were spent. It shares the new grant's created time so the grant lands on the same composite key.
+    const quantityExhaustedAllowance = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...currency.tokenInstanceKeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: f.ctx.txUnixTime,
+      uses: new BigNumber("5"),
+      usesSpent: new BigNumber("2"),
+      expires: 0,
+      quantity: new BigNumber("100"),
+      quantitySpent: new BigNumber("100")
+    });
+
+    const { ctx, contract, getWrites } = f.savedState(
+      currencyClass,
+      currencyInstance,
+      quantityExhaustedAllowance,
+      currencyBalance
+    );
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("50") }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("3"),
+      expires: 7000000000000
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then - only the new grant's uses are claimable (uses - usesSpent = 3), not the 3 left unspent
+    // on the exhausted allowance. quantity = quantitySpent + new quantity, uses = usesSpent + new uses.
+    const merged = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...currency.tokenInstanceKeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: ctx.txUnixTime,
+      uses: new BigNumber("5"),
+      usesSpent: new BigNumber("2"),
+      expires: 7000000000000,
+      quantity: new BigNumber("150"),
+      quantitySpent: new BigNumber("100")
+    });
+
+    expect(response).toEqual(GalaChainResponse.Success([merged]));
+    expect(getWrites()).toEqual(writesMap(merged));
+  });
+
   it("merges a new grant into an expired allowance at the same key", async () => {
     // Given
     const currencyInstance = currency.tokenInstance();
@@ -1196,19 +1265,91 @@ describe("GrantAllowance", () => {
     // When
     const response = await contract.GrantAllowance(ctx, dto);
 
-    // Then - the record carries cumulative quantity and uses, adopts the new expiry, and keeps the
-    // spent counters so the next claim does not reuse an earlier claim's key.
+    // Then - the record exposes only the new grant on top of the spent counters (uses =
+    // usesSpent + new uses, quantity = quantitySpent + new quantity), adopts the new expiry, and
+    // keeps the spent counters so the next claim does not reuse an earlier claim's key. The
+    // expired allowance's unspent remainder (60 quantity, 2 uses) is not restored.
     const merged = await createValidChainObject(TokenAllowance, {
       grantedTo: users.testUser1.identityKey,
       ...currency.tokenInstanceKeyPlain(),
       allowanceType: AllowanceType.Lock,
       grantedBy: users.testUser2.identityKey,
       created: ctx.txUnixTime,
-      uses: new BigNumber("5"),
+      uses: new BigNumber("3"),
       usesSpent: new BigNumber("1"),
       expires: 0,
-      quantity: new BigNumber("150"),
+      quantity: new BigNumber("90"),
       quantitySpent: new BigNumber("40")
+    });
+
+    expect(response).toEqual(GalaChainResponse.Success([merged]));
+    expect(getWrites()).toEqual(writesMap(merged));
+  });
+
+  it("merges without restoring the unspent quantity of a uses-exhausted allowance", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    const currencyClassKey = currency.tokenClassKey();
+    const currencyInstanceQueryKey = await createValidDTO(
+      TokenInstanceQueryKey,
+      currency.tokenInstanceKeyPlain()
+    );
+
+    const currencyBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...currencyClassKey });
+    currencyBalance.addQuantity(new BigNumber("1000"));
+
+    const f = fixture(GalaChainTokenContract).registeredUsers(users.testUser2);
+
+    // This allowance is exhausted because its single use is spent, even though only 2 of its 10
+    // quantity were spent. It shares the new grant's created time so the grant lands on the same
+    // composite key.
+    const usesExhaustedAllowance = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...currency.tokenInstanceKeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: f.ctx.txUnixTime,
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("1"),
+      expires: 0,
+      quantity: new BigNumber("10"),
+      quantitySpent: new BigNumber("2")
+    });
+
+    const { ctx, contract, getWrites } = f.savedState(
+      currencyClass,
+      currencyInstance,
+      usesExhaustedAllowance,
+      currencyBalance
+    );
+
+    const dto: GrantAllowanceDto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: currencyInstanceQueryKey,
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("5") }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1"),
+      expires: 7000000000000
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then - only the new grant is claimable (quantity - quantitySpent = 5), not the 8 left unspent
+    // on the exhausted allowance. quantity = quantitySpent + new quantity, uses = usesSpent + new uses.
+    const merged = await createValidChainObject(TokenAllowance, {
+      grantedTo: users.testUser1.identityKey,
+      ...currency.tokenInstanceKeyPlain(),
+      allowanceType: AllowanceType.Lock,
+      grantedBy: users.testUser2.identityKey,
+      created: ctx.txUnixTime,
+      uses: new BigNumber("2"),
+      usesSpent: new BigNumber("1"),
+      expires: 7000000000000,
+      quantity: new BigNumber("7"),
+      quantitySpent: new BigNumber("2")
     });
 
     expect(response).toEqual(GalaChainResponse.Success([merged]));
