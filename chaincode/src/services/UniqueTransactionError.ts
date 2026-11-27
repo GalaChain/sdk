@@ -20,7 +20,7 @@ import { ConflictError } from "@gala-chain/api";
 // the rendered message while keeping the raw values in the structured payload.
 // Escapes char-by-char (rather than a control-char regex) to avoid an eslint
 // no-control-regex literal.
-function escapeControlCharacters(value: string): string {
+export function escapeControlCharacters(value: string): string {
   let escaped = "";
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);

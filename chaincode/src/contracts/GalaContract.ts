@@ -36,7 +36,7 @@ import {
 } from "@gala-chain/api";
 import { Contract } from "fabric-contract-api";
 
-import { PublicKeyService, UniqueTransactionService } from "../services";
+import { PublicKeyService, UniqueTransactionService, escapeControlCharacters } from "../services";
 import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
@@ -70,10 +70,14 @@ export class BatchPartialSuccessRequiredError extends ChainError {
   constructor(index: number, error: GalaChainErrorResponse<unknown>, retainedUniqueKeys: string[] = []) {
     // The batch rolls back its business writes, but replay reservations consumed
     // before the failure are kept. List them so a caller can reconcile a retry
-    // and knows which unique keys can no longer be reused.
+    // and knows which unique keys can no longer be reused. The keys are caller
+    // supplied, so escape control characters in the rendered message while
+    // keeping the raw values in the structured payload.
     const retained =
       retainedUniqueKeys.length > 0
-        ? ` Rolled back, but these replay reservations are kept: ${retainedUniqueKeys.join(", ")}.`
+        ? ` Rolled back, but these replay reservations are kept: ${retainedUniqueKeys
+            .map(escapeControlCharacters)
+            .join(", ")}.`
         : "";
     const message =
       `Batch operation with index ${index} failed with error: ${error.ErrorKey}: ${error.Message}.` +

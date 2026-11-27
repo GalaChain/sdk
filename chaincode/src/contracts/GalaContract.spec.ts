@@ -996,6 +996,37 @@ describe("GalaContract.Batch", () => {
     );
   });
 
+  it("should escape control characters in retained replay reservations", async () => {
+    // Given a no-partial-success batch whose retained key contains a newline
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        {
+          method: "PutKv",
+          dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1\nFAKE LOG LINE" }
+        },
+        {
+          method: "PutKv",
+          dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-1\nFAKE LOG LINE" }
+        },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ],
+      noPartialSuccess: true
+    });
+
+    // When the batch aborts
+    const response = await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    // Then the error message escapes the newline instead of reproducing it as is
+    expect(response).toEqual(transactionErrorKey("BATCH_PARTIAL_SUCCESS_REQUIRED"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(
+        "Rolled back, but these replay reservations are kept: unique-key-1\\x0aFAKE LOG LINE, unique-key-batch."
+      )
+    );
+  });
+
   it("should fail on writes limit exceeded", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
