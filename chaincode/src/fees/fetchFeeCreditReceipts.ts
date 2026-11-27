@@ -17,6 +17,7 @@ import {
   ErrorCode,
   FeeBalanceCreditReceipt,
   FeeCreditReceiptKeyValueResult,
+  FetchFeeCreditReceiptsDto,
   FetchFeeCreditReceiptsResponse,
   NotFoundError
 } from "@gala-chain/api";
@@ -91,7 +92,7 @@ export async function fetchFeeCreditReceipts(
     queryParams,
     FeeBalanceCreditReceipt,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeCreditReceiptsDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeCreditReceiptsResponse();

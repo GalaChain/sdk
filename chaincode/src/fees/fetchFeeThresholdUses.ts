@@ -19,6 +19,7 @@ import {
   FeeThresholdUses,
   FeeThresholdUsesKeyValueResult,
   FetchFeeThresholdUsesResDto,
+  FetchFeeThresholdUsesWithPaginationDto,
   FetchFeeThresholdUsesWithPaginationResponse
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
@@ -103,7 +104,7 @@ export async function fetchFeeThresholdUsesWithPagination(
     queryParams,
     FeeThresholdUses,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeThresholdUsesWithPaginationResponse();

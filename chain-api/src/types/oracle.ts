@@ -145,7 +145,7 @@ export class FetchOracleAssertionsDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchOracleAssertionsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number | undefined = FetchOracleAssertionsDto.DEFAULT_LIMIT;
+  limit?: number | undefined;
 }
 
 @JSONSchema({

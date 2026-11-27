@@ -12,7 +12,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FetchNftCollectionAuthorizationsResponse, NftCollectionAuthorization } from "@gala-chain/api";
+import {
+  FetchNftCollectionAuthorizationsResponse,
+  FetchNftCollectionAuthorizationsWithPaginationDto,
+  NftCollectionAuthorization
+} from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
@@ -36,7 +40,7 @@ export async function fetchNftCollectionAuthorizationsWithPagination(
     queryParams,
     NftCollectionAuthorization,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchNftCollectionAuthorizationsWithPaginationDto.DEFAULT_LIMIT
   );
 
   const results = lookupResult.results;

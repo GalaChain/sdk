@@ -16,6 +16,7 @@ import {
   ChainError,
   ErrorCode,
   FeeAuthorization,
+  FetchFeeAuthorizationsDto,
   FetchFeeAuthorizationsResDto,
   NotFoundError
 } from "@gala-chain/api";
@@ -76,7 +77,7 @@ export async function fetchFeeAuthorizations(
     queryParams,
     FeeAuthorization,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeAuthorizationsDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeAuthorizationsResDto();

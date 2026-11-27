@@ -262,7 +262,7 @@ export class FetchFeeAuthorizationsDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchFeeAuthorizationsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number = FetchFeeAuthorizationsDto.DEFAULT_LIMIT;
+  limit?: number;
 }
 
 @JSONSchema({
@@ -349,7 +349,7 @@ export class FetchFeeChannelPaymentsDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchFeeChannelPaymentsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number = FetchFeeChannelPaymentsDto.DEFAULT_LIMIT;
+  limit?: number;
 }
 
 @JSONSchema({
@@ -469,7 +469,7 @@ export class FetchFeeCreditReceiptsDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchFeeCreditReceiptsDto.MAX_LIMIT)
   @IsInt()
-  limit?: number = FetchFeeCreditReceiptsDto.DEFAULT_LIMIT;
+  limit?: number;
 }
 
 @JSONSchema({
@@ -555,7 +555,7 @@ export class FetchFeePendingBalancesDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchFeePendingBalancesDto.MAX_LIMIT)
   @IsInt()
-  limit?: number = FetchFeePendingBalancesDto.DEFAULT_LIMIT;
+  limit?: number;
 }
 
 @JSONSchema({
@@ -903,7 +903,7 @@ export class FetchFeeThresholdUsesWithPaginationDto extends ChainCallDTO {
   @Min(1)
   @Max(FetchFeeThresholdUsesWithPaginationDto.MAX_LIMIT)
   @IsInt()
-  limit?: number = FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT;
+  limit?: number;
 }
 
 @JSONSchema({

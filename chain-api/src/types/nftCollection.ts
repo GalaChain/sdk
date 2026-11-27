@@ -121,7 +121,7 @@ export class FetchNftCollectionAuthorizationsWithPaginationDto extends ChainCall
   @Min(1)
   @Max(FetchNftCollectionAuthorizationsWithPaginationDto.MAX_LIMIT)
   @IsInt()
-  public limit?: number = FetchNftCollectionAuthorizationsWithPaginationDto.DEFAULT_LIMIT;
+  public limit?: number;
 }
 
 @JSONSchema({

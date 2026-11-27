@@ -12,7 +12,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FetchOraclePriceAssertionsResponse, OraclePriceAssertion } from "@gala-chain/api";
+import {
+  FetchOracleAssertionsDto,
+  FetchOraclePriceAssertionsResponse,
+  OraclePriceAssertion
+} from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
@@ -35,7 +39,7 @@ export async function fetchOraclePriceAssertions(ctx: GalaChainContext, data: IF
     queryParameters,
     OraclePriceAssertion,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchOracleAssertionsDto.DEFAULT_LIMIT
   );
 
   const response = plainToInstance(FetchOraclePriceAssertionsResponse, {

@@ -15,11 +15,12 @@
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
+import { signatures } from "../utils";
 import { TokenInstanceQueryKey } from "./TokenInstance";
 import { FetchTokenInstanceMetadataWithPaginationDto } from "./TokenInstanceMetadata";
 import { FetchAllowancesDto } from "./allowance";
 import { FetchBurnCountersWithPaginationDto, FetchBurnsDto } from "./burn";
-import { GetObjectHistoryDto } from "./dtos";
+import { ChainCallDTO, GetObjectHistoryDto } from "./dtos";
 import {
   FetchFeeAuthorizationsDto,
   FetchFeeChannelPaymentsDto,
@@ -110,7 +111,7 @@ it("should reject an empty object history bookmark and accept a non-empty one", 
   expect(provided).toEqual([]);
 });
 
-it("should apply the DTO's own default limit when the limit is omitted", async () => {
+it("should leave an omitted limit unset while keeping its own default within bounds", async () => {
   const dtoClasses = [
     FetchFeeAuthorizationsDto,
     FetchNftCollectionAuthorizationsWithPaginationDto,
@@ -130,19 +131,21 @@ it("should apply the DTO's own default limit when the limit is omitted", async (
   for (const dtoClass of dtoClasses) {
     const omitted = plainToInstance(dtoClass, {});
 
-    expect(omitted.limit).toBe(dtoClass.DEFAULT_LIMIT);
+    // The default is applied where the limit is used, not stored on the parsed DTO,
+    // so an omitted limit must stay undefined and the default must fit the bound.
+    expect(omitted.limit).toBeUndefined();
     expect(dtoClass.DEFAULT_LIMIT).toBeLessThanOrEqual(dtoClass.MAX_LIMIT);
     expect(await validate(omitted)).toEqual([]);
   }
 });
 
-it("should apply the DTO's own default limit when the limit is omitted, given required properties", async () => {
+it("should leave an omitted limit unset given required properties", async () => {
   const allowances = plainToInstance(FetchAllowancesDto, { grantedTo: "client|testUser1" });
-  expect(allowances.limit).toBe(FetchAllowancesDto.DEFAULT_LIMIT);
+  expect(allowances.limit).toBeUndefined();
   expect(await validate(allowances)).toEqual([]);
 
   const burns = plainToInstance(FetchBurnsDto, { burnedBy: "client|testUser1" });
-  expect(burns.limit).toBe(FetchBurnsDto.DEFAULT_LIMIT);
+  expect(burns.limit).toBeUndefined();
   expect(await validate(burns)).toEqual([]);
 
   const mintRequests = plainToInstance(FetchMintRequestsDto, {
@@ -153,14 +156,43 @@ it("should apply the DTO's own default limit when the limit is omitted, given re
     startTimestamp: 0,
     endTimestamp: 1
   });
-  expect(mintRequests.limit).toBe(FetchMintRequestsDto.DEFAULT_LIMIT);
+  expect(mintRequests.limit).toBeUndefined();
   expect(await validate(mintRequests)).toEqual([]);
 
   const mintConfigurations = plainToInstance(FetchTokenMintConfigurationsDto, { bookmark: "" });
-  expect(mintConfigurations.limit).toBe(FetchTokenMintConfigurationsDto.DEFAULT_LIMIT);
+  expect(mintConfigurations.limit).toBeUndefined();
   expect(await validate(mintConfigurations)).toEqual([]);
 
   const objectHistory = plainToInstance(GetObjectHistoryDto, { objectId: "key1" });
-  expect(objectHistory.limit).toBe(GetObjectHistoryDto.DEFAULT_LIMIT);
+  expect(objectHistory.limit).toBeUndefined();
   expect(await validate(objectHistory)).toEqual([]);
+});
+
+it("should verify a signature over a payload that omits the limit", () => {
+  const dtoClasses = [
+    FetchAllowancesDto,
+    GetObjectHistoryDto,
+    FetchMintRequestsDto,
+    FetchFeeChannelPaymentsDto,
+    FetchFeeAuthorizationsDto,
+    FetchNftCollectionAuthorizationsWithPaginationDto,
+    FetchOracleAssertionsDto,
+    FetchTokenClassesWithPaginationDto,
+    FetchBalancesWithPaginationDto
+  ];
+
+  for (const dtoClass of dtoClasses) {
+    // Given a client that signs a payload without a limit
+    const { privateKey, publicKey } = signatures.genKeyPair();
+    const dto = new dtoClass();
+    delete (dto as { limit?: number }).limit;
+    dto.sign(privateKey);
+
+    // When the chain parses the signed payload back into the DTO class
+    const parsed = ChainCallDTO.deserialize<InstanceType<typeof dtoClass>>(dtoClass, dto.serialize());
+
+    // Then no default limit is injected and the signature still verifies
+    expect(parsed.limit).toBeUndefined();
+    expect(parsed.isSignatureValid(publicKey)).toBe(true);
+  }
 });

@@ -17,6 +17,7 @@ import {
   ErrorCode,
   FeeChannelPaymentKeyValueResult,
   FeeChannelPaymentReceipt,
+  FetchFeeChannelPaymentsDto,
   FetchFeeChannelPaymentsResDto,
   NotFoundError
 } from "@gala-chain/api";
@@ -61,7 +62,7 @@ export async function fetchFeePayments(
     queryParams,
     FeeChannelPaymentReceipt,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeChannelPaymentsDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeChannelPaymentsResDto();

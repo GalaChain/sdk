@@ -17,6 +17,7 @@ import {
   ErrorCode,
   FeePendingBalance,
   FeePendingBalanceKeyValueResult,
+  FetchFeePendingBalancesDto,
   FetchFeePendingBalancesResDto,
   NotFoundError
 } from "@gala-chain/api";
@@ -71,7 +72,7 @@ export async function fetchFeePendingBalances(
     queryParams,
     FeePendingBalance,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeePendingBalancesDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeePendingBalancesResDto();
