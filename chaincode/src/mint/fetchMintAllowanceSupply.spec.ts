@@ -136,7 +136,36 @@ describe("fetchMintAllowanceSupply", () => {
     expect(supply.isEqualTo("10")).toBe(true);
   });
 
-  it("establishes the baseline from the tied grant with the most known history", async () => {
+  it("uses the shared baseline once and adds each tied grant quantity once", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+    const firstGrant = await allowanceRequest(ctx, tokenClass, {
+      id: "first-grant",
+      ageMs: 1,
+      grantedTo: "client|userA",
+      baseline: "100",
+      quantity: "10"
+    });
+    const siblingGrant = await allowanceRequest(ctx, tokenClass, {
+      id: "sibling-grant",
+      ageMs: 1,
+      grantedTo: "client|userB",
+      baseline: "100",
+      quantity: "5"
+    });
+
+    testFixture.savedRangeState([firstGrant, siblingGrant]);
+
+    // When
+    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
+
+    // Then
+    expect(supply.isEqualTo("115")).toBe(true);
+  });
+
+  it("rejects tied grants that record different baselines", async () => {
     // Given
     const tokenClass = currency.tokenClass();
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
@@ -158,40 +187,10 @@ describe("fetchMintAllowanceSupply", () => {
 
     testFixture.savedRangeState([zeroBaseline, knownBaseline]);
 
-    // When
-    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
-
-    // Then
-    expect(supply.isEqualTo("105")).toBe(true);
-  });
-
-  it("does not count a tied grant twice when a sibling baseline already includes it", async () => {
-    // Given
-    const tokenClass = currency.tokenClass();
-    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
-    const { ctx } = testFixture;
-    const firstGrant = await allowanceRequest(ctx, tokenClass, {
-      id: "first-grant",
-      ageMs: 1,
-      grantedTo: "client|userA",
-      baseline: "100",
-      quantity: "10"
-    });
-    const laterGrant = await allowanceRequest(ctx, tokenClass, {
-      id: "later-grant",
-      ageMs: 1,
-      grantedTo: "client|userB",
-      baseline: "110",
-      quantity: "5"
-    });
-
-    testFixture.savedRangeState([firstGrant, laterGrant]);
-
-    // When
-    const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
-
-    // Then
-    expect(supply.isEqualTo("115")).toBe(true);
+    // When & Then
+    await expect(fetchMintAllowanceSupply(ctx, tokenClass, 0)).rejects.toThrow(
+      `recorded different baselines for token class ${tokenClass.collection}|${tokenClass.category}|${tokenClass.type}|${tokenClass.additionalKey}`
+    );
   });
 
   it("does not add a newer baseline on top of an older grant inside the window", async () => {

@@ -439,6 +439,9 @@ export async function putMintAllowanceRequestsOnChain(
 
     const grantedTo = quantities[index].user;
 
+    // Invariant: every request written here for the same class in one transaction records the
+    // same reconciled baseline, computed once before this loop. Supply reconstruction relies on
+    // grants that share a created time carrying one baseline, so do not recompute it per grant.
     // Ledger entry for new mint allowance qty
     const mintAllowanceEntry = await createValidRangedChainObject(TokenMintAllowanceRequest, {
       id: "-", // hack to avoid compilation error

@@ -96,10 +96,12 @@ export async function fetchMintAllowanceSupply(
   // Reverse once so the collected grants are ordered oldest first for the baseline below.
   previousRequests.reverse();
 
-  // The oldest grants in the window share a created time. Their recorded baselines can
-  // differ when earlier history was visible to some grants but not others, so establish
-  // the baseline from the tied grant that covers the most prior history rather than from
-  // whichever grant happens to sort first by key.
+  // Invariant: grants written for one token class in a single transaction share the oldest
+  // created time in this window and all record the same reconciled baseline (see
+  // putMintAllowanceRequestsOnChain). Use that shared baseline once and add each grant's
+  // quantity once below. If grants that share the oldest created time record different
+  // baselines the stored data is inconsistent, so fail naming the class rather than guessing
+  // which baseline to trust.
   const oldestCreated: number | undefined =
     previousRequests.length > 0 ? previousRequests[0].created : undefined;
 
@@ -107,26 +109,28 @@ export async function fetchMintAllowanceSupply(
 
   let startingKnownMintAllowancesCount: BigNumber = new BigNumber("0");
 
-  for (const entry of tiedGrants) {
-    if (!entry.totalKnownMintAllowancesCount.isGreaterThan(startingKnownMintAllowancesCount)) {
-      continue;
-    }
+  if (tiedGrants.length > 0) {
+    const baseline = tiedGrants[0].totalKnownMintAllowancesCount;
 
-    // A tied grant whose recorded baseline equals another tied grant's baseline plus that
-    // grant's quantity already counted the sibling. Using it as the baseline and then adding
-    // every quantity below would count that sibling twice, so skip it and keep the widest
-    // baseline that does not re-count a sibling.
-    const alreadyCountsSibling = tiedGrants.some(
-      (sibling) =>
-        sibling !== entry &&
-        entry.totalKnownMintAllowancesCount.isEqualTo(
-          sibling.totalKnownMintAllowancesCount.plus(sibling.quantity)
-        )
+    const differingBaseline = tiedGrants.some(
+      (entry) => !entry.totalKnownMintAllowancesCount.isEqualTo(baseline)
     );
 
-    if (!alreadyCountsSibling) {
-      startingKnownMintAllowancesCount = entry.totalKnownMintAllowancesCount;
+    if (differingBaseline) {
+      const tokenClassKey = [
+        tokenClass.collection,
+        tokenClass.category,
+        tokenClass.type,
+        tokenClass.additionalKey
+      ].join("|");
+
+      throw new Error(
+        `Mint allowance grants sharing the oldest created time recorded different baselines ` +
+          `for token class ${tokenClassKey}.`
+      );
     }
+
+    startingKnownMintAllowancesCount = baseline;
   }
 
   let updatedKnownMintAllowancesCount: BigNumber = new BigNumber(startingKnownMintAllowancesCount);
