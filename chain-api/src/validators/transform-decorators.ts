@@ -17,6 +17,7 @@ import { Transform, Type } from "class-transformer";
 import { IsArray, IsIn, ValidateBy, ValidationOptions, buildMessage } from "class-validator";
 import "reflect-metadata";
 
+import { ValidationFailedError } from "../utils";
 import {
   BIG_NUMBER_STRING_MAX_LENGTH,
   BigNumberIsNotInfinity,
@@ -74,14 +75,16 @@ const parseBigNumber = (value: unknown): unknown => {
 };
 
 // Serialize a BigNumber field to its fixed-notation string. null and undefined pass
-// through so optional fields stay absent. Any other type is rejected with a clear error
-// that names the field, because a raw Number would round without a precision argument.
+// through so optional fields stay absent, and a string passes through unchanged (it may
+// be a non-canonical value that parseBigNumber left unconverted for validation to reject).
+// A raw Number is rejected with a validation error, because its toFixed() would round
+// without a precision argument instead of reporting the loss of precision.
 const serializeBigNumber = (value: unknown, key: string | undefined): unknown => {
-  if (value === null || value === undefined) {
+  if (value === null || value === undefined || typeof value === "string") {
     return value;
   }
   if (!BigNumber.isBigNumber(value)) {
-    throw new Error(
+    throw new ValidationFailedError(
       `Field "${key ?? "unknown"}" must be a BigNumber, received ${typeof value}. ` +
         `Construct a BigNumber from a decimal string for exact values.`
     );

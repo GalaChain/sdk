@@ -17,7 +17,7 @@ import { IsOptional } from "class-validator";
 
 import { ChainCallDTO } from "../types";
 import { signatures } from "../utils";
-import { deserialize, serialize } from "../utils";
+import { ValidationFailedError, deserialize, serialize } from "../utils";
 import { BigNumberIsInteger, BigNumberIsNotNegative } from "./decorators";
 import { BigNumberArrayProperty, BigNumberProperty } from "./transform-decorators";
 
@@ -305,6 +305,34 @@ describe("infinity", () => {
     expect(() => dto.sign(privateKey)).toThrow(/amount.*must be a BigNumber/);
   });
 
+  it("serialization throws a ValidationFailedError, not a plain Error, for a raw Number", () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    dto.amount = 1.5 as unknown as BigNumber;
+
+    // When & Then
+    expect(() => serialize(dto)).toThrow(ValidationFailedError);
+  });
+
+  it("serialization passes through a non-canonical string left unconverted by parsing", () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const deserialized = deserialize(MockMintTokenDto, `{"amount":"1e10"}`);
+
+    // When & Then
+    expect(deserialized.amount).toBe("1e10");
+    expect(serialize(deserialized)).toBe(`{"amount":"1e10"}`);
+  });
+
   it("serializes a valid BigNumber value to fixed notation", () => {
     // Given
     class MockMintTokenDto extends ChainCallDTO {
@@ -389,6 +417,16 @@ describe("BigNumberArrayProperty", () => {
     ]);
     // serialization rejects the raw Number instead of silently rounding it via Number.toFixed()
     expect(() => serialize(dto)).toThrow(/amounts.*must be a BigNumber/);
+    expect(() => serialize(dto)).toThrow(ValidationFailedError);
+  });
+
+  it("serialization passes through a non-canonical string element left unconverted by parsing", () => {
+    // Given
+    const deserialized = deserialize(MockArrayDto, `{"amounts":["1e10"]}`);
+
+    // When & Then
+    expect(deserialized.amounts).toEqual(["1e10"]);
+    expect(serialize(deserialized)).toBe(`{"amounts":["1e10"]}`);
   });
 
   it("validation should reject a non-finite element when infinity is not allowed", async () => {
