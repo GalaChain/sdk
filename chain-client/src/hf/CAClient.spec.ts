@@ -231,11 +231,21 @@ function enrolled(id: string) {
 describe("enrollment retry", () => {
   const register = jest.fn().mockResolvedValue("user-secret");
   const enroll = jest.fn();
+  const reenroll = jest.fn();
+  const identityUpdate = jest.fn();
 
   beforeEach(() => {
     register.mockClear();
     enroll.mockReset();
-    (FabricCAServices as unknown as jest.Mock).mockImplementation(() => ({ enroll, register }));
+    reenroll.mockReset();
+    identityUpdate.mockReset();
+    identityUpdate.mockResolvedValue({ success: true, result: {}, errors: [], messages: [] });
+    (FabricCAServices as unknown as jest.Mock).mockImplementation(() => ({
+      enroll,
+      register,
+      reenroll,
+      newIdentityService: () => ({ update: identityUpdate })
+    }));
     jest.spyOn(Wallets, "newInMemoryWallet").mockImplementation(async () => {
       const stored = new Map<string, unknown>();
       return {
@@ -376,22 +386,67 @@ describe("enrollment retry", () => {
     expect(enroll).toHaveBeenCalledTimes(2);
   });
 
-  it("registers again after invalidateIdentity once the secret has been released", async () => {
-    // Given a user whose first provisioning enrolled successfully, releasing its secret
+  it("re-enrolls an invalidated user without registering again", async () => {
+    // Given a user whose first provisioning registered and enrolled it
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
-    const client = new CAClient("OrgInvalidate", "admin", "pw", orgProfile("OrgInvalidate"));
+    reenroll.mockResolvedValue({ certificate: "alice-recert", key: { toBytes: () => "alice-rekey" } });
+    const client = new CAClient("OrgRefresh", "admin", "pw", orgProfile("OrgRefresh"));
     const first = await client.getIdentityOrRegisterUser("alice");
 
-    // When
+    // When the identity is invalidated and provisioned again
     await client.invalidateIdentity("alice");
     const second = await client.getIdentityOrRegisterUser("alice");
 
-    // Then
-    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
-    expect(register).toHaveBeenCalledTimes(2); // the released secret is no longer available to re-enroll
-    expect(enroll).toHaveBeenCalledTimes(3); // admin once, alice before and after the invalidation
-    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "alice", enrollmentSecret: secondSecret });
-    expect(first).not.toBe(second);
+    // Then the id is re-enrolled, not registered a second time
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(certificateOf(first)).toBe("alice-cert");
+    expect(certificateOf(second)).toBe("alice-recert");
+  });
+
+  it("resets the secret and enrolls when the current certificate is unusable", async () => {
+    // Given a provisioned user whose current certificate can no longer be re-enrolled
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    reenroll.mockRejectedValue(new Error("certificate expired"));
+    const client = new CAClient("OrgReset", "admin", "pw", orgProfile("OrgReset"));
+    await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is invalidated and provisioned again
+    await client.invalidateIdentity("alice");
+    const refreshed = await client.getIdentityOrRegisterUser("alice");
+
+    // Then the admin resets the secret through the CA and enrolls once with it, without registering again
+    const resetReq = identityUpdate.mock.calls[0][1] as { enrollmentSecret: string };
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).toHaveBeenCalledTimes(1);
+    expect(identityUpdate.mock.calls[0][0]).toBe("alice");
+    expect(enroll).toHaveBeenLastCalledWith({
+      enrollmentID: "alice",
+      enrollmentSecret: resetReq.enrollmentSecret
+    });
+    expect(certificateOf(refreshed)).toBe("alice-cert");
+  });
+
+  it("uses a fresh secret for each reset and retains none", async () => {
+    // Given a user whose certificate stays unusable across refreshes
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    reenroll.mockRejectedValue(new Error("certificate expired"));
+    const client = new CAClient("OrgResetTwice", "admin", "pw", orgProfile("OrgResetTwice"));
+    await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is invalidated and reset twice
+    await client.invalidateIdentity("alice");
+    await client.getIdentityOrRegisterUser("alice");
+    await client.invalidateIdentity("alice");
+    await client.getIdentityOrRegisterUser("alice");
+
+    // Then each reset uses a new secret and the id is never registered again
+    const firstSecret = (identityUpdate.mock.calls[0][1] as { enrollmentSecret: string }).enrollmentSecret;
+    const secondSecret = (identityUpdate.mock.calls[1][1] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
   });
 
   it("registers again after retireWallet clears a secret retained for a pending registration", async () => {
