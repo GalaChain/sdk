@@ -286,7 +286,7 @@ jobs:
           fi
       - name: Verify contract API
         run: |
-          docker run --name tmp chaincode-test lib/src/cli.js get-contract-api && docker cp tmp:/tmp/contract-api.json api.json && docker rm tmp
+          docker run --name tmp chaincode-test lib/src/cli.js get-contract-api /tmp/contract-api.json && docker cp tmp:/tmp/contract-api.json api.json && docker rm tmp
           run_output=$(cat api.json)
           echo "$run_output"
           if echo "$run_output" | grep -q '"methodName":"PickApple"'; then
