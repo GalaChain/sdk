@@ -201,4 +201,49 @@ describe("fetchKnownBurnCount", () => {
     // Then
     expect(result.toNumber()).toEqual(cohortSize);
   });
+
+  it("rejects counters that share the oldest created time but record different baselines", async () => {
+    // Given
+    const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
+
+    const fx = fixture(GalaChainTokenContract);
+
+    const timeKey = new BigNumber(inverseTime(fx.ctx, lookbackTimeOffset))
+      .plus(1000)
+      .toFixed(0)
+      .padStart(22, "0");
+
+    // Two counters written for the same class share one created time but record different
+    // baselines, which cannot both be correct.
+    const zeroBaseline = plainToInstance(TokenBurnCounter, {
+      ...token,
+      timeKey,
+      burnedBy: users.testUser1.identityKey,
+      instance: new BigNumber(1),
+      totalKnownBurnsCount: new BigNumber(0),
+      created: 1,
+      quantity: new BigNumber(1),
+      referenceId: "ref-1",
+      epoch: "0"
+    });
+    const knownBaseline = plainToInstance(TokenBurnCounter, {
+      ...token,
+      timeKey,
+      burnedBy: users.testUser1.identityKey,
+      instance: new BigNumber(2),
+      totalKnownBurnsCount: new BigNumber(100),
+      created: 1,
+      quantity: new BigNumber(1),
+      referenceId: "ref-2",
+      epoch: "0"
+    });
+
+    fx.savedRangeState([zeroBaseline, knownBaseline]);
+
+    // When & Then
+    await expect(fetchKnownBurnCount(fx.ctx, token)).rejects.toThrow(
+      `recorded different baselines for token class ` +
+        `${token.collection}|${token.category}|${token.type}|${token.additionalKey}`
+    );
+  });
 });

@@ -93,6 +93,11 @@ export async function burnTokens(
 
   const burnResponses: Array<TokenBurn> = [];
 
+  // Reconstruction of a class's known burn count relies on every counter written for that class
+  // in one transaction recording one shared baseline. Compute each class baseline once here and
+  // reuse it for every burn of that class, rather than recomputing it per counter.
+  const knownBurnsCountByClass = new Map<string, BigNumber>();
+
   const burnQuantitiesSummedByInstance = aggregateBurnQuantities(toBurn);
 
   for (const tokenQuantity of burnQuantitiesSummedByInstance) {
@@ -186,11 +191,30 @@ export async function burnTokens(
       tokenQuantity.quantity
     );
 
+    const burnCounterClassKey = ChainObject.getStringKeyFromParts([
+      tokenInstanceClassKey.collection,
+      tokenInstanceClassKey.category,
+      tokenInstanceClassKey.type,
+      tokenInstanceClassKey.additionalKey
+    ]);
+
+    let totalKnownBurnsCount = knownBurnsCountByClass.get(burnCounterClassKey);
+    if (totalKnownBurnsCount === undefined) {
+      totalKnownBurnsCount = await fetchKnownBurnCount(ctx, {
+        collection: tokenInstanceClassKey.collection,
+        category: tokenInstanceClassKey.category,
+        type: tokenInstanceClassKey.type,
+        additionalKey: tokenInstanceClassKey.additionalKey
+      });
+      knownBurnsCountByClass.set(burnCounterClassKey, totalKnownBurnsCount);
+    }
+
     const newBurnCounter = await incrementOrCreateTokenBurnCounterForTx(
       ctx,
       owner,
       tokenQuantity.tokenInstanceKey,
-      tokenQuantity.quantity
+      tokenQuantity.quantity,
+      totalKnownBurnsCount
     );
 
     await putChainObject(ctx, userBalance);
@@ -319,12 +343,17 @@ export async function incrementOrCreateTokenBurnForTx(
  * Generally if a `TokenBurnCounter` is read twice in the same transaction it means
  * two `burnQuantities` were provided to `burnTokens` for the same token instance,
  * or two separate functions burned the same token (e.g. a fee and a chaincode main method execution.)
+ *
+ * The `totalKnownBurnsCount` baseline is computed once per class per transaction by the caller
+ * and passed in, so every counter written for a class in one transaction records the same
+ * baseline that supply reconstruction relies on.
  */
 export async function incrementOrCreateTokenBurnCounterForTx(
   ctx: GalaChainContext,
   burnedBy: UserAlias,
   { collection, category, type, additionalKey, instance }: TokenInstanceKey,
-  quantity: BigNumber
+  quantity: BigNumber,
+  totalKnownBurnsCount: BigNumber
 ): Promise<TokenBurnCounter> {
   const referenceId = ChainObject.getStringKeyFromParts([
     burnedBy,
@@ -338,13 +367,6 @@ export async function incrementOrCreateTokenBurnCounterForTx(
 
   const timeKey: string = inverseTime(ctx, 0);
   const epoch: string = inverseEpoch(ctx, 0);
-
-  const totalKnownBurnsCount: BigNumber = await fetchKnownBurnCount(ctx, {
-    collection,
-    category,
-    type,
-    additionalKey
-  });
 
   const burnCounter = await createValidRangedChainObject(TokenBurnCounter, {
     collection,

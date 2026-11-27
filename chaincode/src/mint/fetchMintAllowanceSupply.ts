@@ -14,6 +14,7 @@
  */
 import {
   ChainObject,
+  ConflictError,
   FetchTokenSupplyResponse,
   RangedChainObject,
   TokenClass,
@@ -124,7 +125,7 @@ export async function fetchMintAllowanceSupply(
         tokenClass.additionalKey
       ].join("|");
 
-      throw new Error(
+      throw new ConflictError(
         `Mint allowance grants sharing the oldest created time recorded different baselines ` +
           `for token class ${tokenClassKey}.`
       );

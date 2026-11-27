@@ -14,6 +14,7 @@
  */
 import {
   ChainObject,
+  ConflictError,
   FetchBurnsDto,
   RangedChainObject,
   TokenBurn,
@@ -230,20 +231,39 @@ export async function fetchKnownBurnCount(
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
+  // Invariant: counters written for one token class in a single transaction share the oldest
+  // created time in this window and all record the same baseline (see burnTokens, which computes
+  // the baseline once per class per transaction). Use that shared baseline once and add each
+  // counter's quantity once below. If counters that share the oldest created time record different
+  // baselines the stored data is inconsistent, so fail naming the class rather than taking
+  // whichever counter happens to sort first by key.
+  const oldestCreated: number | undefined =
+    previousRequests.length > 0 ? previousRequests[0].created : undefined;
+
+  const tiedCounters = previousRequests.filter((entry) => entry.created === oldestCreated);
+
   let startingKnownBurnsCount: BigNumber = new BigNumber("0");
-  let updatedKnownBurnsCount: BigNumber = new BigNumber("0");
 
-  let firstResult = true;
+  if (tiedCounters.length > 0) {
+    const baseline = tiedCounters[0].totalKnownBurnsCount;
 
-  for (const entry of previousRequests) {
-    if (firstResult && entry.totalKnownBurnsCount.isGreaterThan(startingKnownBurnsCount)) {
-      // establish base line for first result
-      startingKnownBurnsCount = entry.totalKnownBurnsCount;
-      updatedKnownBurnsCount = new BigNumber(entry.totalKnownBurnsCount);
+    const differingBaseline = tiedCounters.some((entry) => !entry.totalKnownBurnsCount.isEqualTo(baseline));
+
+    if (differingBaseline) {
+      const tokenClassKey = [token.collection, token.category, token.type, token.additionalKey].join("|");
+
+      throw new ConflictError(
+        `Burn counters sharing the oldest created time recorded different baselines ` +
+          `for token class ${tokenClassKey}.`
+      );
     }
 
-    firstResult = false;
+    startingKnownBurnsCount = baseline;
+  }
 
+  let updatedKnownBurnsCount: BigNumber = new BigNumber(startingKnownBurnsCount);
+
+  for (const entry of previousRequests) {
     updatedKnownBurnsCount = updatedKnownBurnsCount.plus(entry.quantity);
   }
 
