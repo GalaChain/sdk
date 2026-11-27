@@ -104,6 +104,31 @@ printf '{"contractVersion":"1.0.0","contracts": []}\\n200'`
     expect(stdout).not.toContain("success");
   }, 20000);
 
+  it("should never report ready when the introspection body is missing contractVersion", async () => {
+    // Given a curl stub that always returns an HTTP 200 body with contracts but no contractVersion
+    const binDir = path.join(tmpRoot, "bin");
+    const counterFile = path.join(tmpRoot, "counter");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(counterFile, "0");
+
+    writeStub(
+      binDir,
+      "curl",
+      `count=$(( $(cat "$COUNTER_FILE" 2>/dev/null || echo 0) + 1 ))
+echo "$count" > "$COUNTER_FILE"
+printf '{"contracts":[{"name":"x"}]}\\n200'`
+    );
+    writeStub(binDir, "sleep", `exit 0`);
+
+    // When ops-api.sh verify is run against the stub
+    const { code, stdout } = await runVerify(binDir, counterFile);
+
+    // Then it exhausts its attempts and reports failure rather than readiness
+    expect(code).not.toBe(0);
+    expect(stdout).toContain("failed");
+    expect(stdout).not.toContain("success");
+  }, 20000);
+
   it("should bound each readiness request with a total deadline, not just a connect timeout", async () => {
     // Given a curl stub that records its arguments and reports readiness immediately
     const binDir = path.join(tmpRoot, "bin");

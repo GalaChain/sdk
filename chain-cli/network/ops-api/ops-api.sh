@@ -63,7 +63,7 @@ verifyOpsInstance() {
     # Check if curl succeeded and the body is JSON describing a usable contract version and a non-empty contracts list
     if [ "$http_code" = "200" ] && [ -n "$response" ]; then
       if echo "$response" | jq -e \
-        '(.contractVersion != "?.?.?") and ((.contracts // []) | type == "array") and ((.contracts // []) | length > 0)' \
+        '((.contractVersion | type == "string") and (.contractVersion | length > 0) and (.contractVersion != "?.?.?")) and ((.contracts // []) | type == "array") and ((.contracts // []) | length > 0)' \
         >/dev/null 2>&1; then
         echo "$response"
         echo -e "  [\033[32msuccess\033[0m]: ops-api $org is ready"
