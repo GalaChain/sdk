@@ -21,6 +21,7 @@ import {
   createValidDTO
 } from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
+import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 import { randomUUID } from "crypto";
 
@@ -150,6 +151,32 @@ describe("setGalaFeeProperties", () => {
     // Then
     await expect(result).rejects.toBeInstanceOf(ValidationFailedError);
     await expect(result).rejects.toThrow("fee currency cannot be changed in place");
+  });
+
+  it("should reject a nonzero instance for a fungible token class", async () => {
+    // Given
+    const currencyClass: TokenClass = currency.tokenClass();
+    const { collection, category, type, additionalKey } = currency.tokenInstance();
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currencyClass);
+
+    const dto = await createValidDTO(FeePropertiesDto, {
+      collection,
+      category,
+      type,
+      additionalKey,
+      instance: new BigNumber(1),
+      uniqueKey: randomUUID()
+    });
+
+    // When
+    const result = setGalaFeeProperties(ctx, dto);
+
+    // Then
+    await expect(result).rejects.toBeInstanceOf(ValidationFailedError);
+    await expect(result).rejects.toThrow("instance must be 0");
   });
 
   it("should reject a non-fungible token class", async () => {

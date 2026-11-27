@@ -147,6 +147,13 @@ export async function setGalaFeeProperties(ctx: GalaChainContext, dto: FeeProper
     );
   }
 
+  if (!instance.isEqualTo(0)) {
+    throw new ValidationFailedError(
+      `Fee currency instance must be 0 for a fungible token class, but ${instance.toString()} was ` +
+        `provided: ${collection}|${category}|${type}|${additionalKey}`
+    );
+  }
+
   const feeProperties = plainToInstance(FeeProperties, {
     id: galaFeePropertiesIdentifier,
     collection,
