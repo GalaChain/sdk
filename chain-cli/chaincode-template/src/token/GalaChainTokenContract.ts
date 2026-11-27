@@ -20,6 +20,7 @@ import {
   CreateTokenClassDto,
   CreateVestingTokenDto,
   DeleteAllowancesDto,
+  DeleteFeeScheduleDto,
   DeleteTokenInstanceMetadataDto,
   FeeAuthorizationResDto,
   FeeCodeDefinition,
@@ -100,6 +101,7 @@ import {
   defineFeeSchedule,
   defineFeeSplitFormula,
   deleteAllowances,
+  deleteFeeSchedule,
   deleteTokenInstanceMetadata,
   fetchAllowancesWithPagination,
   fetchBalancesWithPagination,
@@ -702,6 +704,18 @@ export default class GalaChainTokenContract extends GalaContract {
     dto: FeeCodeDefinitionDto
   ): Promise<GalaChainResponse<FeeCodeDefinition>> {
     return GalaChainResponse.Wrap(defineFeeSchedule(ctx, dto));
+  }
+
+  @Submit({
+    in: DeleteFeeScheduleDto,
+    out: FeeCodeDefinition,
+    ...requireCuratorAuth
+  })
+  public async DeleteFeeSchedule(
+    ctx: GalaChainContext,
+    dto: DeleteFeeScheduleDto
+  ): Promise<GalaChainResponse<FeeCodeDefinition>> {
+    return GalaChainResponse.Wrap(deleteFeeSchedule(ctx, dto));
   }
 
   @Submit({

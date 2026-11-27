@@ -29,6 +29,8 @@ test(`${GalaChainTokenContract.name} API should match snapshot`, async () => {
   expect(methodNames).toContain("CreateTokenClass"); // method from contract
   expect(methodNames).toContain("GetContractVersion"); // method from parent
   expect(methodNames).not.toContain("GetPublicKey"); // method from other contract
+  expect(methodNames).toContain("DefineFeeSchedule");
+  expect(methodNames).toContain("DeleteFeeSchedule");
   expect({
     ...contractApi.Data,
     contractVersion: "?.?.?",
