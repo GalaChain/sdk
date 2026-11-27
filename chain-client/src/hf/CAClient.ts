@@ -111,10 +111,11 @@ export class CAClient {
   /**
    * Removes the cached identity for `userId` in this CA/wallet scope. A later call to
    * `getIdentityOrRegisterUser` or `enrolledAdmin` enrolls `userId` again instead of reusing an
-   * identity the CA has since rejected, rotated or revoked. The retained registration secret is
-   * kept so that re-provisioning enrolls an already-registered id again rather than trying to
-   * register it a second time, which a CA rejecting duplicate ids would reject. Identities for
-   * other user ids and other CA/wallet scopes are unaffected.
+   * identity the CA has since rejected, rotated or revoked. Once a user has been enrolled
+   * successfully its registration secret is released, so re-provisioning after this call
+   * registers `userId` again rather than re-enrolling with a retained secret. A CA that rejects
+   * re-registering an existing id needs a CA admin reset of that id before the refresh can
+   * complete. Identities for other user ids and other CA/wallet scopes are unaffected.
    */
   public async invalidateIdentity(userId: string): Promise<void> {
     const wallet = await this.wallet;
@@ -125,10 +126,10 @@ export class CAClient {
   }
 
   /**
-   * Removes this CA's wallet from the process-global cache, along with the registration secrets
-   * retained for it, so a connection profile that has been superseded by a new CA configuration
-   * does not keep its identities and private keys reachable for the rest of the process
-   * lifetime. Only call this once no other code still
+   * Removes this CA's wallet from the process-global cache, along with any registration secrets
+   * still held for pending registrations in it, so a connection profile that has been superseded
+   * by a new CA configuration does not keep its identities and private keys reachable for the
+   * rest of the process lifetime. Only call this once no other code still
    * needs identities from this CA/wallet scope: a `Wallet` already obtained through `wallet`
    * keeps working for whoever is holding it, but a new `CAClient` built from the same
    * connection profile starts a fresh, empty wallet instead of reusing this one.
@@ -155,18 +156,42 @@ export class CAClient {
     let userSecret = registrationSecrets.get(key);
     if (userSecret === undefined) {
       // Choose the secret here, and retain it before registering, instead of letting the CA
-      // generate one and returning it in the response. The secret is kept for the life of this
-      // CA/wallet scope so a later call can enroll this already-registered id again without
-      // registering it a second time (which a CA rejecting duplicate ids would reject), whether
-      // the first registration's response was lost or `invalidateIdentity` dropped the identity
-      // to force a refresh. `retireWallet` clears these retained secrets together with the wallet.
+      // generate one and returning it in the response. Holding it before the request means a
+      // registration whose response is lost can still be enrolled with a known secret rather
+      // than registering the same id twice (which a CA rejecting duplicate ids would reject).
       userSecret = randomBytes(32).toString("base64");
       registrationSecrets.set(key, userSecret);
-      // The CA uses the registrar's affiliation when this request does not set one.
-      await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
+      try {
+        // The CA uses the registrar's affiliation when this request does not set one.
+        await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
+      } catch (error) {
+        // Drop the retained secret when the registration definitely did not take effect (the CA
+        // rejected it or was never reached), so a retry registers again instead of skipping
+        // registration and trying to enroll an id the CA never registered. Keep it only when the
+        // outcome is unknown (a timeout or a connection dropped after the request was sent),
+        // where the id may already be registered with this secret.
+        if (!registrationOutcomeUnknown(error) && registrationSecrets.get(key) === userSecret) {
+          registrationSecrets.delete(key);
+        }
+        throw error;
+      }
     }
 
-    return enrollUser(this.caClient, wallet, this.orgMsp, userId, userSecret, this.provisioningScope);
+    const enrolled = await enrollUser(
+      this.caClient,
+      wallet,
+      this.orgMsp,
+      userId,
+      userSecret,
+      this.provisioningScope
+    );
+    // The registration has now been consumed by a successful enrollment, so release the retained
+    // secret: secrets are held only while a registration is pending, not for every user for the
+    // life of the scope.
+    if (registrationSecrets.get(key) === userSecret) {
+      registrationSecrets.delete(key);
+    }
+    return enrolled;
   }
 }
 
@@ -303,6 +328,19 @@ async function registerUser(
   } as FabricCAServices.IRegisterRequest;
 
   await caClient.register(request, adminUser);
+}
+
+// A registration failure leaves the outcome unknown only when the request may have reached the
+// CA but no usable response came back: a timeout, or a connection dropped mid-exchange. Any other
+// failure (the CA was never reached, or it returned an error) is treated as a definite
+// non-registration, so the retained secret is dropped and a retry registers again.
+function registrationOutcomeUnknown(error: unknown): boolean {
+  const code =
+    typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return /ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|EPIPE|timed?\s?out|timeout|socket hang up/i.test(
+    `${code} ${message}`
+  );
 }
 
 const globalWallets = new Map<string, Promise<Wallet>>();

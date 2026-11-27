@@ -331,14 +331,14 @@ describe("enrollment retry", () => {
     expect(certificateOf(identity)).toBe("bob-cert");
   });
 
-  it("retains the registered secret and skips re-registering when the registration response is lost", async () => {
+  it("retains the registered secret and skips re-registering when the registration outcome is unknown", async () => {
     // Given
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
-    register.mockRejectedValueOnce(new Error("response lost"));
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
     const client = new CAClient("OrgLostResponse", "admin", "pw", orgProfile("OrgLostResponse"));
 
     // When
-    await expect(client.getIdentityOrRegisterUser("carol")).rejects.toThrow("response lost");
+    await expect(client.getIdentityOrRegisterUser("carol")).rejects.toThrow("request timed out");
     const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
     const identity = await client.getIdentityOrRegisterUser("carol");
 
@@ -346,6 +346,25 @@ describe("enrollment retry", () => {
     expect(register).toHaveBeenCalledTimes(1);
     expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "carol", enrollmentSecret: registeredSecret });
     expect(certificateOf(identity)).toBe("carol-cert");
+  });
+
+  it("drops the registered secret and registers again when the CA rejects the registration", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register.mockRejectedValueOnce(new Error("Registration failed with errors [[ ... ]]"));
+    const client = new CAClient("OrgRejected", "admin", "pw", orgProfile("OrgRejected"));
+
+    // When
+    await expect(client.getIdentityOrRegisterUser("dave")).rejects.toThrow("Registration failed");
+    const firstSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const identity = await client.getIdentityOrRegisterUser("dave");
+
+    // Then
+    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "dave", enrollmentSecret: secondSecret });
+    expect(certificateOf(identity)).toBe("dave-cert");
   });
 
   it("retries administrator enrollment after a rejection", async () => {
@@ -357,30 +376,33 @@ describe("enrollment retry", () => {
     expect(enroll).toHaveBeenCalledTimes(2);
   });
 
-  it("re-enrolls a user without re-registering after invalidateIdentity", async () => {
-    // Given
+  it("registers again after invalidateIdentity once the secret has been released", async () => {
+    // Given a user whose first provisioning enrolled successfully, releasing its secret
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
     const client = new CAClient("OrgInvalidate", "admin", "pw", orgProfile("OrgInvalidate"));
     const first = await client.getIdentityOrRegisterUser("alice");
-    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
 
     // When
     await client.invalidateIdentity("alice");
     const second = await client.getIdentityOrRegisterUser("alice");
 
     // Then
-    expect(register).toHaveBeenCalledTimes(1);
+    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(2); // the released secret is no longer available to re-enroll
     expect(enroll).toHaveBeenCalledTimes(3); // admin once, alice before and after the invalidation
-    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "alice", enrollmentSecret: registeredSecret });
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "alice", enrollmentSecret: secondSecret });
     expect(first).not.toBe(second);
   });
 
-  it("registers again for a fresh user after retireWallet clears the retained secret", async () => {
-    // Given
-    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+  it("registers again after retireWallet clears a secret retained for a pending registration", async () => {
+    // Given a registration that succeeded but whose enrollment failed, leaving the secret retained
+    enroll
+      .mockResolvedValueOnce(enrolled("admin"))
+      .mockRejectedValueOnce(new Error("enroll down"))
+      .mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
     const profile = orgProfile("OrgRetireSecret");
     const first = new CAClient("OrgRetireSecret", "admin", "pw", profile);
-    await first.getIdentityOrRegisterUser("alice");
+    await expect(first.getIdentityOrRegisterUser("alice")).rejects.toThrow("enroll down");
 
     // When
     first.retireWallet();
