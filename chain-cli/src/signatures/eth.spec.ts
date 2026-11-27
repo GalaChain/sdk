@@ -37,6 +37,39 @@ describe("private key", () => {
     expect(base64Key.startsWith("0x")).toBe(true);
     expect(normalized.toString("hex")).toEqual(hexKey);
   });
+
+  // leading zero bytes so that stripping 0-3 leading characters still yields the same key once padded
+  const fullHexKey = "0001e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff";
+
+  it.each([
+    ["64", fullHexKey],
+    ["63", fullHexKey.slice(1)],
+    ["62", fullHexKey.slice(2)],
+    ["61", fullHexKey.slice(3)]
+  ])("should normalize a %s-digit hex private key to the same 32-byte key", (_, key) => {
+    // When
+    const normalized = signatures.normalizePrivateKey(key);
+
+    // Then
+    expect(normalized.length).toEqual(32);
+    expect(normalized.toString("hex")).toEqual(fullHexKey);
+  });
+
+  it("should reject a hex private key shorter than 61 digits", () => {
+    // Given
+    const tooShort = fullHexKey.slice(4);
+
+    // When & Then
+    expect(() => signatures.normalizePrivateKey(tooShort)).toThrow("Cannot normalize secp256k1 private key");
+  });
+
+  it("should reject a hex private key longer than 64 digits", () => {
+    // Given
+    const tooLong = `0${fullHexKey}`;
+
+    // When & Then
+    expect(() => signatures.normalizePrivateKey(tooLong)).toThrow("Cannot normalize secp256k1 private key");
+  });
 });
 
 describe("signature", () => {
