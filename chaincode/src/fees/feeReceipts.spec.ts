@@ -251,6 +251,49 @@ describe("fee receipts", () => {
     expect(settledAggregate.status).toBe(FeeReceiptStatus.Settled);
   });
 
+  it("derives a written user receipt status without reading concurrent-day receipts", async () => {
+    // Given - a concurrent transaction's open channel receipt for the same day
+    const base = {
+      year: "2026",
+      month: "01",
+      day: "02",
+      paidByUser
+    };
+    const concurrentReceipt = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "TransferToken",
+      txId: "tx-concurrent",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    const { ctx } = fixture(GalaChainFeeContract).savedState(concurrentReceipt);
+    const scanSpy = jest.spyOn(ctx.stub, "getCachedStateByPartialCompositeKey");
+
+    // When - an immediate payment writes its own settled user receipt
+    await writeUserPaymentReceipt(ctx, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      txId: "tx-1",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Settled
+    });
+    await ctx.stub.flushWrites();
+
+    // Then - the status comes from the written component, not a scan of the day
+    const userReceiptKey = (
+      await createValidChainObject(FeeUserPaymentReceipt, {
+        ...base,
+        txId: "tx-1",
+        quantity: new BigNumber("4"),
+        status: FeeReceiptStatus.Settled
+      })
+    ).getCompositeKey();
+    const writtenReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
+
+    expect(writtenReceipt.status).toBe(FeeReceiptStatus.Settled);
+    expect(scanSpy).not.toHaveBeenCalledWith(FeeChannelPaymentReceipt.INDEX_KEY, expect.anything());
+  });
+
   it("finds a channel payment when feeCode is queried without an hour", async () => {
     const receipt = await createValidChainObject(FeeChannelPaymentReceipt, {
       year: "2026",

@@ -18,7 +18,6 @@ import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
 import { ObjectNotFoundError, getObjectByKey, putChainObject } from "../utils";
-import { deriveUserPaymentReceiptStatus } from "./deriveUserPaymentReceiptStatus";
 
 export interface WriteUserPaymentReceiptParams {
   paidByUser: string;
@@ -37,23 +36,26 @@ export async function writeUserPaymentReceipt(
 ): Promise<void> {
   const userPaymentReceipt: FeeUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, data);
 
+  let status = data.status;
+
   try {
     const existing = await getObjectByKey(ctx, FeeUserPaymentReceipt, userPaymentReceipt.getCompositeKey());
     userPaymentReceipt.quantity = existing.quantity.plus(userPaymentReceipt.quantity);
+
+    // Every component of a user receipt shares this transaction and is written
+    // here, so combine the component being written with the receipt written so
+    // far: keep it open while either is open, settled only when both are.
+    status =
+      existing.status === FeeReceiptStatus.Settled && status === FeeReceiptStatus.Settled
+        ? FeeReceiptStatus.Settled
+        : FeeReceiptStatus.Open;
   } catch (err) {
     if (!(err instanceof ObjectNotFoundError)) {
       throw err;
     }
   }
 
-  const { paidByUser, year, month, day, txId } = userPaymentReceipt;
-  userPaymentReceipt.status = await deriveUserPaymentReceiptStatus(ctx, {
-    paidByUser,
-    year,
-    month,
-    day,
-    txId
-  });
+  userPaymentReceipt.status = status;
 
   await putChainObject(ctx, userPaymentReceipt);
 }
