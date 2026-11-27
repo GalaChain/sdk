@@ -360,6 +360,46 @@ export class TestChaincodeStub extends ChaincodeStub {
   }
 
   /**
+   * Retrieves the modification history of a key. The mock state keeps only the
+   * current value, not a version log, so this returns a single entry for the key's
+   * current value (or none if the key is absent) rather than every past revision.
+   *
+   * @param key - State key
+   * @returns Promise resolving to an iterator over the key's modification history
+   */
+  getHistoryForKey(
+    key: string
+  ): Promise<Iterators.HistoryQueryIterator> & AsyncIterable<Iterators.KeyModification> {
+    const value = this.state[key];
+    const entries: Iterators.KeyModification[] =
+      value === undefined
+        ? []
+        : [
+            {
+              value: Buffer.from(value),
+              isDelete: false,
+              timestamp: { seconds: Long.fromNumber(0), nanos: 0 },
+              txId: "test-history-tx"
+            }
+          ];
+    let index = 0;
+
+    const iterator = {
+      next: async () => {
+        if (index < entries.length) {
+          return { value: entries[index++], done: false };
+        }
+        return { value: undefined, done: true };
+      },
+      close: async () => undefined
+    };
+
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore
+    return Promise.resolve(iterator);
+  }
+
+  /**
    * Mock implementation of chaincode invocation.
    * Always returns a successful response for testing purposes.
    *
