@@ -157,41 +157,49 @@ export abstract class GalaContract extends Contract {
   }
 
   public async afterTransaction(ctx: GalaChainContext, result: unknown): Promise<void> {
-    await super.afterTransaction(ctx, result);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    let failed = typeof result === "object" && result?.["Status"] === GalaChainResponseType.Error;
 
-    await ctx.otel.sendBound("fabric.afterTransaction", {}, async () => {
-      if (!ctx.isDryRun && typeof result === "object") {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        const status = result?.["Status"];
+    try {
+      await super.afterTransaction(ctx, result);
 
-        if (status === GalaChainResponseType.Success) {
-          await (ctx.stub as unknown as GalaChainStub).flushWrites();
-        } else if (status === GalaChainResponseType.Error) {
-          const stub = ctx.stub as unknown as GalaChainStub;
-          if (typeof stub.getWrites === "function") {
-            // Consume the request-attempt uniqueKey even when the business handler
-            // failed, so the same uniqueKey cannot be reused. Proofs flagged to roll
-            // back with their effect are left out, so they stay available for a retry.
-            const uniqueKeyWrites = UniqueTransactionService.pickUniqueTransactionWrites(stub.getWrites());
-            if (Object.keys(uniqueKeyWrites).length > 0) {
-              stub.setWrites(uniqueKeyWrites);
-              stub.setDeletes({});
-              await stub.flushWrites();
+      await ctx.otel.sendBound("fabric.afterTransaction", {}, async () => {
+        if (!ctx.isDryRun && typeof result === "object") {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+          const status = result?.["Status"];
+
+          if (status === GalaChainResponseType.Success) {
+            await (ctx.stub as unknown as GalaChainStub).flushWrites();
+          } else if (status === GalaChainResponseType.Error) {
+            const stub = ctx.stub as unknown as GalaChainStub;
+            if (typeof stub.getWrites === "function") {
+              // Consume the request-attempt uniqueKey even when the business handler
+              // failed, so the same uniqueKey cannot be reused. Proofs flagged to roll
+              // back with their effect are left out, so they stay available for a retry.
+              const uniqueKeyWrites = UniqueTransactionService.pickUniqueTransactionWrites(stub.getWrites());
+              if (Object.keys(uniqueKeyWrites).length > 0) {
+                stub.setWrites(uniqueKeyWrites);
+                stub.setDeletes({});
+                await stub.flushWrites();
+              }
             }
           }
         }
-      }
 
-      ctx?.logger?.logTimeline(
-        "End Transaction",
-        ctx.stub.getFunctionAndParameters()?.fcn ?? this.getName(),
-        [{ chaincodeResult: result }]
-      );
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    const failed = typeof result === "object" && result?.["Status"] === GalaChainResponseType.Error;
-    await ctx.otel.end(failed);
+        ctx?.logger?.logTimeline(
+          "End Transaction",
+          ctx.stub.getFunctionAndParameters()?.fcn ?? this.getName(),
+          [{ chaincodeResult: result }]
+        );
+      });
+    } catch (err) {
+      // Fabric does not catch errors thrown from afterTransaction, so finalize the
+      // SERVER span here as failed before rethrowing instead of leaving it unended.
+      failed = true;
+      throw err;
+    } finally {
+      await ctx.otel.end(failed);
+    }
   }
 
   @GalaTransaction({

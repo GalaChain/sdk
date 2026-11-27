@@ -37,6 +37,7 @@ import {
   transactionErrorMessageContains,
   transactionSuccess
 } from "@gala-chain/test";
+import { Span, SpanStatusCode } from "@opentelemetry/api";
 import { instanceToPlain, plainToInstance } from "class-transformer";
 import { Context } from "fabric-contract-api";
 import { inspect } from "util";
@@ -47,6 +48,7 @@ import TestGalaContract, {
   SuperheroDto,
   SuperheroQueryDto
 } from "../__test__/TestGalaContract";
+import { _resetTracingForTests } from "../tracing";
 import { GalaChainContext } from "../types";
 
 /*
@@ -116,6 +118,45 @@ describe("GalaContract transaction consistency", () => {
     contract.createContext = originalCreateContext;
     expect(await chaincode.invoke("TestGalaContract:Get", key1)).toEqual(transactionSuccess(value1));
     expect(await chaincode.invoke("TestGalaContract:Get", key2)).toEqual(transactionSuccess(value2));
+  });
+
+  it("should end the SERVER span as failed when afterTransaction throws before reaching its own end() call", async () => {
+    // Given
+    const previousEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+
+    let capturedSpan: Span | undefined;
+    contract.createContext = () => {
+      const ctx = contextWithoutCachedStub();
+      const originalStart = ctx.otel.start.bind(ctx.otel);
+      ctx.otel.start = (...args: Parameters<typeof originalStart>) => {
+        originalStart(...args);
+        capturedSpan = ctx.otel.current;
+      };
+      return ctx;
+    };
+
+    // When — flushWrites is missing on the unwrapped stub, so afterTransaction throws
+    // before it reaches its own ctx.otel.end() call at the end of the happy path.
+    const response = await chaincode
+      .invoke("TestGalaContract:Put", "test-key-save", "robot")
+      .catch((e: Error) => e.message ?? e);
+
+    // Then
+    expect(response).toEqual("ctx.stub.flushWrites is not a function");
+    expect(capturedSpan?.isRecording()).toBe(false);
+    expect((capturedSpan as unknown as { status?: { code?: SpanStatusCode } })?.status?.code).toBe(
+      SpanStatusCode.ERROR
+    );
+
+    contract.createContext = originalCreateContext;
+    await _resetTracingForTests();
+    if (previousEndpoint === undefined) {
+      delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    } else {
+      process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previousEndpoint;
+    }
   });
 
   it("should not save anything when afterTransaction is altered (no proper flushWrites called)", async () => {
