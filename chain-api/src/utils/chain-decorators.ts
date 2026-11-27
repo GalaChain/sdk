@@ -73,3 +73,35 @@ export function ChainKey(chainKeyConfig: ChainKeyConfig): PropertyDecorator {
     Reflect.defineMetadata("galachain:chainkey", fields, target);
   };
 }
+
+/**
+ * Returns the @ChainKey fields declared directly on an object's own class.
+ * Key building reads only the fields declared on the object's own class, so a
+ * subclass that declares no @ChainKey fields of its own but inherits them from
+ * a parent class would silently build a key from its index alone, collapsing
+ * every instance onto the same storage key. Reject that case with a clear error
+ * instead of returning an index-only key. A class that inherits from a parent
+ * without any @ChainKey fields (such as ChainObject or RangedChainObject) is
+ * allowed to declare no keys of its own.
+ *
+ * @param target the object's own class prototype
+ */
+export function getOwnChainKeys(target: object): ChainKeyMetadata[] {
+  const own: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
+
+  if (own.length === 0) {
+    let parent = Object.getPrototypeOf(target);
+    while (parent !== null && parent !== Object.prototype) {
+      if (Reflect.getOwnMetadata("galachain:chainkey", parent) !== undefined) {
+        const className = (target as { constructor?: { name?: string } }).constructor?.name ?? "class";
+        throw new ValidationFailedError(
+          `${className} declares no @ChainKey fields of its own but inherits them from a parent class; ` +
+            `declare all key fields on ${className} so its storage key stays distinct`
+        );
+      }
+      parent = Object.getPrototypeOf(parent);
+    }
+  }
+
+  return own;
+}

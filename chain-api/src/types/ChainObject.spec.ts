@@ -80,6 +80,34 @@ it("rejects a subclass that adds its own chain key on top of inherited keys", ()
   expect(declare).toThrow(/inherited from a parent class/);
 });
 
+it("rejects building a composite key for a subclass with no chain key of its own", () => {
+  // Given
+  class BaseKeyedClass extends ChainObject {
+    static INDEX_KEY = "base-keyed-no-sub";
+
+    @ChainKey({ position: 0 })
+    @IsString()
+    collection: string;
+
+    constructor(collection: string) {
+      super();
+      this.collection = collection;
+    }
+  }
+
+  class SubclassWithoutKey extends BaseKeyedClass {
+    static INDEX_KEY = "sub-no-key";
+  }
+
+  const obj = new SubclassWithoutKey("my-collection");
+
+  // When
+  const buildKey = () => obj.getCompositeKey();
+
+  // Then
+  expect(buildKey).toThrow(/inherits them from a parent class/);
+});
+
 it("should drop undeclared fields when deserializing a chain object", () => {
   // Given
   const stored = {

@@ -58,6 +58,33 @@ it("rejects a ranged subclass that adds its own chain key on top of inherited ke
   expect(declare).toThrow(/inherited from a parent class/);
 });
 
+it("rejects building a ranged key for a subclass with no chain key of its own", () => {
+  // Given
+  class BaseRangedKeyedClass extends RangedChainObject {
+    static INDEX_KEY = "base-ranged-keyed";
+
+    @ChainKey({ position: 0 })
+    collection: string;
+
+    constructor(collection: string) {
+      super();
+      this.collection = collection;
+    }
+  }
+
+  class SubRangedNoKeyClass extends BaseRangedKeyedClass {
+    static INDEX_KEY = "sub-ranged-no-key";
+  }
+
+  const obj = new SubRangedNoKeyClass("my-collection");
+
+  // When
+  const buildKey = () => obj.getRangedKey();
+
+  // Then
+  expect(buildKey).toThrow(/inherits them from a parent class/);
+});
+
 it("should drop undeclared fields when deserializing a ranged chain object", () => {
   // Given
   const stored = {

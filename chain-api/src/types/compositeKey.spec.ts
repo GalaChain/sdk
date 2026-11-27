@@ -97,4 +97,15 @@ describe("compositeKeyOmittingUnset", () => {
         "Omitted optional key fields must be a trailing suffix of the key."
     );
   });
+
+  it("should reject a subclass with no chain key of its own", () => {
+    // Given
+    class SubclassWithoutKey extends TestClassWithOptionalTail {
+      static INDEX_KEY = "sub-optional-no-key";
+    }
+    const instance = new SubclassWithoutKey("owner1", "X", "Y");
+
+    // When & Then
+    expect(() => instance.getCompositeKey()).toThrow(/inherits them from a parent class/);
+  });
 });

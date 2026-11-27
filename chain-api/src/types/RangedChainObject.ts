@@ -20,6 +20,7 @@ import {
   ChainKeyMetadata,
   ValidationFailedError,
   deserialize,
+  getOwnChainKeys,
   serialize,
   stripUnknownProperties
 } from "../utils";
@@ -79,7 +80,7 @@ export abstract class RangedChainObject {
     }
 
     const target = Object.getPrototypeOf(this);
-    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
+    const fields: ChainKeyMetadata[] = getOwnChainKeys(target);
 
     const plain = instanceToPlain(this);
     const keyParts = fields

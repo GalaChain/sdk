@@ -21,6 +21,7 @@ import {
   ChainKeyMetadata,
   ValidationFailedError,
   deserialize,
+  getOwnChainKeys,
   getValidationErrorMessages,
   joinValidationErrorMessages,
   serialize,
@@ -120,7 +121,7 @@ export abstract class ChainObject {
     }
 
     const target = Object.getPrototypeOf(this);
-    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
+    const fields: ChainKeyMetadata[] = getOwnChainKeys(target);
 
     const plain = instanceToPlain(this);
     const keyParts = fields
