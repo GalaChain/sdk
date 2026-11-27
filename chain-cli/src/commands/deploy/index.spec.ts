@@ -285,6 +285,8 @@ describe("Deploy Command", () => {
     process.env.DEPLOYMENT_DEADLINE_MS = "200";
     const dateNowSpy = jest.spyOn(Date, "now");
     dateNowSpy.mockReturnValueOnce(0); // start of image inspection
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: deadline for docker inspect + docker run
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: remaining time before docker run
     dateNowSpy.mockReturnValueOnce(150); // image inspection took 150ms
     const setTimeoutSpy = jest.spyOn(global, "setTimeout");
 

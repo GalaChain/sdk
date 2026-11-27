@@ -106,12 +106,8 @@ describe("image inspection timeout", () => {
     repoDigests = [`example@${consts.imageDigest}`];
   });
 
-  it("bounds both docker inspect and docker run with the given timeout", () => {
-    // When
-    getChaincodeImageInfo("example:1", 1234);
-
-    // Then
-    expect(capturedTimeouts).toEqual([1234, 1234]);
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it("bounds docker inspect and docker run even without an explicit timeout", () => {
@@ -121,5 +117,35 @@ describe("image inspection timeout", () => {
     // Then
     expect(capturedTimeouts).toHaveLength(2);
     expect(capturedTimeouts.every((timeout) => typeof timeout === "number" && timeout > 0)).toBe(true);
+  });
+
+  it("gives docker run only the time remaining after docker inspect, not the full timeout again", () => {
+    // Given
+    const start = 1_000_000;
+    const dockerInspectDurationMs = 700;
+    const now = jest
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(start) // deadline computation
+      .mockReturnValueOnce(start + dockerInspectDurationMs); // remaining time computation
+
+    // When
+    getChaincodeImageInfo("example:1", 1234);
+
+    // Then
+    expect(now).toHaveBeenCalledTimes(2);
+    expect(capturedTimeouts).toEqual([1234, 1234 - dockerInspectDurationMs]);
+  });
+
+  it("fails without calling docker run when docker inspect already used up the deadline", () => {
+    // Given
+    const start = 1_000_000;
+    jest
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(start) // deadline computation
+      .mockReturnValueOnce(start + 1234); // remaining time computation: deadline already passed
+
+    // When & Then
+    expect(() => getChaincodeImageInfo("example:1", 1234)).toThrow(/deployment deadline was already reached/);
+    expect(capturedTimeouts).toEqual([1234]);
   });
 });

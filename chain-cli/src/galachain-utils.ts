@@ -275,6 +275,8 @@ export function getChaincodeImageInfo(
   imageArchitecture: string;
   imageDigest: string;
 } {
+  const deadline = Date.now() + timeoutMs;
+
   // Using execFileSync with argument array to prevent command injection
   const inspectCommandDesc = `docker inspect <imageTag>`;
   let dockerJson;
@@ -300,11 +302,19 @@ export function getChaincodeImageInfo(
   const getContractNamesCommandDesc = `docker run --rm <imageTag> lib/src/cli.js get-contract-names`;
   let response = "<command-not-executed-yet>";
 
+  const remainingTimeoutMs = deadline - Date.now();
+  if (remainingTimeoutMs <= 0) {
+    throw new Error(
+      `There was an error while executing the following command:\n\n  ${getContractNamesCommandDesc}\n\n` +
+        `Error: the deployment deadline was already reached after 'docker inspect' completed.`
+    );
+  }
+
   try {
     const rawOutput = execFileSync(
       "docker",
       ["run", "--rm", imageTag, "lib/src/cli.js", "get-contract-names"],
-      timeoutMs
+      remainingTimeoutMs
     );
     // Get the last non-empty line (equivalent to `tail -n 1`)
     const lines = rawOutput.split("\n").filter((line) => line.trim() !== "");
