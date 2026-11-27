@@ -303,10 +303,10 @@ export class PublicKeyService {
    * references (token class authorities, multisig rosters, and similar) are out
    * of scope here and will be handled if they turn out to matter.
    *
-   * The checks are bounded. The balance and granted-to queries use the alias as
-   * the leading chain key and stop at the first match. Allowances granted by the
-   * alias cannot use a leading chain key (grantedBy is not the first key), so
-   * that query walks the allowance index and stops at the first match.
+   * The checks are bounded: the balance query and the allowance query both use
+   * the alias as the leading chain key and stop at the first match. Only
+   * allowances granted to the alias are checked; allowances granted by the
+   * alias are not indexed by grantor and are left out of this check.
    */
   private static async ensureAddressHoldsNoOrphanableState(
     ctx: GalaChainContext,
