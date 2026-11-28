@@ -42,6 +42,15 @@ const setupTest = (initialState: Record<string, string> = {}, stubArgs: string[]
   return { internalStub, gcStub };
 };
 
+const mockEmptyPaginatedQuery = (internalStub: TestChaincodeStub) => {
+  const emptyRows = (async function* () {
+    // no rows
+  })();
+  internalStub.getStateByPartialCompositeKeyWithPagination = jest.fn(
+    () => emptyRows
+  ) as unknown as typeof internalStub.getStateByPartialCompositeKeyWithPagination;
+};
+
 describe("updates/flush", () => {
   it("should call putState on flushWrites only", async () => {
     // Given
@@ -181,6 +190,58 @@ describe("updates/flush", () => {
 
     // Then
     expect(flushOp).rejects.toThrow("Cannot flush writes in read-only mode");
+  });
+
+  it("should refuse to flush writes after a paginated query", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    mockEmptyPaginatedQuery(internalStub);
+    gcStub.getStateByPartialCompositeKeyWithPagination("GCTI", [], 1);
+    await gcStub.putState("name", Buffer.from("Willy Wonka"));
+
+    // When
+    const flushOp = gcStub.flushWrites();
+
+    // Then
+    await expect(flushOp).rejects.toThrow(NotImplementedError);
+    expect(internalStub.putState).not.toBeCalled();
+  });
+
+  it("should allow a flush without writes after a paginated query", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    mockEmptyPaginatedQuery(internalStub);
+    gcStub.getStateByPartialCompositeKeyWithPagination("GCTI", [], 1);
+
+    // When & Then
+    await expect(gcStub.flushWrites()).resolves.toBeUndefined();
+  });
+
+  it("should start the next transaction clean after a flush on a reused stub", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    mockEmptyPaginatedQuery(internalStub);
+    gcStub.getStateByPartialCompositeKeyWithPagination("GCTI", [], 1);
+    await gcStub.flushWrites();
+    await gcStub.putState("name", Buffer.from("Willy Wonka"));
+
+    // When
+    await gcStub.flushWrites();
+
+    // Then
+    expect(internalStub.putState).toBeCalledWith("name", Buffer.from("Willy Wonka"));
+  });
+
+  it("should not count writes flushed by an earlier call after a paginated query", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    mockEmptyPaginatedQuery(internalStub);
+    await gcStub.putState("name", Buffer.from("Willy Wonka"));
+    await gcStub.flushWrites();
+    gcStub.getStateByPartialCompositeKeyWithPagination("GCTI", [], 1);
+
+    // When & Then
+    await expect(gcStub.flushWrites()).resolves.toBeUndefined();
   });
 
   it("should suffix txId with index", async () => {

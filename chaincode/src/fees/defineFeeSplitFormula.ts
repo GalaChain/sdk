@@ -17,7 +17,7 @@ import { plainToClass as plainToInstance } from "class-transformer";
 
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
-import { getObjectsByPartialCompositeKeyWithPagination, putChainObject } from "../utils";
+import { putChainObject } from "../utils";
 
 export async function defineFeeSplitFormula(
   ctx: GalaChainContext,
@@ -55,16 +55,16 @@ export async function defineFeeSplitFormula(
 
   await putChainObject(ctx, splitFormula);
 
-  const matchingDefinitions = await getObjectsByPartialCompositeKeyWithPagination(
-    ctx,
-    FeeCodeDefinition.INDEX_KEY,
-    [feeCode],
-    FeeCodeDefinition,
-    undefined,
-    1
-  );
+  // Fabric rejects writes in a transaction that ran a paginated query, so check for
+  // a definition with a plain range read and stop at the first match.
+  const definitions = ctx.stub.getCachedStateByPartialCompositeKey(FeeCodeDefinition.INDEX_KEY, [feeCode]);
+  let hasDefinition = false;
+  for await (const definition of definitions) {
+    hasDefinition = definition !== undefined;
+    break;
+  }
 
-  if (matchingDefinitions.results.length === 0) {
+  if (!hasDefinition) {
     const warning =
       `No FeeCodeDefinition exists yet for feeCode ${feeCode}. This split formula will only apply ` +
       `when a fee is charged with exactly this feeCode; a fee without a matching formula burns in full.`;

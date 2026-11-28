@@ -123,6 +123,13 @@ class StubCache {
   // counted separately and added to it in getReadRowCount.
   private iteratorRowsRead = 0;
 
+  // Fabric refuses any write in a transaction that ran a paginated query. Track it so a
+  // flush fails with a clear error here, and unit tests see the same rule as a peer.
+  private paginatedQueryRun = false;
+
+  // True when a write or delete was staged since the last flush.
+  private stagedSinceFlush = false;
+
   private deletes: Record<string, true> = Object.create(null);
 
   private invokeChaincodeCalls: Record<string, string[]> = Object.create(null);
@@ -221,6 +228,7 @@ class StubCache {
     bookmark?: string
   ): ReturnType<ChaincodeStub["getStateByPartialCompositeKeyWithPagination"]> {
     // No span here: iterator creation only. See state.getObjectsByPartialCompositeKeyWithPagination.
+    this.paginatedQueryRun = true;
     return countAsyncIteratorRows(
       this.stub.getStateByPartialCompositeKeyWithPagination(objectType, attributes, pageSize, bookmark),
       () => this.iteratorRowsRead++
@@ -296,6 +304,7 @@ class StubCache {
     // Store an independent copy so a caller reusing or mutating the passed buffer
     // after this call cannot change the staged payload.
     this.writes[key] = copyBytes(value);
+    this.stagedSinceFlush = true;
 
     if (key in this.deletes) {
       delete this.deletes[key];
@@ -311,6 +320,7 @@ class StubCache {
   deleteState(key: string): Promise<void> {
     // Cache-only — no span (would always be ~0ms). Real I/O is timed in flushWrites.
     this.deletes[key] = true;
+    this.stagedSinceFlush = true;
 
     if (key in this.writes) {
       delete this.writes[key];
@@ -460,6 +470,19 @@ class StubCache {
           throw new NotImplementedError("Cannot flush writes in read-only mode");
         }
 
+        // The flags cover one transaction. A stub reused across calls, as in unit test
+        // fixtures, starts the next call clean, the way a peer gives each its own stub.
+        const paginatedQueryRun = this.paginatedQueryRun;
+        const stagedSinceFlush = this.stagedSinceFlush;
+        this.paginatedQueryRun = false;
+        this.stagedSinceFlush = false;
+        if (paginatedQueryRun && stagedSinceFlush) {
+          throw new NotImplementedError(
+            "Cannot write state in a transaction that ran a paginated query. " +
+              "Use a non-paginated range read in methods that write."
+          );
+        }
+
         const deleteOps = deleteKeys.map((key) =>
           withSpan(
             "stub.deleteState.flush",
@@ -532,10 +555,12 @@ class StubCache {
     // Import independent copies so the source (for example a parent journal seeding a
     // sandbox) and this cache never share buffers across the boundary.
     this.writes = copyBytesMap(writes);
+    this.stagedSinceFlush = true;
   }
 
   setDeletes(deletes: Record<string, true>): void {
     this.deletes = Object.assign(Object.create(null), deletes);
+    this.stagedSinceFlush = true;
   }
 }
 
