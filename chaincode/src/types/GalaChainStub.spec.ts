@@ -22,7 +22,8 @@ import {
   ForwardedInvokeChaincodeError,
   NestedInvokeChaincodeError,
   SimulatedInvokeChaincodeError,
-  createGalaChainStub
+  createGalaChainStub,
+  invocationTarget
 } from "./GalaChainStub";
 
 const setupTest = (initialState: Record<string, string> = {}, stubArgs: string[] = []) => {
@@ -900,6 +901,40 @@ describe("invokeChaincode", () => {
     expect(second).toEqual(new DuplicateInvokeChaincodeError("chaincode-1", args, "channel-B"));
     expect(internalStub.invokeChaincode).toHaveBeenCalledTimes(1);
     expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1/channel-B", args, "");
+  });
+
+  it.each([
+    ["a version suffix", "chaincode-1:v2", ""],
+    ["an empty channel suffix", "chaincode-1/", ""],
+    ["a version and the current channel", "chaincode-1:v2", "channel-A"],
+    ["a version and an empty channel suffix", "chaincode-1:v2/", ""]
+  ])("should treat a chaincode name with %s as the same target", async (_case, name, channel) => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    const args = ["Contract:Method", "{}"];
+    internalStub.getChannelID = jest.fn(() => "channel-A");
+
+    // When
+    const first = await gcStub.invokeChaincode("chaincode-1", args, "channel-A");
+    const second = await gcStub.invokeChaincode(name, args, channel).catch((e) => e);
+
+    // Then
+    expect(first).toEqual(successInvoke);
+    expect(second).toEqual(new DuplicateInvokeChaincodeError("chaincode-1", args, "channel-A"));
+    expect(internalStub.invokeChaincode).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["chaincode-1", "", { name: "chaincode-1", channel: "channel-A" }],
+    ["chaincode-1:v2", "", { name: "chaincode-1", channel: "channel-A" }],
+    ["chaincode-1/", "", { name: "chaincode-1", channel: "channel-A" }],
+    ["chaincode-1/channel-B", "", { name: "chaincode-1", channel: "channel-B" }],
+    ["chaincode-1:v2/channel-B", "", { name: "chaincode-1", channel: "channel-B" }],
+    ["chaincode-1:v2", "channel-B", { name: "chaincode-1", channel: "channel-B" }],
+    ["chaincode-1/x", "channel-B", { name: "chaincode-1", channel: "x/channel-B" }]
+  ])("should resolve %s on channel '%s' as Fabric does", (name, channel, expected) => {
+    // When & Then
+    expect(invocationTarget(name, channel, "channel-A")).toEqual(expected);
   });
 
   it.each([null, undefined])("should treat channel %s as the current channel", async (channel) => {

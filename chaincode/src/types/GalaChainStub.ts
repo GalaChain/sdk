@@ -105,6 +105,27 @@ function countHistoryRows<T extends Promise<{ next: () => Promise<{ done?: boole
  * This class implements all methods from ChaincodeStub that changes the state to forbid actually
  * changing the state without flushing. Leaving some methods not supported is intentional.
  */
+/**
+ * The chaincode and channel Fabric invokes for invokeChaincode(chaincodeName, args, channel).
+ * The shim appends "/channel" to the name when a channel is given. The peer then takes
+ * everything after the first "/" as the channel, drops a ":version" suffix from the name,
+ * and uses the current channel when the channel is empty. "D", "D:v2", "D/" and
+ * "D/<current channel>" are therefore all the same target.
+ */
+export function invocationTarget(
+  chaincodeName: string,
+  channel: string | null | undefined,
+  currentChannel: string
+): { name: string; channel: string } {
+  const full = channel ? `${chaincodeName}/${channel}` : chaincodeName;
+  const channelSeparator = full.indexOf("/");
+  const nameAndVersion = channelSeparator >= 0 ? full.slice(0, channelSeparator) : full;
+  const targetChannel = channelSeparator >= 0 ? full.slice(channelSeparator + 1) : "";
+  const versionSeparator = nameAndVersion.indexOf(":");
+  const name = versionSeparator >= 0 ? nameAndVersion.slice(0, versionSeparator) : nameAndVersion;
+  return { name, channel: targetChannel || currentChannel };
+}
+
 class StubCache {
   // These key-indexed maps use a null prototype so that raw state keys such as
   // `constructor`, `toString` or `__proto__` are stored and looked up as ordinary
@@ -351,12 +372,11 @@ class StubCache {
         "fabric.invoke.method": args?.[0] ?? ""
       },
       async () => {
-        // Fabric also accepts "name/channel" as the chaincode name with an empty channel,
-        // and treats an empty channel as the current one. Normalize both before the check.
-        const separator = chaincodeName.indexOf("/");
-        const nameChannel = !channel && separator >= 0 ? chaincodeName.slice(separator + 1) : "";
-        const targetName = nameChannel ? chaincodeName.slice(0, separator) : chaincodeName;
-        const effectiveChannel = channel || nameChannel || this.stub.getChannelID();
+        const { name: targetName, channel: effectiveChannel } = invocationTarget(
+          chaincodeName,
+          channel,
+          this.stub.getChannelID()
+        );
         const key = `${effectiveChannel}/${targetName}`;
         this.ensureInvocationCanCallOut(targetName, args, effectiveChannel);
 
