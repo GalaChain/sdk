@@ -239,6 +239,11 @@ it("allows $ only as the first character of a string key part", () => {
   expect(ChainObject.getPartsFromStringKey("a$b_c")).toEqual(["a", "b_c"]);
   expect(() => ChainObject.getStringKeyFromParts(["aaa$", "bb"])).toThrow(/first character/);
   expect(() => ChainObject.getStringKeyFromParts(["aa$a", "bb"])).toThrow(/first character/);
+  expect(() => ChainObject.getStringKeyFromParts(["$a$$b", "$c"])).toThrow(/index 0 contains \$ after/);
+  expect(() => ChainObject.getStringKeyFromParts(["$a", "$b$$c"])).toThrow(/index 1 contains \$ after/);
+  expect(() => ChainObject.getStringKeyFromParts(["$$a"])).toThrow(/first character/);
+  expect(ChainObject.getStringKeyFromParts(["a", "$", "b"])).toEqual("a$$$b");
+  expect(ChainObject.getPartsFromStringKey("a$$$b")).toEqual(["a", "$", "b"]);
   expect(() => ChainObject.getStringKeyFromParts(["a\u0000b"])).toThrow(/NUL/);
 });
 

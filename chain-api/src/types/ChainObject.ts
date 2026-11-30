@@ -192,9 +192,15 @@ export abstract class ChainObject {
     return text;
   }
 
+  /** True when a string key part has "$" anywhere after its first character. */
+  public static hasSplitCharAfterFirst(text: string): boolean {
+    return text.indexOf(ChainObject.ID_SPLIT_CHAR, 1) !== -1;
+  }
+
   public static getStringKeyFromParts(parts: string[]): string {
     // "$" may be the first character of a part. "aaa" + "$bb" is "aaa$$bb".
-    // A "$" later in the part is rejected, so "aaa$" + "bb" cannot produce the same string.
+    // Any later "$" in the part is rejected, including in a part that starts with "$", so
+    // "aaa$" + "bb" and "$a$$b" + "$c" cannot produce the same string as other parts.
     // An empty part is rejected, so "aaa" + "" + "bb" cannot produce "aaa$$bb" either.
     const texts = parts.map((part, index) => {
       const text = part === null || part === undefined ? "" : String(part);
@@ -204,7 +210,7 @@ export abstract class ChainObject {
       if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
         throw new InvalidCompositeKeyError(`string key part at index ${index} contains a NUL character`);
       }
-      if (text.indexOf(ChainObject.ID_SPLIT_CHAR) > 0) {
+      if (ChainObject.hasSplitCharAfterFirst(text)) {
         throw new InvalidCompositeKeyError(
           `string key part at index ${index} contains $ after its first character`
         );

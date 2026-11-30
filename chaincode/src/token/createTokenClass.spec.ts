@@ -364,7 +364,8 @@ it("should allow zero and Infinity NFT supply and capacity bounds", async () => 
 
 it.each([
   ["at the start of", "$Currency", "Success"],
-  ["inside", "Curr$ency", "Error"]
+  ["inside", "Curr$ency", "Error"],
+  ["at the start of and inside", "$Curr$ency", "Error"]
 ])("should handle $ %s a token class key field", async (_where, category, outcome) => {
   // Given
   const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)

@@ -89,7 +89,7 @@ export async function createTokenClass(
 
   // String keys of a token class allow "$" only as the first character of a key field.
   for (const field of ["collection", "category", "type", "additionalKey"] as const) {
-    if ((params.tokenClass[field] ?? "").indexOf(ChainObject.ID_SPLIT_CHAR) > 0) {
+    if (ChainObject.hasSplitCharAfterFirst(params.tokenClass[field] ?? "")) {
       throw new ValidationFailedError(
         `Token class ${field} may contain ${ChainObject.ID_SPLIT_CHAR} only as its first character`
       );
