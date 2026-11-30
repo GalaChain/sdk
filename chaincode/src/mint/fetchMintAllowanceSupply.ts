@@ -16,6 +16,7 @@ import {
   ChainObject,
   ConflictError,
   FetchTokenSupplyResponse,
+  ForbiddenError,
   RangedChainObject,
   TokenClass,
   TokenClassKeyProperties,
@@ -26,12 +27,17 @@ import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types/GalaChainContext";
 import {
+  TOTAL_RESULTS_LIMIT,
   getObjectByKey,
   inverseKeyLength,
   inverseTime,
   lookbackTimeOffset,
   supplyLookbackWindowMs
 } from "../utils";
+
+function classKeyString(tokenClass: TokenClass): string {
+  return [tokenClass.collection, tokenClass.category, tokenClass.type, tokenClass.additionalKey].join("|");
+}
 
 export async function fetchMintAllowanceSupply(
   ctx: GalaChainContext,
@@ -70,6 +76,7 @@ export async function fetchMintAllowanceSupply(
 
   const previousRequests: TokenMintAllowanceRequest[] = [];
   let newestCreated: number | undefined;
+  let oldestCreated: number | undefined;
 
   try {
     for await (const kv of iterator) {
@@ -77,13 +84,29 @@ export async function fetchMintAllowanceSupply(
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenMintAllowanceRequest, stringResult);
 
-        // Start at the newest grant. Keep grants within five seconds of it.
-        // Anything older is already inside the oldest baseline in this window.
-        if (newestCreated === undefined) {
+        // Bound the total work, and fail rather than return a supply built from part of the history.
+        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
+          throw new ForbiddenError(
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint allowance supply. ` +
+              `The known mint allowances baseline is not keeping the history bounded for this token class.`,
+            { tokenClass: classKeyString(tokenClass) }
+          );
+        }
+
+        // Keep every grant within five seconds of the newest one. A grant's baseline counts only
+        // grants created at least its read offset earlier, and grants have used offsets up to
+        // lookbackTimeOffset, so also keep any older grant created after the oldest kept grant's
+        // baseline cutoff. Stop at the first grant that baseline already counts. Keeping more than
+        // needed only moves the baseline to an older kept grant, so nothing is counted twice.
+        if (newestCreated === undefined || oldestCreated === undefined) {
           newestCreated = entry.created;
-        } else if (newestCreated - entry.created > supplyLookbackWindowMs) {
+        } else if (
+          newestCreated - entry.created > supplyLookbackWindowMs &&
+          oldestCreated - entry.created >= lookbackTimeOffset
+        ) {
           break;
         }
+        oldestCreated = entry.created;
 
         // Inverted time keys read most recent first; append while scanning and reverse once below
         // so the array ends up oldest first, keeping collection linear instead of shifting on each insert.
@@ -91,6 +114,9 @@ export async function fetchMintAllowanceSupply(
       }
     }
   } catch (e) {
+    if (e instanceof ForbiddenError) {
+      throw e;
+    }
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
@@ -102,10 +128,7 @@ export async function fetchMintAllowanceSupply(
   // putMintAllowanceRequestsOnChain). Use that shared baseline once and add each grant's
   // quantity once below. If grants that share the oldest created time record different
   // baselines the stored data is inconsistent, so fail naming the class rather than guessing
-  // which baseline to trust.
-  const oldestCreated: number | undefined =
-    previousRequests.length > 0 ? previousRequests[0].created : undefined;
-
+  // which baseline to trust. The scan above leaves oldestCreated at the oldest kept grant.
   const tiedGrants = previousRequests.filter((entry) => entry.created === oldestCreated);
 
   let startingKnownMintAllowancesCount: BigNumber = new BigNumber("0");
@@ -118,12 +141,7 @@ export async function fetchMintAllowanceSupply(
     );
 
     if (differingBaseline) {
-      const tokenClassKey = [
-        tokenClass.collection,
-        tokenClass.category,
-        tokenClass.type,
-        tokenClass.additionalKey
-      ].join("|");
+      const tokenClassKey = classKeyString(tokenClass);
 
       throw new ConflictError(
         `Mint allowance grants sharing the oldest created time recorded different baselines ` +
@@ -141,6 +159,52 @@ export async function fetchMintAllowanceSupply(
   }
 
   return updatedKnownMintAllowancesCount;
+}
+
+/**
+ * Keeps mint allowance grants for one token class in the order of their created times. A grant
+ * reads the newest grant of its class across the whole key range, including times after its own,
+ * and is refused when that grant is newer. Fabric checks the range again at commit, so a grant
+ * endorsed before a newer grant committed fails with a phantom read conflict instead of committing
+ * behind it. A grant's baseline therefore counts every grant created before its baseline cutoff.
+ */
+export async function ensureLatestMintAllowanceGrant(ctx: GalaChainContext, tokenClass: TokenClass) {
+  const keyLen = inverseKeyLength;
+  const classKeyParts = [
+    TokenMintAllowanceRequest.INDEX_KEY,
+    tokenClass.collection,
+    tokenClass.category,
+    tokenClass.type,
+    tokenClass.additionalKey
+  ];
+  const startKey = ChainObject.joinKeyParts([
+    ...classKeyParts,
+    "".padStart(keyLen, "0"),
+    "".padStart(keyLen, "0")
+  ]);
+  const endKey = ChainObject.joinKeyParts([
+    ...classKeyParts,
+    "".padStart(keyLen, "z"),
+    "".padStart(keyLen, "z")
+  ]);
+
+  for await (const kv of ctx.stub.getStateByRange(startKey, endKey)) {
+    if (!kv.value) {
+      continue;
+    }
+    const newest = RangedChainObject.deserialize(
+      TokenMintAllowanceRequest,
+      Buffer.from(kv.value).toString("utf8")
+    );
+    if (newest.created > ctx.txUnixTime) {
+      throw new ConflictError(
+        `A mint allowance grant for token class ${classKeyString(tokenClass)} was created at ` +
+          `${newest.created}, after this transaction's time ${ctx.txUnixTime}. Submit the grant again.`,
+        { newestCreated: newest.created, txUnixTime: ctx.txUnixTime }
+      );
+    }
+    return;
+  }
 }
 
 export async function fetchMintAllowanceSupplyForToken(ctx: GalaChainContext, data: TokenClassKeyProperties) {

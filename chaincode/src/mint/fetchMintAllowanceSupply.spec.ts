@@ -25,8 +25,8 @@ import BigNumber from "bignumber.js";
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
-import { inverseEpoch, inverseTime, supplyLookbackWindowMs } from "../utils";
-import { fetchMintAllowanceSupply } from "./fetchMintAllowanceSupply";
+import { inverseEpoch, inverseTime, lookbackTimeOffset, supplyLookbackWindowMs } from "../utils";
+import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "./fetchMintAllowanceSupply";
 
 describe("fetchMintAllowanceSupply", () => {
   async function allowanceRequest(
@@ -103,37 +103,50 @@ describe("fetchMintAllowanceSupply", () => {
     expect(supply.isEqualTo("101")).toBe(true);
   });
 
-  it("adds grants inside five seconds and drops the grant beyond them", async () => {
+  it("keeps grants after the oldest kept grant's baseline cutoff and stops at the first it counts", async () => {
+    // Given
     const tokenClass = currency.tokenClass();
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
     const { ctx } = testFixture;
-    const beyondWindow = await allowanceRequest(ctx, tokenClass, {
-      id: "beyond-window",
-      ageMs: 1 + supplyLookbackWindowMs + 1,
+    const edgeAge = 1 + supplyLookbackWindowMs;
+    const insideCutoffAge = edgeAge + lookbackTimeOffset - 1;
+    const counted = await allowanceRequest(ctx, tokenClass, {
+      id: "counted",
+      ageMs: insideCutoffAge + lookbackTimeOffset,
       grantedTo: users.admin.identityKey,
       baseline: "0",
       quantity: "100"
     });
+    // Beyond five seconds of the newest grant, but created after the edge grant's baseline
+    // cutoff, so no kept baseline counts it. It becomes the oldest kept grant.
+    const insideCutoff = await allowanceRequest(ctx, tokenClass, {
+      id: "inside-cutoff",
+      ageMs: insideCutoffAge,
+      grantedTo: users.testUser1.identityKey,
+      baseline: "100",
+      quantity: "20"
+    });
     const edgeOfWindow = await allowanceRequest(ctx, tokenClass, {
       id: "edge-of-window",
-      ageMs: 1 + supplyLookbackWindowMs,
+      ageMs: edgeAge,
       grantedTo: users.testUser1.identityKey,
-      baseline: "0",
+      baseline: "100",
       quantity: "7"
     });
     const newer = await allowanceRequest(ctx, tokenClass, {
       id: "newer",
       ageMs: 1,
       grantedTo: users.testUser2.identityKey,
-      baseline: "0",
+      baseline: "127",
       quantity: "3"
     });
+    testFixture.savedRangeState([counted, insideCutoff, edgeOfWindow, newer]);
 
-    testFixture.savedRangeState([beyondWindow, edgeOfWindow, newer]);
-
+    // When
     const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
 
-    expect(supply.isEqualTo("10")).toBe(true);
+    // Then
+    expect(supply.toString()).toBe("130");
   });
 
   it("uses the shared baseline once and adds each tied grant quantity once", async () => {
@@ -257,5 +270,62 @@ describe("fetchMintAllowanceSupply", () => {
 
     // Then
     expect(supply.isEqualTo("10")).toBe(true);
+  });
+
+  describe("ensureLatestMintAllowanceGrant", () => {
+    it("refuses a grant created before the newest grant of its class", async () => {
+      // Given
+      const tokenClass = currency.tokenClass();
+      const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+      const { ctx } = testFixture;
+      // A grant with a later time committed first, for example from a client with a faster clock.
+      const later = await allowanceRequest(ctx, tokenClass, {
+        id: "later",
+        ageMs: -10_000,
+        grantedTo: users.testUser1.identityKey,
+        baseline: "0",
+        quantity: "5"
+      });
+      testFixture.savedRangeState([later]);
+
+      // When & Then
+      await expect(ensureLatestMintAllowanceGrant(ctx, tokenClass)).rejects.toThrow(
+        `was created at ${ctx.txUnixTime + 10_000}, after this transaction's time ${ctx.txUnixTime}`
+      );
+    });
+
+    it("allows a grant at the same time as, or after, the newest grant", async () => {
+      // Given
+      const tokenClass = currency.tokenClass();
+      const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+      const { ctx } = testFixture;
+      const sameTime = await allowanceRequest(ctx, tokenClass, {
+        id: "same-time",
+        ageMs: 0,
+        grantedTo: users.testUser1.identityKey,
+        baseline: "0",
+        quantity: "5"
+      });
+      const older = await allowanceRequest(ctx, tokenClass, {
+        id: "older",
+        ageMs: 60_000,
+        grantedTo: users.testUser2.identityKey,
+        baseline: "0",
+        quantity: "5"
+      });
+      testFixture.savedRangeState([older, sameTime]);
+
+      // When & Then
+      await expect(ensureLatestMintAllowanceGrant(ctx, tokenClass)).resolves.toBeUndefined();
+    });
+
+    it("allows the first grant of a class", async () => {
+      // Given
+      const tokenClass = currency.tokenClass();
+      const { ctx } = fixture(GalaChainTokenContract).savedState(tokenClass);
+
+      // When & Then
+      await expect(ensureLatestMintAllowanceGrant(ctx, tokenClass)).resolves.toBeUndefined();
+    });
   });
 });

@@ -36,7 +36,7 @@ import { instanceToPlain } from "class-transformer";
 
 import { fetchBalances } from "../balances";
 import { fetchKnownBurnCount } from "../burns/fetchBurns";
-import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
 import { readMintSupply } from "../mint/fetchMintSupply";
 import { resolveUserAlias } from "../services";
 import { fetchTokenInstance } from "../token";
@@ -615,6 +615,7 @@ export async function grantAllowance(
     // we expect MVCC conflicts in this case when multiple legacy grant mint allowance requests happen in the same block
     // only one will win, and be correct, subsequent requests in the same block would miss the others and potentially oversupply the token
     // using the legacy grantAllowance for mints and patching in an accurate supply counter can't work, supporting this method has the above tradeoff
+    await ensureLatestMintAllowanceGrant(ctx, tokenClass);
     const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 1);
     const knownBurnsCount = await fetchKnownBurnCount(ctx, tokenClass);
 
