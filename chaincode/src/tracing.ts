@@ -564,11 +564,22 @@ async function readBodyPreview(response: Response, maxLen = 300): Promise<string
   return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact;
 }
 
+// The check swaps the global diagnostic logger while it runs, so overlapping checks would
+// restore each other's capture logger. Calls are queued so each one runs alone.
+let verificationQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Verifies the OTLP endpoint is reachable and that a probe span can be exported.
  * Intended for chaincode startup and local `otel:verify` runs. Never throws.
+ * Overlapping calls run one after another.
  */
-export async function verifyOtelConnection(): Promise<boolean> {
+export function verifyOtelConnection(): Promise<boolean> {
+  const run = verificationQueue.then(runOtelConnectionCheck);
+  verificationQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function runOtelConnectionCheck(): Promise<boolean> {
   initTracing();
 
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;

@@ -174,6 +174,53 @@ describe("tracing", () => {
     expect(seen).toContain("after probe");
   });
 
+  it("should restore the diagnostic logger after overlapping startup probes", async () => {
+    // Given
+    const seen: string[] = [];
+    diag.setLogger(
+      {
+        error: (message) => {
+          seen.push(String(message));
+        },
+        warn: () => undefined,
+        info: () => undefined,
+        debug: () => undefined,
+        verbose: () => undefined
+      },
+      { logLevel: DiagLogLevel.ERROR, suppressOverrideMessage: true }
+    );
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    // Hold the second probe's HTTP check until the first probe has installed its capture
+    // logger, so without serialization the second probe would save that logger and restore it.
+    let releaseSecondProbe: () => void = () => undefined;
+    const secondProbeReleased = new Promise<void>((resolve) => (releaseSecondProbe = resolve));
+    const realSetLogger = diag.setLogger.bind(diag);
+    const setLoggerSpy = jest.spyOn(diag, "setLogger").mockImplementation((logger, options) => {
+      const result = realSetLogger(logger, options);
+      releaseSecondProbe();
+      return result;
+    });
+    let fetchCalls = 0;
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      fetchCalls += 1;
+      if (fetchCalls === 2) {
+        await secondProbeReleased;
+      }
+      return new Response("", { status: 200 });
+    });
+    await _resetTracingForTests();
+
+    // When
+    await Promise.all([verifyOtelConnection(), verifyOtelConnection()]);
+    fetchSpy.mockRestore();
+    setLoggerSpy.mockRestore();
+    diag.error("after probes");
+
+    // Then
+    expect(seen).toContain("after probes");
+  });
+
   it("should not log endpoint credentials or token characters during the startup check", async () => {
     // Given — endpoint carries userinfo and a query secret, header carries a Bearer token
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT =
