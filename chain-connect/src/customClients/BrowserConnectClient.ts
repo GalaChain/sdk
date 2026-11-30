@@ -217,7 +217,7 @@ export class BrowserConnectClient extends WebSigner {
           multisig?: string[];
         };
       } else if (signingType === SigningType.PERSONAL_SIGN) {
-        const body = omitTypedData(message);
+        const body = this.withSigningDomainName(omitTypedData(message));
         const personalMessage = signatures.personalSignMessage(body);
         const prefix = this.calculatePersonalSignPrefix(body);
         const signature = await signer.signMessage(personalMessage);

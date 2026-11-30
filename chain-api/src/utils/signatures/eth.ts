@@ -300,7 +300,7 @@ function parsePrefixChainId(prefix: string): number | string | "delete" {
 // visible on the DTO. Verification only succeeds when the signature matches that
 // effective domain; the prefix cannot authorize a different signer. The chain id is the
 // wallet's Ethereum network, not an authenticated policy value — the deployment is bound
-// by the domain name instead (see `assertEip712DomainName`). Reconstruction works on a
+// by the domain name instead (see `assertSigningDomainName`). Reconstruction works on a
 // copy of the DTO, so the caller's DTO keeps reporting its original domain.
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
   if (s.length > MAX_SIGNATURE_LENGTH) {

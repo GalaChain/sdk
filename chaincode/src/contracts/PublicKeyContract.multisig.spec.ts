@@ -14,6 +14,7 @@
  */
 import {
   AddSignerDto,
+  DEV_SIGNING_DOMAIN,
   GetMyProfileDto,
   RegisterUserDto,
   RemoveSignerDto,
@@ -330,6 +331,7 @@ describe("PublicKeyContract Multisignature", () => {
 
       // missing operation (requires manual addition of signatures)
       const dto1 = new GetMyProfileDto().expiresInMs(60_000).withSigner(alias);
+      dto1.domainName = DEV_SIGNING_DOMAIN;
       dto1.multisig = [
         signatures.getSignature(dto1, signatures.normalizePrivateKey(keys1.privateKey)),
         signatures.getSignature(dto1, signatures.normalizePrivateKey(keys2.privateKey))

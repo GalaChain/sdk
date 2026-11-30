@@ -44,10 +44,12 @@ import {
   ValidationFailedError,
   deserialize,
   getValidationErrorMessages,
+  hasApproval,
   joinValidationErrorMessages,
   randomUniqueKey,
   serialize,
-  signatures
+  signatures,
+  signingDomainNameToStamp
 } from "../utils";
 import {
   BigNumberIsNotNegative,
@@ -160,6 +162,23 @@ export function createValidSubmitDTO<T extends SubmitCallDTO>(
 // instead of an arbitrarily large or deeply nested object.
 const MAX_TYPED_DATA_DEPTH = 10;
 const MAX_TYPED_DATA_NODES = 2000;
+
+/**
+ * Adds the signing domain for GC_NETWORK before anything signs the DTO. A DTO that already
+ * carries a signature or a public key proof is left unchanged, so every signer signs the
+ * same payload. Typed-data DTOs carry the name in domain.name instead.
+ */
+function stampSigningDomain(dto: ChainCallDTO): void {
+  const isTypedData =
+    dto.domain !== undefined && dto.domain !== null && dto.types !== undefined && dto.types !== null;
+  if (dto.domainName !== undefined || isTypedData || hasApproval(dto)) {
+    return;
+  }
+  const domainName = signingDomainNameToStamp();
+  if (domainName !== undefined) {
+    dto.domainName = domainName;
+  }
+}
 
 /**
  * @description
@@ -291,6 +310,17 @@ export class ChainCallDTO {
 
   @JSONSchema({
     description:
+      "Signing domain for a DTO that is not signed as EIP-712 typed data, and part of the signed " +
+      "payload. Stage requires GalaChainStage and development requires GalaChainDev. Mainnet accepts " +
+      "GalaChain or no value. A DTO signed as typed data carries the name in domain.name instead."
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  public domainName?: string;
+
+  @JSONSchema({
+    description:
       "EIP-712 signing domain. Present when the DTO is signed as typed data. " +
       "The name is GalaChain on mainnet, GalaChainStage on stage, and GalaChainDev otherwise. " +
       "Not a message field; ignored by personal_sign payloads."
@@ -367,6 +397,8 @@ export class ChainCallDTO {
   public sign(privateKey: string, useDer = false): void {
     const currentSignatures = this.getAllSignatures();
     const useMultisig = currentSignatures.length > 0;
+
+    stampSigningDomain(this);
 
     if (useMultisig && !this.signerAddress) {
       throw new ValidationFailedError("signerAddress is required for multisignature DTOs");
@@ -831,6 +863,7 @@ export class RegisterUserDto extends SubmitCallDTO {
   public withPublicKeySignedBy(privateKey: string): this {
     const copied = instanceToInstance(this);
     delete copied.publicKeySignature;
+    stampSigningDomain(copied);
 
     copied.publicKeySignature = signatures.getSignature(copied, privateKey);
     return copied;
@@ -869,6 +902,7 @@ export class UpdatePublicKeyDto extends SubmitCallDTO {
   public withPublicKeySignedBy(privateKey: string): this {
     const copied = instanceToInstance(this);
     delete copied.publicKeySignature;
+    stampSigningDomain(copied);
 
     copied.publicKeySignature = signatures.getSignature(copied, privateKey);
     return copied;

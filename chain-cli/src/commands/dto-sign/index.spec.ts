@@ -198,4 +198,67 @@ describe("DtoSign Command", () => {
       `4Q1j8HZWfKDL0xqqVB6O0qX965NPQ06RYixjjI6n9j5CaQ3jIW0bsDCD6ultCW4DsZpDjrYBhH5HWanGEg93ixs=`
     );
   });
+
+  describe("with GC_NETWORK", () => {
+    const original = process.env.GC_NETWORK;
+
+    afterEach(() => {
+      if (original === undefined) {
+        delete process.env.GC_NETWORK;
+      } else {
+        process.env.GC_NETWORK = original;
+      }
+    });
+
+    it("adds the stage domain name before signing", async () => {
+      // Given
+      process.env.GC_NETWORK = "STG";
+      mockParseJsonFromStringOrFile.mockResolvedValueOnce({ quantity: "1" });
+      const result: (string | Uint8Array)[] = [];
+      jest.spyOn(process.stdout, "write").mockImplementation((v) => {
+        result.push(v);
+        return true;
+      });
+
+      // When
+      await DtoSign.run([keyFile, "{}"]);
+
+      // Then
+      const signed = JSON.parse(result.join("").trim()) as { domainName?: string; signature: string };
+      expect(signed.domainName).toBe("GalaChainStage");
+      const { signature, ...payload } = signed;
+      const publicKey = signatures.getPublicKey(fakePrivateKey);
+      expect(signatures.isValid(Buffer.from(signature, "base64").toString("hex"), payload, publicKey)).toBe(
+        true
+      );
+    });
+
+    it("adds nothing on mainnet", async () => {
+      // Given
+      process.env.GC_NETWORK = "MNT";
+      mockParseJsonFromStringOrFile.mockResolvedValueOnce({ quantity: "1" });
+      const result: (string | Uint8Array)[] = [];
+      jest.spyOn(process.stdout, "write").mockImplementation((v) => {
+        result.push(v);
+        return true;
+      });
+
+      // When
+      await DtoSign.run([keyFile, "{}"]);
+
+      // Then
+      expect(JSON.parse(result.join("").trim())).not.toHaveProperty("domainName");
+    });
+
+    it("refuses to print only a signature over a payload it had to change", async () => {
+      // Given
+      process.env.GC_NETWORK = "DEV";
+      mockParseJsonFromStringOrFile.mockResolvedValueOnce({ quantity: "1" });
+
+      // When & Then
+      await expect(DtoSign.run([keyFile, "{}", "-s"])).rejects.toThrow(
+        'GC_NETWORK requires "domainName": "GalaChainDev" in the DTO.'
+      );
+    });
+  });
 });

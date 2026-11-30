@@ -38,6 +38,47 @@ function recoveredAddress(signature: string, dto: object): string {
 }
 
 describe("SigningClient personal sign", () => {
+  it.each<["MNT" | "STG" | undefined, string | undefined]>([
+    ["MNT", undefined],
+    ["STG", "GalaChainStage"],
+    [undefined, "GalaChainDev"]
+  ])("signs on %s the domain name %s into the payload", async (network, expected) => {
+    // Given
+    const client = new SigningClient(secondKey, {
+      signingType: SigningType.PERSONAL_SIGN,
+      network,
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+
+    // When
+    const signed = await client.sign("TransferToken", { quantity: "1" });
+
+    // Then
+    expect((signed as { domainName?: string }).domainName).toBe(expected);
+    expect(recoveredAddress(signed.signature as string, signed)).toBe(new Wallet(secondKey).address);
+    const changed = { ...signed, domainName: "GalaChainOther" };
+    expect(recoveredAddress(signed.signature as string, changed)).not.toBe(new Wallet(secondKey).address);
+  });
+
+  it("keeps a domain name the payload already names", async () => {
+    // Given
+    const client = new SigningClient(secondKey, {
+      signingType: SigningType.PERSONAL_SIGN,
+      network: "STG",
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+
+    // When
+    const signed = await client.sign("TransferToken", { quantity: "1", domainName: "GalaChainDev" });
+
+    // Then
+    expect((signed as { domainName?: string }).domainName).toBe("GalaChainDev");
+  });
+
   it("recovers through the chain verifier and drops typed-data metadata", async () => {
     const privateKey = "0x311e3750b1b698e70a2b37fd08b68fdcb389f955faea163f6ffa5be65cd0c251";
     const client = new SigningClient(privateKey, {

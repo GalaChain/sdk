@@ -83,7 +83,7 @@ export class SigningClient extends CustomClient {
           prefix?: string;
         };
       } else if (signingType === SigningType.PERSONAL_SIGN) {
-        const body = omitTypedData(message);
+        const body = this.withSigningDomainName(omitTypedData(message));
         const personalMessage = signatures.personalSignMessage(body);
         const personalPrefix = calculatePersonalSignPrefix(body);
         const signature = await this.wallet.signMessage(personalMessage);

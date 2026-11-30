@@ -175,6 +175,14 @@ const expectedTestDtoSchema = {
         "Not part of the signed payload.",
       type: "object"
     },
+    domainName: {
+      description:
+        "Signing domain for a DTO that is not signed as EIP-712 typed data, and part of the signed " +
+        "payload. Stage requires GalaChainStage and development requires GalaChainDev. Mainnet accepts " +
+        "GalaChain or no value. A DTO signed as typed data carries the name in domain.name instead.",
+      minLength: 1,
+      type: "string"
+    },
     domain: {
       description:
         "EIP-712 signing domain. Present when the DTO is signed as typed data. " +

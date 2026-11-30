@@ -20,10 +20,27 @@ import BaseCommand from "../../base-command";
 import signatures, { serialize } from "../../signatures";
 import { assertPrivateKeyFileArg, parseJsonFromStringOrFile, parseStringOrFileKey } from "../../utils";
 
+/**
+ * Domain name to add for GC_NETWORK: GalaChainStage on STG and GalaChainDev on DEV.
+ * Mainnet, or no GC_NETWORK, adds nothing.
+ */
+function signingDomainNameToStamp(): string | undefined {
+  const network = process.env.GC_NETWORK?.trim();
+  if (network === "STG") {
+    return "GalaChainStage";
+  }
+  if (network === "DEV") {
+    return "GalaChainDev";
+  }
+  return undefined;
+}
+
 export default class DtoSign extends BaseCommand<typeof DtoSign> {
   static override aliases = ["dto:sign"];
 
-  static override description = "DTO (Data Transfer Object) signing.";
+  static override description =
+    "DTO (Data Transfer Object) signing. With GC_NETWORK set to STG or DEV, the signing domain " +
+    "name for that network is added to the DTO as domainName before signing.";
 
   static override examples = [
     `galachain dto:sign -o=output/path ./testkey '{
@@ -88,7 +105,24 @@ export default class DtoSign extends BaseCommand<typeof DtoSign> {
       signature?: string;
       signerPublicKey?: string;
       signerAddress?: string;
+      domainName?: string;
+      domain?: unknown;
+      types?: unknown;
     };
+
+    // Stage and development deployments accept only signatures that name them in domainName.
+    const domainName = signingDomainNameToStamp();
+    const isTypedData = dto.domain !== undefined && dto.types !== undefined;
+    if (domainName !== undefined && dto.domainName === undefined && !isTypedData) {
+      if (flags.onlySignature) {
+        this.error(
+          `GC_NETWORK requires "domainName": "${domainName}" in the DTO. Add it to the DTO before ` +
+            "signing, so the signature covers the payload you send.",
+          { exit: 1 }
+        );
+      }
+      dto.domainName = domainName;
+    }
 
     // A DER signature does not allow to recover the public key, so a mismatching
     // signer identity would only be detected on chain.

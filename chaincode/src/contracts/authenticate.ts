@@ -32,7 +32,7 @@ import { PkInvalidSignatureError, PublicKeyService, resolveUserAlias } from "../
 import { PkMissingError } from "../services/PublicKeyError";
 import { GalaChainContext } from "../types";
 import { getChaincodeId } from "../types/OperationContext";
-import { assertEip712DomainName } from "./eip712DomainName";
+import { assertSigningDomainName } from "./signingDomainName";
 
 class MissingSignatureError extends ValidationFailedError {
   constructor() {
@@ -186,7 +186,7 @@ export async function authenticateSingleSignature(
   ctx: GalaChainContext,
   dto: ChainCallDTO & { signature: string }
 ): Promise<AuthenticateResult> {
-  assertEip712DomainName(dto);
+  assertSigningDomainName(dto);
   const recoveredEth = tryRecoverEthPublicKey(dto.signature, dto);
 
   if (recoveredEth !== undefined) {
@@ -267,7 +267,7 @@ async function authenticateMultipleSignatures(
   const signedBy: UserAlias[] = [];
   const signedBySet = new Set<UserAlias>();
 
-  assertEip712DomainName(dto);
+  assertSigningDomainName(dto);
   for (const [index, signature] of dto.multisig.entries()) {
     const recoveredEth = tryRecoverEthPublicKey(signature, dto);
     if (recoveredEth === undefined) {

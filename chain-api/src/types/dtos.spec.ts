@@ -19,8 +19,9 @@ import { ArrayMinSize, ArrayNotEmpty, IsNotEmpty, IsString } from "class-validat
 import { getValidationErrorMessages, signatures } from "../utils";
 import { getPayloadToSign } from "../utils/signatures/getPayloadToSign";
 import { BigNumberArrayProperty, BigNumberProperty } from "../validators";
+import { UserAlias } from "./UserAlias";
 import { asValidUserRef } from "./UserRef";
-import { ChainCallDTO, ClassConstructor, validateDTO } from "./dtos";
+import { ChainCallDTO, ClassConstructor, RegisterUserDto, validateDTO } from "./dtos";
 
 const getInstanceOrErrorInfo = async <T extends ChainCallDTO>(
   constructor: ClassConstructor<T>,
@@ -397,5 +398,109 @@ describe("ChainCallDTO", () => {
 
     // Then
     expect(op).toThrow("DER signatures are not allowed for multisignature DTOs");
+  });
+});
+
+describe("ChainCallDTO signing domain", () => {
+  const original = process.env.GC_NETWORK;
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.GC_NETWORK;
+    } else {
+      process.env.GC_NETWORK = original;
+    }
+  });
+
+  function setNetwork(network: string | undefined) {
+    if (network === undefined) {
+      delete process.env.GC_NETWORK;
+    } else {
+      process.env.GC_NETWORK = network;
+    }
+  }
+
+  it.each([
+    ["STG", "GalaChainStage"],
+    ["DEV", "GalaChainDev"],
+    ["MNT", undefined],
+    [undefined, undefined]
+  ])("stamps on %s the domainName %s and signs it", (network, expected) => {
+    // Given
+    setNetwork(network);
+    const { privateKey, publicKey } = signatures.genKeyPair();
+
+    // When
+    const dto = new ChainCallDTO().signed(privateKey);
+
+    // Then
+    expect(dto.domainName).toEqual(expected);
+    expect(dto.isSignatureValid(publicKey)).toEqual(true);
+    const changed = Object.assign(new ChainCallDTO(), dto, { domainName: "GalaChainOther" });
+    expect(changed.isSignatureValid(publicKey)).toEqual(false);
+  });
+
+  it("keeps a domainName set by the caller", () => {
+    // Given
+    setNetwork("STG");
+    const dto = new ChainCallDTO();
+    dto.domainName = "GalaChainDev";
+
+    // When
+    const signed = dto.signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toEqual("GalaChainDev");
+  });
+
+  it("does not stamp a DTO signed as typed data", () => {
+    // Given
+    setNetwork("STG");
+    const dto = new ChainCallDTO();
+    dto.domain = { name: "GalaChainStage" };
+    dto.types = { ChainCallDTO: [] };
+
+    // When
+    const signed = dto.signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toBeUndefined();
+  });
+
+  it("does not change a DTO that a previous signer already signed", () => {
+    // Given
+    setNetwork(undefined);
+    const first = signatures.genKeyPair();
+    const second = signatures.genKeyPair();
+    const dto = new ChainCallDTO();
+    dto.signerAddress = asValidUserRef("client|multisig");
+    dto.dtoOperation = "asset-channel_basic-asset_PublicKeyContract:GetMyProfile";
+    dto.dtoExpiresAt = Date.now() + 60_000;
+    const once = dto.signed(first.privateKey);
+
+    // When
+    setNetwork("STG");
+    const twice = once.signed(second.privateKey);
+
+    // Then
+    expect(twice.domainName).toBeUndefined();
+    expect(twice.multisig).toHaveLength(2);
+  });
+
+  it("stamps the domainName before the public key proof", () => {
+    // Given
+    setNetwork("STG");
+    const user = signatures.genKeyPair();
+    const dto = new RegisterUserDto();
+    dto.user = "client|new-user" as UserAlias;
+    dto.publicKey = user.publicKey;
+
+    // When
+    const signed = dto.withPublicKeySignedBy(user.privateKey).signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toEqual("GalaChainStage");
+    const { publicKeySignature, ...rest } = signed;
+    expect(signatures.isValidSignature(publicKeySignature as string, rest, user.publicKey)).toEqual(true);
   });
 });

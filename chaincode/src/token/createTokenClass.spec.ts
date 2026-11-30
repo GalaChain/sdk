@@ -52,7 +52,7 @@ it("should CreateTokenClass", async () => {
 
   const expectedInstance = currency.tokenInstance();
   const expectedClass = currency.tokenClass((defaults) => {
-    const { tokenClass, signature, uniqueKey, dtoOperation, ...fromDto } = dto;
+    const { tokenClass, signature, uniqueKey, dtoOperation, domainName, ...fromDto } = dto;
     const authorities = dto.authorities as UserAlias[];
     const missingInDto = { contractAddress: undefined, metadataAddress: undefined, rarity: undefined };
     return { ...defaults, ...fromDto, authorities, ...missingInDto, ...tokenClass };
@@ -92,7 +92,7 @@ it("should CreateTokenClass when max supply is omitted", async () => {
 
   const expectedInstance = currency.tokenInstance();
   const expectedClass = currency.tokenClass((defaults) => {
-    const { tokenClass, signature, uniqueKey, dtoOperation, ...fromDto } = dto;
+    const { tokenClass, signature, uniqueKey, dtoOperation, domainName, ...fromDto } = dto;
     const authorities = dto.authorities as UserAlias[];
     const missingInDto = { contractAddress: undefined, metadataAddress: undefined, rarity: undefined };
     return {
@@ -436,7 +436,7 @@ it("should deduplicate authorities on create", async () => {
 
   const expectedInstance = currency.tokenInstance();
   const expectedClass = currency.tokenClass((defaults) => {
-    const { tokenClass, signature, uniqueKey, dtoOperation, ...fromDto } = dto;
+    const { tokenClass, signature, uniqueKey, dtoOperation, domainName, ...fromDto } = dto;
     const missingInDto = { contractAddress: undefined, metadataAddress: undefined, rarity: undefined };
     return {
       ...defaults,

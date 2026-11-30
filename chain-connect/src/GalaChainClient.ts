@@ -91,6 +91,19 @@ export abstract class GalaChainProvider {
   }
 
   /**
+   * Adds the deployment's signing domain to a payload signed with personal_sign, so the
+   * signature is valid only on that deployment. Mainnet accepts payloads without it, so
+   * mainnet payloads stay unchanged, as does a payload that already names a domain.
+   */
+  protected withSigningDomainName<T extends object>(body: T): T {
+    const name = this.eip712Domain().name;
+    if ((body as { domainName?: unknown }).domainName !== undefined || name === "GalaChain") {
+      return body;
+    }
+    return { ...body, domainName: name };
+  }
+
+  /**
    * GalaChain address of the connected account, when the provider tracks one.
    * Unsigned query wrappers use it to fill identity fields that otherwise
    * default to the chaincode caller. Returns undefined when no account is known.

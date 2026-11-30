@@ -23,6 +23,7 @@ export * from "./dtoOperation";
 export * from "./error";
 export * from "../ethers/type-utils";
 export * from "./randomUniqueKey";
+export * from "./signingDomain";
 
 export { stripUnknownProperties } from "./stripUnknownProperties";
 export {

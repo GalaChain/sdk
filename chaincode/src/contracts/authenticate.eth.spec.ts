@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, UserProfile, asValidUserRef, signatures } from "@gala-chain/api";
+import { ChainCallDTO, DEV_SIGNING_DOMAIN, UserProfile, asValidUserRef, signatures } from "@gala-chain/api";
 import { TestChaincode, transactionSuccess } from "@gala-chain/test";
 import { instanceToPlain, plainToClass } from "class-transformer";
 
@@ -42,6 +42,7 @@ const __valid___ = labeled<Signature>("valid signature")((dto, privK) => createS
 const __validDER = labeled<Signature>("valid DER signature")((dto, privK) => createDerSignedDto(dto, privK));
 const invalid___ = labeled<Signature>("invalid signature")((srcDto, privK) => {
   const dto = plainToClass(ChainCallDTO, instanceToPlain(srcDto));
+  dto.domainName ??= DEV_SIGNING_DOMAIN;
   dto.signature = signatures.getSignature({ invalid: true }, Buffer.from(privK, "hex"));
   return dto;
 });

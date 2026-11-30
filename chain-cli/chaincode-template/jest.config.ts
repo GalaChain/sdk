@@ -16,6 +16,10 @@
 // use role-based access control (RBAC) for tests.
 process.env.USE_RBAC = "true";
 
+// Tests run as a development network: signing adds the GalaChainDev signing domain
+// to DTOs, and the chaincode under test expects it.
+process.env.GC_NETWORK = "DEV";
+
 export default {
   displayName: "chaincode-template",
   testEnvironment: "node",
