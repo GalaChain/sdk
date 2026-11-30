@@ -16,9 +16,10 @@ import { HFClientBuilder } from "./HFClientBuilder";
 
 const connect = jest.fn().mockResolvedValue(undefined);
 const getNetwork = jest.fn().mockResolvedValue({ getContract: jest.fn().mockReturnValue({}) });
+const disconnect = jest.fn();
 
 jest.mock("fabric-network", () => ({
-  Gateway: jest.fn().mockImplementation(() => ({ connect, getNetwork, disconnect: jest.fn() }))
+  Gateway: jest.fn().mockImplementation(() => ({ connect, getNetwork, disconnect }))
 }));
 
 jest.mock("./CAClient", () => {
@@ -48,6 +49,7 @@ function connectionProfile(): Record<string, unknown> {
 describe("Fabric gateway connection options", () => {
   beforeEach(() => {
     connect.mockClear();
+    disconnect.mockClear();
   });
 
   it("recognizes numeric loopback peer urls as localhost", () => {
@@ -75,5 +77,19 @@ describe("Fabric gateway connection options", () => {
     const [, gatewayOpts] = connect.mock.calls[0];
     expect(gatewayOpts.identity).toBe("admin");
     expect(gatewayOpts).not.toHaveProperty("identity.credentials");
+  });
+
+  it("disconnects the gateway when connecting to it fails", async () => {
+    // Given
+    connect.mockRejectedValueOnce(new Error("peer unavailable"));
+    const builder = new HFClientBuilder("Org1MSP", "admin", "pw", connectionProfile());
+    const client = builder.forContract({ channel: "product", chaincode: "assets", contract: "Token" });
+
+    // When
+    const contract = client.contract;
+
+    // Then
+    await expect(contract).rejects.toThrow("peer unavailable");
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 });

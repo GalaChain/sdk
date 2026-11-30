@@ -94,7 +94,14 @@ export class HFClientBuilder extends ChainClientBuilder {
       discovery: { enabled: useServiceDiscovery, asLocalhost: asLocalhost }
     };
 
-    await gateway.connect(this.connectionProfile, gatewayOpts);
+    try {
+      await gateway.connect(this.connectionProfile, gatewayOpts);
+    } catch (error) {
+      // connect() can open peer and orderer connections before it fails. The gateway is not
+      // returned to the caller, so release them here.
+      gateway.disconnect();
+      throw error;
+    }
 
     return gateway;
   }
