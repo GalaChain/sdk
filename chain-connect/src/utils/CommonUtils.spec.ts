@@ -348,33 +348,63 @@ describe("EIP-712 Signing", () => {
     );
   });
 
-  it("includes fields that only later array elements have", () => {
+  it("rejects an object array whose elements set different fields", () => {
     // Given
     const params = {
       tokenInstances: [
         { quantity: "1", tokenInstanceKey: { collection: "GALA", instance: "0" } },
-        {
-          quantity: "2",
-          owner: "eth|abc",
-          tokenInstanceKey: { collection: "GALA", instance: "1", type: "none" }
-        }
+        { quantity: "2", owner: "eth|abc", tokenInstanceKey: { collection: "GALA", instance: "1" } }
       ]
     };
 
+    // When & Then
+    expect(() => generateEIP712Types("LockTokens", params)).toThrow(
+      "Cannot sign LockTokens.tokenInstances as EIP-712 typed data: its objects must all have the same " +
+        'fields, and "owner" is set on some but not all of them. Set "owner" on every object, or sign ' +
+        "with personal sign."
+    );
+  });
+
+  it("rejects nested objects in an array that set different fields", () => {
+    // Given
+    const params = {
+      tokenInstances: [
+        { quantity: "1", tokenInstanceKey: { collection: "GALA", instance: "0" } },
+        { quantity: "2", tokenInstanceKey: { collection: "GALA", instance: "1", type: "none" } }
+      ]
+    };
+
+    // When & Then
+    expect(() => generateEIP712Types("LockTokens", params)).toThrow(
+      "Cannot sign LockTokens.tokenInstances.tokenInstanceKey as EIP-712 typed data: its objects must " +
+        'all have the same fields, and "type" is set on some but not all of them.'
+    );
+  });
+
+  it("signs and verifies an object array whose elements set the same optional field", async () => {
+    // Given
+    const params = {
+      tokenInstances: [
+        { quantity: "1", owner: "eth|abc", tokenInstanceKey: { collection: "GALA", instance: "0" } },
+        { quantity: "2", owner: "eth|def", tokenInstanceKey: { collection: "GALA", instance: "1" } }
+      ],
+      uniqueKey: "lock-1"
+    };
+    const wallet = new ethers.Wallet("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const domain = { name: "GalaChain" };
+
     // When
     const types = generateEIP712Types("LockTokens", params);
+    const signature = await wallet.signTypedData(domain, types, params);
 
     // Then
     expect(types.tokenInstances).toEqual([
       { name: "quantity", type: "string" },
-      { name: "tokenInstanceKey", type: "tokenInstanceKey" },
-      { name: "owner", type: "string" }
+      { name: "owner", type: "string" },
+      { name: "tokenInstanceKey", type: "tokenInstanceKey" }
     ]);
-    expect(types.tokenInstanceKey).toEqual([
-      { name: "collection", type: "string" },
-      { name: "instance", type: "string" },
-      { name: "type", type: "string" }
-    ]);
+    const recovered = signatures.recoverPublicKey(signature, { ...params, types, domain });
+    expect("0x" + signatures.getEthAddress(recovered)).toBe(wallet.address);
   });
 
   it("allows a repeated nested name with the same fields and signs it", async () => {

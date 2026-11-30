@@ -99,6 +99,16 @@ function assertNoUnsignedFields(
       );
     }
   }
+  // EIP-712 has no absent value, so every declared field must be set. Objects in one array
+  // share a struct type and therefore must all set the same fields.
+  for (const f of fields) {
+    if (!Object.prototype.hasOwnProperty.call(record, f.name) || record[f.name] === undefined) {
+      throw new Error(
+        `EIP-712 payload field "${path}${f.name}" is declared in the signed type "${typeName}" but ` +
+          "not set. Objects in one array must all set the same fields."
+      );
+    }
+  }
   // Recurse into struct-typed fields so nested injection is caught too.
   for (const f of fields) {
     const base = f.type.replace(/(\[\d*\])+$/, ""); // strip any array suffixes: "quantities[]" -> "quantities"

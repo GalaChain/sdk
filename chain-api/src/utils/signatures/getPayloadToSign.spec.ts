@@ -165,6 +165,27 @@ describe("getPayloadToSign", () => {
       expect(() => getPayloadToSign(obj)).toThrow(/"rows\.extra" is not declared/);
     });
 
+    it("rejects an array object that does not set a field declared for the array", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Lock: [{ name: "tokenInstances", type: "Item[]" }],
+          Item: [
+            { name: "quantity", type: "string" },
+            { name: "owner", type: "string" }
+          ]
+        },
+        tokenInstances: [{ quantity: "1" }, { quantity: "2", owner: "eth|abc" }]
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        'EIP-712 payload field "tokenInstances.owner" is declared in the signed type "Item" but not set. ' +
+          "Objects in one array must all set the same fields."
+      );
+    });
+
     it("produces a payload for a fully declared multidimensional struct array", () => {
       const obj = {
         domain,
