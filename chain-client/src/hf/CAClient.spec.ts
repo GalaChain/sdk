@@ -24,6 +24,21 @@ jest.mock("fabric-ca-client", () => jest.fn());
 
 const pem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n";
 
+// A self-signed certificate valid from 2020-01-01 to 2020-01-02, so it has expired.
+const expiredPem = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBdDCCARugAwIBAgIUShzxkEOFGN1FKzeYWyj66yfmo0gwCgYIKoZIzj0EAwIw",
+  "EDEOMAwGA1UEAwwFYWxpY2UwHhcNMjAwMTAxMDAwMDAwWhcNMjAwMTAyMDAwMDAw",
+  "WjAQMQ4wDAYDVQQDDAVhbGljZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABP8m",
+  "wf1GwFCSLdMSK9ldCbLz5AzeaRDlzxLs503hAwkBL2m8KIXkK9Kzo+jjyXitVstQ",
+  "WN/btopIworU/mNYpamjUzBRMB0GA1UdDgQWBBQzDvXERSEb5cMnRKR/0m4WP/3I",
+  "ojAfBgNVHSMEGDAWgBQzDvXERSEb5cMnRKR/0m4WP/3IojAPBgNVHRMBAf8EBTAD",
+  "AQH/MAoGCCqGSM49BAMCA0cAMEQCIEhwa7cjjzYXPCWy6l9WtJBVf8IWpEGHt884",
+  "36uVxpLxAiALMJksIRjZb8keaM/vdSVwj3t9l4oZHlT4VfWvySuiRw==",
+  "-----END CERTIFICATE-----",
+  ""
+].join("\n");
+
 function walletProfile(caName: string, tlsCACerts: { pem?: string; path?: string }): Record<string, unknown> {
   return {
     organizations: {
@@ -466,6 +481,27 @@ describe("enrollment retry", () => {
 
     // Then
     expect(register).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes a cached identity whose certificate has expired", async () => {
+    // Given a user enrolled with a certificate that has since expired
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) =>
+      enrollmentID === "alice"
+        ? { certificate: expiredPem, key: { toBytes: () => "alice-key" } }
+        : enrolled(enrollmentID)
+    );
+    reenroll.mockResolvedValue({ certificate: "alice-recert", key: { toBytes: () => "alice-rekey" } });
+    const client = new CAClient("OrgExpired", "admin", "pw", orgProfile("OrgExpired"));
+    const first = await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is requested again
+    const second = await client.getIdentityOrRegisterUser("alice");
+
+    // Then it is re-enrolled instead of returned from the wallet, and not registered again
+    expect(certificateOf(first)).toBe(expiredPem);
+    expect(certificateOf(second)).toBe("alice-recert");
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledTimes(1);
   });
 
   it("re-enrolls the admin after invalidateIdentity", async () => {

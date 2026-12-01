@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { randomBytes } from "crypto";
+import { X509Certificate, randomBytes } from "crypto";
 import FabricCAServices from "fabric-ca-client";
 import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
@@ -89,8 +89,10 @@ export class CAClient {
 
   /**
    * Returns the identity for `userId` in this CA/wallet scope, registering and enrolling it
-   * first if none exists yet. If an identity for `userId` is already in the wallet, it is
-   * returned directly; this call does not re-enroll or re-validate it against the CA.
+   * first if none exists yet. If an identity for `userId` is already in the wallet and its
+   * certificate has not expired, it is returned directly; this call does not re-enroll or
+   * re-validate it against the CA. An identity whose certificate has expired (and an expired
+   * admin identity) is dropped through `invalidateIdentity` and refreshed first.
    */
   async getIdentityOrRegisterUser(userId: string): Promise<Identity> {
     const key = onboardingKey(this.provisioningScope, userId);
@@ -157,9 +159,11 @@ export class CAClient {
   }
 
   private async provisionUser(userId: string): Promise<Identity> {
+    await this.invalidateIfExpired(this.adminId);
     await this.isReady();
 
     const wallet = await this.wallet;
+    await this.invalidateIfExpired(userId);
     const identity = await wallet.get(userId);
     if (identity !== undefined) {
       return identity;
@@ -219,6 +223,15 @@ export class CAClient {
     return enrolled;
   }
 
+  // Drops a cached identity whose certificate is past its notAfter date, so the next provisioning
+  // refreshes it with the CA instead of returning credentials the network would reject.
+  private async invalidateIfExpired(userId: string): Promise<void> {
+    const identity = await (await this.wallet).get(userId);
+    if (identity !== undefined && certificateExpired(identity)) {
+      await this.invalidateIdentity(userId);
+    }
+  }
+
   private async refreshUser(wallet: Wallet, userId: string, current: Identity): Promise<Identity> {
     try {
       // Re-enroll the existing id with its current certificate and key while they are still usable.
@@ -264,6 +277,22 @@ function onboardingKey(provisioningScope: string, userId: string): string {
 
 function scopeOfOnboardingKey(key: string): string {
   return (JSON.parse(key) as [string, string])[0];
+}
+
+// Returns true only for a parsable X.509 certificate whose notAfter date has passed. Anything that
+// cannot be parsed is left to the existing handling and is not treated as expired here.
+function certificateExpired(identity: Identity): boolean {
+  const certificate = (identity as { credentials?: { certificate?: unknown } }).credentials?.certificate;
+  if (typeof certificate !== "string") {
+    return false;
+  }
+  let notAfter: number;
+  try {
+    notAfter = Date.parse(new X509Certificate(certificate).validTo);
+  } catch {
+    return false;
+  }
+  return Number.isFinite(notAfter) && notAfter <= Date.now();
 }
 
 function getCAHostName(connectionProfile: Record<string, unknown>, orgMsp: string): string {
