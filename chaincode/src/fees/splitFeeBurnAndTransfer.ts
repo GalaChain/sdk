@@ -22,6 +22,7 @@ import {
 import BigNumber from "bignumber.js";
 
 import { burnTokens } from "../burns";
+import { resolveUserAlias } from "../services";
 import { transferToken } from "../transfer";
 import { GalaChainContext } from "../types";
 import { getObjectByKey } from "../utils";
@@ -83,13 +84,17 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
   }
 
   for (const transfer of transferQuantities) {
-    if (transfer.transferToUser === payingUser) {
+    // The formula stores the alias the recipient used when it was defined. Resolve it again, so
+    // a recipient stored as eth|<address> that has since registered under another alias is
+    // paid under that alias instead of a key it no longer uses.
+    const transferToUser = await resolveUserAlias(ctx, transfer.transferToUser);
+    if (transferToUser === payingUser) {
       continue;
     }
 
     await transferToken(ctx, {
       from: payingUser,
-      to: transfer.transferToUser,
+      to: transferToUser,
       tokenInstanceKey: galaCurrencyKey,
       quantity: transfer.transferQuantity,
       allowancesToUse: [],
@@ -98,7 +103,7 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
       throw new PaymentRequiredError(
         `Payment Required. Failed to transferToken for splitFeeFormula ` +
           `defined for ${feeCode} feeCode: ` +
-          `from payingUser: ${payingUser}, to transferToUser: ${transfer.transferToUser}` +
+          `from payingUser: ${payingUser}, to transferToUser: ${transferToUser}` +
           `transferQuantity: ${transfer.transferQuantity.toString()} ` +
           `totalFeeQuantity: ${totalFeeQuantity.toString()}, ` +
           `Received error: ${e.message}`,

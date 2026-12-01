@@ -82,6 +82,40 @@ describe("payFeeImmediatelyFromBalance", () => {
     expect(writtenOwner.getQuantityTotal()).toEqual(new BigNumber("900"));
   });
 
+  it("should pay a recipient stored as eth|<address> under the alias it registered later", async () => {
+    // Given a formula whose recipient was stored as eth|<address> before the address registered
+    const ownerBalance = currency.tokenBalance();
+    const { ctx, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1, users.testUser2)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), ownerBalance);
+    ctx.callingUserData = callingUserData(users.testUser1);
+
+    const storedRecipient = `eth|${users.testUser2.ethAddress}` as UserAlias;
+    expect(storedRecipient).not.toEqual(users.testUser2.identityKey);
+    const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+      feeCode: "test-fee",
+      burnPercentage: 0,
+      transferPercentages: [{ transferToUser: storedRecipient, transferPercentage: 1 }]
+    });
+
+    // When
+    await splitFeeImmediatelyWithBurnAndTransfer(ctx, {
+      feeCode: "test-fee",
+      quantity: new BigNumber("100"),
+      galaCurrencyKey: currency.tokenInstanceKey(),
+      splitFormula
+    });
+
+    // Then the share is credited to the registered alias, not to eth|<address>
+    await ctx.stub.flushWrites();
+    const writes = getWrites();
+    const registeredKey = currency.tokenBalance((b) => ({ ...b, owner: users.testUser2.identityKey }));
+    const storedKey = currency.tokenBalance((b) => ({ ...b, owner: storedRecipient }));
+    expect(writes[storedKey.getCompositeKey()]).toBeUndefined();
+    const credited = plainToInstance(TokenBalance, JSON.parse(writes[registeredKey.getCompositeKey()]));
+    expect(credited.getQuantityTotal()).toEqual(new BigNumber("100"));
+  });
+
   it("should not burn when the assessed fee quantity is zero and burn is restricted", async () => {
     // Given
     const ownerBalance = balanceRestrictedTo(users.testUser2.identityKey);
