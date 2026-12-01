@@ -573,6 +573,34 @@ describe("getPayloadToSign", () => {
     });
   });
 
+  describe("EIP-712 domain chain id length", () => {
+    const withChainId = (chainId: string) => ({
+      domain: { name: "GalaChain", chainId },
+      types: { Ping: [{ name: "uniqueKey", type: "string" }] },
+      uniqueKey: "ping-1"
+    });
+
+    it.each([
+      ["78 decimal digits", "1" + "0".repeat(77)],
+      ["0x and 64 hex digits", "0x" + "f".repeat(64)]
+    ])("accepts a chain id of %s", (_case, chainId) => {
+      // When
+      const toSign = getPayloadToSign(withChainId(chainId)).toString("hex");
+
+      // Then
+      expect(toSign).toHaveLength(132);
+    });
+
+    it.each([
+      ["79 decimal digits", "1".repeat(79)],
+      ["0x and 65 hex digits", "0x" + "1".repeat(65)],
+      ["a very long decimal string", "1".repeat(100_000)]
+    ])("rejects a chain id of %s before parsing it", (_case, chainId) => {
+      // When & Then
+      expect(() => getPayloadToSign(withChainId(chainId))).toThrow(/EIP-712 domain.chainId is too long/);
+    });
+  });
+
   it("should use 'prefix' field", () => {
     // Given
     const obj = {

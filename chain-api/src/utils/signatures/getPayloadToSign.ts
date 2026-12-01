@@ -282,6 +282,27 @@ export function ethereumPersonalSignPrefix(message: string): string {
   return "\u0019Ethereum Signed Message:\n" + Buffer.byteLength(message, "utf8");
 }
 
+// The EIP-712 domain chain id is a uint256, so its text form needs at most 78 decimal digits
+// or "0x" followed by 64 hex digits (the same bound as the chain-id prefix of a signature).
+// Check the length before the encoder parses the value as a BigInt.
+const MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH = 78;
+const MAX_DOMAIN_CHAIN_ID_HEX_LENGTH = 2 + 64;
+
+function assertDomainChainIdBounded(chainId: unknown): void {
+  if (typeof chainId !== "string") {
+    return;
+  }
+  const isHex = /^0[xX]/.test(chainId);
+  const max = isHex ? MAX_DOMAIN_CHAIN_ID_HEX_LENGTH : MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH;
+  if (chainId.length > max) {
+    throw new Error(
+      `EIP-712 domain.chainId is too long: ${chainId.length} characters. ` +
+        `Use a chain id of at most ${MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH} decimal digits ` +
+        `or "0x" followed by at most 64 hex digits.`
+    );
+  }
+}
+
 // `obj` is the plain copy built by `getPayloadToSign`, never the caller's DTO. Applying
 // the chain-id override from a signature wrapper here therefore changes only the domain
 // used to reconstruct the signed payload; the caller's DTO keeps reporting its original
@@ -297,6 +318,7 @@ function getEIP712PayloadToSign(
   } else if (eipOverride.chainId !== undefined) {
     obj.domain.chainId = eipOverride.chainId;
   }
+  assertDomainChainIdBounded(obj.domain.chainId);
   // Enforce full-DTO coverage BEFORE trusting the signature. `domain` and `types` are
   // envelope members of the EIP-712 object, not message fields, so they are exempt.
   const encoder = TypedDataEncoder.from(obj.types);
