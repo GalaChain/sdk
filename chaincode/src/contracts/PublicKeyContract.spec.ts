@@ -40,6 +40,7 @@ import {
   transactionSuccess
 } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
+import { instanceToPlain } from "class-transformer";
 
 import { PublicKeyService } from "../services";
 import { currency, nft } from "../testdata/index";
@@ -1014,6 +1015,115 @@ describe("UpdatePublicKey", () => {
   });
 });
 
+describe("New-key proof under a wallet main signature", () => {
+  const walletSigningStyles: WalletSigningStyle[] = ["personal_sign", "EIP-712 typed data"];
+  const newPrivateKey = "62fa12aaf85829fab618755747a7f75c256bfc5ceab2cc24c668c55f1985cfad";
+  const newPublicKey = signatures.getPublicKey(newPrivateKey);
+
+  it.each(walletSigningStyles)("should accept a key rotation signed with %s", async (style) => {
+    // Given
+    const { chaincode, user } = await setup();
+    const proved = (
+      await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey, userAlias: user.alias })
+    )
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newPrivateKey);
+    const signedDto = walletSigned(proved, "UpdatePublicKey", user.privateKey, style);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(await getPublicKey(chaincode, user.alias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(newPublicKey) })
+    );
+  });
+
+  it.each(walletSigningStyles)(
+    "should reject a key rotation signed with %s when the proof covers other values",
+    async (style) => {
+      // Given
+      const { chaincode, user } = await setup();
+      const otherProof = (
+        await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey, userAlias: user.alias })
+      )
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+        .withPublicKeySignedBy(newPrivateKey).publicKeySignature;
+      const dto = (
+        await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newPublicKey, userAlias: user.alias })
+      ).withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey");
+      dto.domainName = "GalaChainDev";
+      dto.publicKeySignature = otherProof;
+      const signedDto = walletSigned(dto, "UpdatePublicKey", user.privateKey, style);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedDto);
+
+      // Then
+      expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+      expect(response).toEqual(transactionErrorMessageContains("Invalid public key signature"));
+      expect(await getPublicKey(chaincode, user.alias)).toEqual(
+        transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(user.publicKey) })
+      );
+    }
+  );
+
+  it.each(walletSigningStyles)("should accept a registration signed with %s", async (style) => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const alias = "client|wallet-registered" as UserAlias;
+    const proved = (await createValidSubmitDTO(RegisterUserDto, { user: alias, publicKey: newPublicKey }))
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .withPublicKeySignedBy(newPrivateKey);
+    const signedDto = walletSigned(
+      proved,
+      "RegisterUser",
+      process.env.DEV_ADMIN_PRIVATE_KEY as string,
+      style
+    );
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(await getPublicKey(chaincode, alias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(newPublicKey) })
+    );
+  });
+
+  it.each(walletSigningStyles)(
+    "should reject a registration signed with %s when the proof covers other values",
+    async (style) => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const alias = "client|wallet-registered" as UserAlias;
+      const otherProof = (
+        await createValidSubmitDTO(RegisterUserDto, {
+          user: "client|other" as UserAlias,
+          publicKey: newPublicKey
+        })
+      )
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .withPublicKeySignedBy(newPrivateKey).publicKeySignature;
+      const dto = (
+        await createValidSubmitDTO(RegisterUserDto, { user: alias, publicKey: newPublicKey })
+      ).withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser");
+      dto.domainName = "GalaChainDev";
+      dto.publicKeySignature = otherProof;
+      const signedDto = walletSigned(dto, "RegisterUser", process.env.DEV_ADMIN_PRIVATE_KEY as string, style);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+      // Then
+      expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+      expect(response).toEqual(transactionErrorMessageContains("Invalid secp256k1 public key signature"));
+    }
+  );
+});
+
 describe("VerifySignature", () => {
   const operation = "asset-channel_basic-asset_PublicKeyContract:VerifySignature";
 
@@ -1402,4 +1512,30 @@ async function setup() {
   const user = await createRegisteredUser(chaincode);
   chaincode.setCallingUser(user.alias);
   return { chaincode, user };
+}
+
+type WalletSigningStyle = "personal_sign" | "EIP-712 typed data";
+
+/**
+ * Adds the account's main signature the way a wallet does: personal_sign keeps the
+ * message prefix on the payload, EIP-712 keeps the types and domain.
+ */
+function walletSigned<T extends ChainCallDTO>(
+  dto: T,
+  method: string,
+  privateKey: string,
+  style: WalletSigningStyle
+): T {
+  const copy = dto.withOperation(dto.dtoOperation as string);
+  if (style === "personal_sign") {
+    copy.prefix = signatures.ethereumPersonalSignPrefix(signatures.personalSignMessage(copy));
+  } else {
+    const fields = Object.entries(instanceToPlain(copy)).map(([name, value]) => ({
+      name,
+      type: typeof value === "number" ? "uint256" : "string"
+    }));
+    copy.types = { [method]: fields };
+    copy.domain = { name: "GalaChainDev" };
+  }
+  return copy.signed(privateKey);
 }

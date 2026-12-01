@@ -44,6 +44,19 @@ import {
   UserProfileNotFoundError
 } from "./PublicKeyError";
 
+/**
+ * The payload a new-key proof covers. The proof is taken before the account's main
+ * signature is added, so the proof itself and the main signature's own fields
+ * (signature, multisig, personal sign prefix, EIP-712 types and domain) are left out.
+ */
+function newKeyProofPayload(dto: object): object {
+  const payload: Record<string, unknown> = { ...dto };
+  for (const field of ["publicKeySignature", "signature", "multisig", "prefix", "types", "domain"]) {
+    delete payload[field];
+  }
+  return payload;
+}
+
 export class PublicKeyService {
   private static PK_INDEX_KEY = PK_INDEX_KEY;
   private static UP_INDEX_KEY = UP_INDEX_KEY;
@@ -398,11 +411,11 @@ export class PublicKeyService {
         throw new ValidationFailedError("Public key signature is missing");
       }
 
-      // Create DTO without signature fields for validation
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { publicKeySignature: _, ...dtoRemaining } = dto;
-
-      const isSignatureValid = signatures.isValidSignature(publicKeySignature, dtoRemaining, publicKey);
+      const isSignatureValid = signatures.isValidSignature(
+        publicKeySignature,
+        newKeyProofPayload(dto),
+        publicKey
+      );
       if (!isSignatureValid) {
         throw new ValidationFailedError(`Invalid secp256k1 public key signature`);
       }
@@ -477,7 +490,7 @@ export class PublicKeyService {
   ): Promise<void> {
     const userAlias = ctx.callingUser;
     const newPublicKey = dto.publicKey;
-    const { publicKeySignature: newPublicKeySignature, ...dtoRemaining } = dto;
+    const newPublicKeySignature = dto.publicKeySignature;
 
     if (ctx.callingUserSignedBy.length !== 1) {
       const msg =
@@ -496,7 +509,11 @@ export class PublicKeyService {
       throw new ValidationFailedError("Public key signature is missing");
     }
 
-    const isSignatureValid = signatures.isValidSignature(newPublicKeySignature, dtoRemaining, newPublicKey);
+    const isSignatureValid = signatures.isValidSignature(
+      newPublicKeySignature,
+      newKeyProofPayload(dto),
+      newPublicKey
+    );
     if (!isSignatureValid) {
       throw new ValidationFailedError(`Invalid public key signature`);
     }
