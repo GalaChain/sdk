@@ -454,3 +454,43 @@ test("validatePercentages() accepts shares that sum to 1 within binary floating-
   // Then
   expect(validationResult).toBe(splitFormula);
 });
+
+test("calculateAmounts() gives each recipient the same amount in any recipient order", () => {
+  // Given recipients with distinct percentages, so no two shares tie on their remainder
+  const recipients = [
+    { transferToUser: "client|pool-a", transferPercentage: 0.13 },
+    { transferToUser: "client|pool-b", transferPercentage: 0.17 },
+    { transferToUser: "client|pool-c", transferPercentage: 0.29 },
+    { transferToUser: "client|pool-d", transferPercentage: 0.31 }
+  ];
+  const permutations = (items: typeof recipients): (typeof recipients)[] =>
+    items.length <= 1
+      ? [items]
+      : items.flatMap((item, index) =>
+          permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest])
+        );
+  const amountsFor = (order: typeof recipients, fee: string) => {
+    const splitFormula = plainToInstance(FeeCodeSplitFormula, {
+      feeCode: "TestFeeCode",
+      burnPercentage: 0.1,
+      transferPercentages: order.map((r) => plainToInstance(FeeCodeTransferPercentage, r))
+    });
+    const [burnQuantity, transfers] = splitFormula.calculateAmounts(new BigNumber(fee), 2);
+    const byRecipient = Object.fromEntries(
+      transfers.map((t) => [t.transferToUser, t.transferQuantity.toFixed()])
+    );
+    return { burn: burnQuantity.toFixed(), byRecipient };
+  };
+
+  for (const fee of ["0.07", "0.33", "1.23", "10.01"]) {
+    // When
+    const expected = amountsFor(recipients, fee);
+    const results = permutations(recipients).map((order) => amountsFor(order, fee));
+
+    // Then
+    expect(results).toHaveLength(24);
+    for (const result of results) {
+      expect(result).toEqual(expected);
+    }
+  }
+});
