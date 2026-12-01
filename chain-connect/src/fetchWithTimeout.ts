@@ -101,9 +101,10 @@ export interface FetchedResponse {
 }
 
 /**
- * Thrown when the request is aborted or times out. If the response headers had
- * already arrived, they are attached so a caller can still read a transaction
- * id for correlation, even though the body was never read.
+ * Thrown when the request is aborted or times out, or when the body cannot be read
+ * after the response headers arrived (it exceeds the size limit or the stream fails).
+ * If the response headers had already arrived, they are attached so a caller can
+ * still read a transaction id for correlation, even though the body was never read.
  */
 export class FetchWithTimeoutError extends Error {
   constructor(
@@ -172,6 +173,11 @@ export async function fetchWithTimeout(
       throw new FetchWithTimeoutError(abortError.message, response);
     }
     controller.abort();
+    if (response !== undefined) {
+      // The headers arrived but the body could not be read (too large or a stream error).
+      // Keep the response so the caller can still read the transaction id.
+      throw new FetchWithTimeoutError(error instanceof Error ? error.message : String(error), response);
+    }
     throw error;
   } finally {
     if (timer) {

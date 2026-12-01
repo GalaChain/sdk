@@ -125,6 +125,27 @@ describe("fetchWithTimeout", () => {
     await assertion;
   });
 
+  it.each([
+    ["the body exceeds the limit", () => Promise.resolve("x".repeat(2_000))],
+    ["reading the body fails", () => Promise.reject(new Error("network error"))]
+  ])("keeps the transaction id from the headers when %s", async (_case, text) => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (key: string) => (key === "x-transaction-id" ? "abc123" : null) },
+        text
+      } as unknown as Response)
+    ) as typeof fetch;
+    const client = new TestProvider({ maxResponseBytes: 1_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+
+    // Then
+    await expect(pending).rejects.toMatchObject({ Hash: "abc123" });
+  });
+
   it("does not attach a transaction id when the timeout happens before any response arrives", async () => {
     // Given
     jest.useFakeTimers();
