@@ -46,14 +46,19 @@ const HOLD_MS = 6_000;
 
 jest.setTimeout(60_000);
 
-// The test talks to the peer directly through the Fabric Gateway. It is skipped with the mocked
-// chaincode, which has no peer, and in the REST run, which reaches the network only through
-// the ops API. The Fabric client e2e run covers it.
+// In watch mode the peers run in dev mode: the chaincode is not installed on them, so the
+// Fabric Gateway this test uses cannot find endorsers. The non-watch network runs the test.
+function isPeerDevMode(): boolean {
+  const root = process.env.GALA_NETWORK_ROOT_PATH;
+  const configPath = root === undefined ? undefined : path.resolve(root, "fablo-config.json");
+  if (configPath === undefined || !fs.existsSync(configPath)) {
+    return false;
+  }
+  return JSON.parse(fs.readFileSync(configPath, "utf8")).global?.peerDevMode === true;
+}
+
 const describeOnNetwork =
-  process.env.CURATORORG_MOCKED_CHAINCODE_DIR === undefined &&
-  process.env.CURATORORG_OPS_API_URL === undefined
-    ? describe
-    : describe.skip;
+  process.env.CURATORORG_MOCKED_CHAINCODE_DIR === undefined && !isPeerDevMode() ? describe : describe.skip;
 
 /**
  * Fabric runs a transaction (endorsement) and commits it in separate steps, so a transaction can
@@ -161,12 +166,18 @@ function connectCuratorGateway(): { grpcClient: grpc.Client; gateway: Gateway } 
   const certificate = fs.readFileSync(firstFile(path.resolve(msp, "signcerts")));
   const privateKey = crypto.createPrivateKey(fs.readFileSync(firstFile(path.resolve(msp, "keystore"))));
 
-  const tlsCaPath = path.resolve(org, "peers/peer0.curator.local/tls/ca.crt");
-  const credentials = fs.existsSync(tlsCaPath)
-    ? grpc.credentials.createSsl(fs.readFileSync(tlsCaPath))
-    : grpc.credentials.createInsecure();
-  const grpcClient = new grpc.Client("localhost:7041", credentials, {
-    "grpc.ssl_target_name_override": "peer0.curator.local"
+  // The connection profile records whether the network runs with TLS: watch mode runs without it.
+  const profile = JSON.parse(
+    fs.readFileSync(path.resolve(root, "connection-profiles/cpp-curator.json"), "utf8")
+  );
+  const peer = profile.peers["peer0.curator.local"];
+  const peerUrl = new URL(peer.url);
+  const credentials =
+    peerUrl.protocol === "grpcs:"
+      ? grpc.credentials.createSsl(fs.readFileSync(peer.tlsCACerts.path))
+      : grpc.credentials.createInsecure();
+  const grpcClient = new grpc.Client(peerUrl.host, credentials, {
+    "grpc.ssl_target_name_override": peer.grpcOptions?.["ssl-target-name-override"] ?? "peer0.curator.local"
   });
 
   const gateway = connect({
