@@ -321,6 +321,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Cross rate for First currency in the described currency pair. Unit of exchange."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   baseTokenCrossRate: OraclePriceAssertionDto;
@@ -329,6 +330,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
     description:
       "Cross rate for Second token/currency in the pair. Token/Currency in which the baseToken is quoted."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   quoteTokenCrossRate: OraclePriceAssertionDto;
@@ -549,6 +551,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
     description: "Exchange Rate Price Assertion used to calculate Gas Fee"
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   public galaExchangeRate?: OraclePriceAssertionDto;
@@ -557,6 +560,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
     description: "Cross-Rate Exchange Rate used to calculate Gas Fee"
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceCrossRateAssertionDto)
   public galaExchangeCrossRate?: OraclePriceCrossRateAssertionDto;
@@ -582,6 +586,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
     description:
       "The token requested to bridge. Token Class used to query the estimated " + "transaction fee units."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenClassKey)
   public bridgeToken: TokenClassKey;

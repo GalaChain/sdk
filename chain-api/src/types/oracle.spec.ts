@@ -620,4 +620,78 @@ describe("oracle.ts", () => {
       OracleBridgeFeeAssertionDto
     );
   });
+
+  test("bridge fee and cross-rate nested fields reject arrays in place of a single object", async () => {
+    // Given
+    const bridgeToken = plainToInstance(TokenClassKey, {
+      collection: "GALA",
+      category: "Unit",
+      type: "none",
+      additionalKey: "none"
+    });
+    const bridgeFields = {
+      galaDecimals: 8,
+      destinationChainId: 1,
+      bridgeToken,
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0"),
+      timestamp: 0,
+      signingIdentity: mockOracleIdentity
+    };
+    const priceAssertion = await createValidSubmitDTO(OraclePriceAssertionDto, {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseToken: galaTokenInstanceKey,
+      externalQuoteToken: usdDetails,
+      exchangeRate: new BigNumber("1"),
+      timestamp: 0
+    });
+    const crossRateFields = {
+      oracle: mockOracle,
+      identity: mockOracleIdentity,
+      baseTokenCrossRate: priceAssertion,
+      quoteTokenCrossRate: priceAssertion,
+      externalCrossRateToken: usdDetails,
+      crossRate: new BigNumber("1")
+    };
+
+    // When & Then
+    await expect(
+      createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+        ...bridgeFields,
+        bridgeToken: [] as unknown as TokenClassKey
+      })
+    ).rejects.toThrow(/bridgeToken/);
+
+    await expect(
+      createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+        ...bridgeFields,
+        galaExchangeRate: [priceAssertion] as unknown as OraclePriceAssertionDto
+      })
+    ).rejects.toThrow(/galaExchangeRate/);
+
+    await expect(
+      createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+        ...bridgeFields,
+        galaExchangeCrossRate: [] as unknown as OraclePriceCrossRateAssertionDto
+      })
+    ).rejects.toThrow(/galaExchangeCrossRate/);
+
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        ...crossRateFields,
+        baseTokenCrossRate: [] as unknown as OraclePriceAssertionDto
+      })
+    ).rejects.toThrow(/baseTokenCrossRate/);
+
+    await expect(
+      createValidSubmitDTO(OraclePriceCrossRateAssertionDto, {
+        ...crossRateFields,
+        quoteTokenCrossRate: [priceAssertion] as unknown as OraclePriceAssertionDto
+      })
+    ).rejects.toThrow(/quoteTokenCrossRate/);
+  });
 });
