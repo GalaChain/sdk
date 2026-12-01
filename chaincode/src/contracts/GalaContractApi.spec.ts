@@ -14,7 +14,13 @@
  */
 import { MethodAPI } from "@gala-chain/api";
 
-import { DECORATED_TRANSACTION_METHOD, getApiMethod, getApiMethods, updateApi } from "./GalaContractApi";
+import {
+  DECORATED_TRANSACTION_METHOD,
+  getApiMethod,
+  getApiMethods,
+  getDispatchableApiMethods,
+  updateApi
+} from "./GalaContractApi";
 
 const method = (methodName: string): MethodAPI => ({ methodName, isWrite: false });
 
@@ -164,6 +170,26 @@ describe("GalaContractApi inheritance", () => {
     expect(() => getApiMethod(new OverrideChild(), "DoThing")).toThrow(
       "Method DoThing is overridden without the transaction decorator and cannot be dispatched."
     );
+  });
+
+  it("lists only methods whose implementation carries the transaction decorator", () => {
+    // Given
+    class ListedParent {
+      KeptThing = decorated(() => "decorated");
+      OverriddenThing = decorated(() => "decorated");
+    }
+    class ListedChild extends ListedParent {
+      // Undecorated override shadows the inherited decorated implementation.
+      OverriddenThing = () => "undecorated";
+    }
+    updateApi(ListedParent.prototype, method("KeptThing"));
+    updateApi(ListedParent.prototype, method("OverriddenThing"));
+
+    // When
+    const methods = getDispatchableApiMethods(new ListedChild());
+
+    // Then
+    expect(methods.map((m) => m.methodName)).toEqual(["KeptThing"]);
   });
 
   it("copies inherited methods through an intermediate class that declares none of its own", () => {

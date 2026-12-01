@@ -221,7 +221,10 @@ class Fixture<T extends GalaContract> {
         // check if target property is a function with ctx + dto as parameters
         if (typeof target[prop as string] === "function" && target[prop as string].length === 2) {
           const method = target[prop as string];
-          return async (ctx: ReturnType<T["createContext"]> & TestGalaChainContext, dto?: ChainCallDTO) => {
+          const wrapped = async (
+            ctx: ReturnType<T["createContext"]> & TestGalaChainContext,
+            dto?: ChainCallDTO
+          ) => {
             const fcn = `${contractInstance.getName()}:${String(prop)}`;
             const stub = this.stub as TestChaincodeStub & { args: string[]; bufferArgs: Buffer[] };
             stub.args = [fcn];
@@ -235,6 +238,12 @@ class Fixture<T extends GalaContract> {
             ctx.resetCallingUser();
             return result;
           };
+          // Keep the markers the transaction decorator sets on the method, so code that checks
+          // the implementation (such as the contract API listing) treats the wrapper the same way.
+          for (const marker of Object.getOwnPropertySymbols(method)) {
+            Object.defineProperty(wrapped, marker, Object.getOwnPropertyDescriptor(method, marker) ?? {});
+          }
+          return wrapped;
         }
 
         return target[prop];

@@ -40,7 +40,7 @@ import { PublicKeyService, UniqueTransactionService, escapeControlCharacters } f
 import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
-import { getApiMethod, getApiMethods } from "./GalaContractApi";
+import { getApiMethod, getDispatchableApiMethods } from "./GalaContractApi";
 import { EVALUATE, GalaTransaction, SUBMIT, Submit } from "./GalaTransaction";
 import { applySavedRequests, hasPendingApplyRequests } from "./GalaTransactionRequest";
 import type { RequestMethodHandler } from "./GalaTransactionRequest";
@@ -238,7 +238,7 @@ export abstract class GalaContract extends Contract {
   }
 
   public getContractAPI(): ContractAPI {
-    const methods = getApiMethods(this);
+    const methods = getDispatchableApiMethods(this);
     const contractName = this.getName();
     return { contractName, methods, contractVersion: this.version };
   }

@@ -101,6 +101,27 @@ export function getApiMethods(target: Object): MethodAPI[] {
   return resolveInheritedApi(target);
 }
 
+// The entry may have been copied from a parent class. If the effective
+// implementation bound on target under the entry's name is a plain function that
+// never went through the decorator, dispatching to it would skip the wrapper's
+// validation and related checks, so such an entry is not dispatchable.
+// eslint-disable-next-line @typescript-eslint/ban-types
+function hasDecoratedImplementation(target: Object, method: MethodAPI): boolean {
+  const impl = (target as Record<string, unknown>)[method.methodName];
+  return (
+    typeof impl !== "function" ||
+    (impl as unknown as Record<symbol, unknown>)[DECORATED_TRANSACTION_METHOD] === true
+  );
+}
+
+// Returns the API entries that can be dispatched on target: those whose effective
+// implementation still runs through the transaction decorator. Used to list the
+// contract API, so an undecorated override is not advertised.
+// eslint-disable-next-line @typescript-eslint/ban-types
+export function getDispatchableApiMethods(target: Object): MethodAPI[] {
+  return getApiMethods(target).filter((m) => hasDecoratedImplementation(target, m));
+}
+
 export function getApiMethod(
   // eslint-disable-next-line @typescript-eslint/ban-types
   target: Object,
@@ -113,16 +134,8 @@ export function getApiMethod(
   );
 
   if (method) {
-    // The entry may have been copied from a parent class. If the effective
-    // implementation bound on target under the dispatched name is a plain
-    // function that never went through the decorator, dispatching to it would
-    // skip the wrapper's validation and related checks. Reject it so only the
-    // registered decorated method can be dispatched.
-    const impl = (target as Record<string, unknown>)[method.methodName];
-    if (
-      typeof impl === "function" &&
-      (impl as unknown as Record<symbol, unknown>)[DECORATED_TRANSACTION_METHOD] !== true
-    ) {
+    // Reject an undecorated override so only the registered decorated method can be dispatched.
+    if (!hasDecoratedImplementation(target, method)) {
       throw new NotFoundError(
         `Method ${method.methodName} is overridden without the transaction decorator and cannot be dispatched.`
       );
