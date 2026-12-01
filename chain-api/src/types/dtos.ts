@@ -540,6 +540,9 @@ export class BatchDto extends ChainCallDTO {
     description:
       "If true, the batch will fail if any of the operations fail. " +
       "If false, the batch will continue even if some of the operations fail. " +
+      "When a batch with noPartialSuccess fails, its business writes are rolled back, " +
+      "but the unique keys of the earlier operations, of the failing operation and of the batch itself " +
+      "stay consumed (listed in the error's retainedUniqueKeys), so a retry needs new unique keys. " +
       "Default: false."
   })
   @IsOptional()

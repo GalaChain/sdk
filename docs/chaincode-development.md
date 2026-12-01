@@ -423,3 +423,8 @@ Accidental (or maliciously intentional) duplicate calls of some transactions cou
 To prevent this class of problems, DTOs can contain a `uniqueKey` property.
 It is an optional string, provided client-side, that is used to prevent duplicate calls.
 If the same `uniqueKey` is provided in two different transactions, the second transaction is rejected with `UniqueTransactionConflictError` error.
+
+In a `BatchSubmit` with `noPartialSuccess` set to `true`, a failing operation rolls back the business writes of the whole batch, but not the `uniqueKey` reservations.
+The unique keys of the operations before the failing one, of the failing operation (if its key was already reserved), and of the outer batch stay consumed.
+The `BatchPartialSuccessRequiredError` lists them in `retainedUniqueKeys`.
+To retry, send the batch again with new unique keys for the outer batch and for every listed operation.
