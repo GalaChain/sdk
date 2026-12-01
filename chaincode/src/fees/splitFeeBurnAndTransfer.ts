@@ -17,7 +17,9 @@ import {
   FeeCodeSplitFormula,
   PaymentRequiredError,
   TokenClass,
-  TokenInstanceKey
+  TokenInstanceKey,
+  UserAlias,
+  ValidationFailedError
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
@@ -84,10 +86,7 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
   }
 
   for (const transfer of transferQuantities) {
-    // The formula stores the alias the recipient used when it was defined. Resolve it again, so
-    // a recipient stored as eth|<address> that has since registered under another alias is
-    // paid under that alias instead of a key it no longer uses.
-    const transferToUser = await resolveUserAlias(ctx, transfer.transferToUser);
+    const transferToUser = await resolveSplitRecipient(ctx, transfer.transferToUser);
     if (transferToUser === payingUser) {
       continue;
     }
@@ -110,5 +109,28 @@ export async function splitFeeImmediatelyWithBurnAndTransfer(
         { paymentQuantity: totalFeeQuantity.toString() }
       );
     });
+  }
+}
+
+/**
+ * The formula stores the alias the recipient used when it was defined. Resolve it again, so a
+ * recipient stored as eth|<address> that has since registered under another alias is paid under
+ * that alias instead of a key it no longer uses. If the stored alias can no longer be resolved,
+ * for example because the recipient registered and then rotated its key, pay the stored alias
+ * and log a warning instead of failing every payment for this fee code. The share then stays
+ * under the stored alias until the formula is redefined.
+ */
+async function resolveSplitRecipient(ctx: GalaChainContext, storedRecipient: UserAlias): Promise<UserAlias> {
+  try {
+    return await resolveUserAlias(ctx, storedRecipient);
+  } catch (e) {
+    if (!(e instanceof ValidationFailedError)) {
+      throw e;
+    }
+    ctx.logger.warn(
+      `Fee split recipient ${storedRecipient} can no longer be resolved (${e.message}). ` +
+        `Paying the stored alias; redefine the fee split formula with the recipient's current alias.`
+    );
+    return storedRecipient;
   }
 }
