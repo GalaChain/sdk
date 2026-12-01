@@ -388,10 +388,33 @@ export abstract class WebSigner extends CustomClient {
   }
 
   /**
+   * Identifies the connected account when a signing request starts. Subclasses that track
+   * account changes in more detail (for example a connection generation) extend it.
+   */
+  protected signingSession(): string {
+    return this.address;
+  }
+
+  /**
+   * Confirms the connected account did not change while the wallet was signing, so a
+   * signature made by the earlier account is not returned while the client already
+   * reports another one.
+   * @throws {Error} If the connected account changed after `session` was taken
+   */
+  protected requireSameSigningSession(session: string): void {
+    if (this.signingSession() !== session) {
+      throw new Error(
+        "The connected account changed while the wallet was signing. Sign again with the current account."
+      );
+    }
+  }
+
+  /**
    * Signs a message using the connected wallet.
    * @param message - The message to sign
    * @returns Promise resolving to the signature
-   * @throws {Error} If no provider is found or no account is connected
+   * @throws {Error} If no provider is found, no account is connected, or the account changed
+   *   while signing
    */
   public async signMessage(message: string) {
     if (!this.provider) {
@@ -400,10 +423,12 @@ export abstract class WebSigner extends CustomClient {
     if (!this.address) {
       throw new Error("No account connected");
     }
+    const session = this.signingSession();
     try {
       const signer = await this.provider.getSigner();
       await this.requireConnectedSigner(signer);
       const signature = await signer.signMessage(message);
+      this.requireSameSigningSession(session);
       return signature;
     } catch (error: unknown) {
       rethrowSigningError(error);

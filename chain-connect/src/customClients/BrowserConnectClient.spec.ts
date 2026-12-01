@@ -295,6 +295,64 @@ describe("BrowserConnectClient multisig", () => {
   });
 });
 
+describe("BrowserConnectClient account change during signing", () => {
+  /** Wallet-backed provider that switches the client's account while its signing prompt is open. */
+  function switchingProvider(wallet: Wallet, switchAccount: () => void) {
+    const provider = walletProvider(wallet);
+    const request = provider.request.bind(provider);
+    provider.request = async (args: { method: string; params?: Array<unknown> }) => {
+      if (args.method === "personal_sign" || args.method === "eth_signTypedData_v4") {
+        const signature = await request(args);
+        switchAccount();
+        return signature;
+      }
+      return request(args);
+    };
+    return provider;
+  }
+
+  function switchingClient() {
+    const otherAddress = new Wallet(secondKey).address;
+    let client: BrowserConnectClient | undefined = undefined;
+    const provider = switchingProvider(new Wallet(firstKey), () =>
+      (client as unknown as { onAccountsChanged(accounts: string[]): void }).onAccountsChanged([otherAddress])
+    );
+    client = new BrowserConnectClient(provider, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    return client;
+  }
+
+  it.each([SigningType.SIGN_TYPED_DATA, SigningType.PERSONAL_SIGN])(
+    "rejects a %s signature when the account changes before it completes",
+    async (signingType) => {
+      // Given
+      const client = switchingClient();
+      await client.connect();
+
+      // When
+      const signing = client.sign("TransferToken", { quantity: "1", uniqueKey: "k" }, signingType);
+
+      // Then
+      await expect(signing).rejects.toThrow("The connected account changed while the wallet was signing");
+    }
+  );
+
+  it("rejects public key recovery when the account changes before signing completes", async () => {
+    // Given
+    const client = switchingClient();
+    await client.connect();
+
+    // When
+    const recovering = client.getPublicKey();
+
+    // Then
+    await expect(recovering).rejects.toThrow("The connected account changed while the wallet was signing");
+  });
+});
+
 describe("BrowserConnectClient signing errors", () => {
   it("preserves a wallet rejection's structured code instead of wrapping it in a generic Error", async () => {
     // Given

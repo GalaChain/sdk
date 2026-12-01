@@ -159,6 +159,10 @@ export class BrowserConnectClient extends WebSigner {
     this.ethereumAddress = "";
   }
 
+  protected signingSession(): string {
+    return `${this.connectionGeneration}:${super.signingSession()}`;
+  }
+
   /**
    * Signs a payload using the connected wallet.
    * @template T - The type of the payload to sign
@@ -167,7 +171,8 @@ export class BrowserConnectClient extends WebSigner {
    * @param signingType - The type of signing to use (defaults to signTypedData). When the payload
    *   is already signed, the new signature uses the same mode as the existing ones instead.
    * @returns Promise resolving to the signed payload with signature
-   * @throws {Error} If no provider/account is connected or signing fails
+   * @throws {Error} If no provider/account is connected, signing fails, or the account changed
+   *   while signing
    */
   public async sign<T extends object>(
     method: string,
@@ -181,6 +186,7 @@ export class BrowserConnectClient extends WebSigner {
       throw new Error("No account connected");
     }
 
+    const session = this.signingSession();
     try {
       const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
       const record = stamped as T & Record<string, unknown>;
@@ -191,6 +197,7 @@ export class BrowserConnectClient extends WebSigner {
       if (existing.length > 0) {
         assertMultisigReady(record);
         const appended = await this.appendSignature(signer, record, existing);
+        this.requireSameSigningSession(session);
         return withRestoredTrace(record, appended) as T & {
           prefix: string;
           signature?: string;
@@ -211,6 +218,7 @@ export class BrowserConnectClient extends WebSigner {
           types,
           valueForTypedDataSigning(types, method, prefixedPayload)
         );
+        this.requireSameSigningSession(session);
         return withRestoredTrace(record, { ...prefixedPayload, types, domain, signature }) as T & {
           prefix: string;
           signature?: string;
@@ -221,6 +229,7 @@ export class BrowserConnectClient extends WebSigner {
         const personalMessage = signatures.personalSignMessage(body);
         const prefix = this.calculatePersonalSignPrefix(body);
         const signature = await signer.signMessage(personalMessage);
+        this.requireSameSigningSession(session);
         return withRestoredTrace(record, { ...body, prefix, signature }) as T & {
           prefix: string;
           signature?: string;
