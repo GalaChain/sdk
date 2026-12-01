@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  AllowanceType,
   FullAllowanceCheckDto,
   FullAllowanceCheckResDto,
   GalaChainResponse,
@@ -20,7 +21,7 @@ import {
   TokenInstanceKey,
   createValidDTO
 } from "@gala-chain/api";
-import { fixture, transactionErrorKey, users } from "@gala-chain/test";
+import { fixture, transactionErrorKey, transactionSuccess, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
@@ -152,6 +153,42 @@ describe("FullAllowanceCheck", () => {
       GalaChainResponse.Success(plainToInstance(FullAllowanceCheckResDto, { all: true }))
     );
     expect(getWrites()).toEqual({});
+  });
+
+  it.each([
+    ["finds a Transfer-only grant", AllowanceType.Transfer, true],
+    ["does not find a Use-only grant", AllowanceType.Use, false]
+  ])("with the allowance type omitted, %s", async (_case, grantedType, expectedAll) => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const tokenBalance = currency.tokenBalance();
+    const tokenAllowance = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(1),
+      allowanceType: grantedType,
+      grantedBy: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey
+    });
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(tokenClass, tokenBalance, tokenAllowance);
+
+    const dto = await createValidDTO(FullAllowanceCheckDto, {
+      collection: tokenClass.collection,
+      category: tokenClass.category,
+      type: tokenClass.type,
+      additionalKey: tokenClass.additionalKey,
+      owner: users.testUser1.identityKey,
+      grantedTo: users.admin.identityKey
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:FullAllowanceCheck")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.FullAllowanceCheck(ctx, dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(expect.objectContaining({ all: expectedAll })));
   });
 
   it("should fail once checked instances exceed the portfolio-wide limit", async () => {
