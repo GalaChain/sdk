@@ -30,6 +30,7 @@ import {
 
 import { PkInvalidSignatureError, PublicKeyService, resolveUserAlias } from "../services";
 import { PkMissingError } from "../services/PublicKeyError";
+import { invalidatedUserAlias } from "../services/resolveUserAlias";
 import { GalaChainContext } from "../types";
 import { getChaincodeId } from "../types/OperationContext";
 import { assertSigningDomainName } from "./signingDomainName";
@@ -123,6 +124,14 @@ class UserNotRegisteredError extends ValidationFailedError {
 
 export class ChaincodeAuthorizationError extends ForbiddenError {}
 
+class RetiredPublicKeyError extends UnauthorizedError {
+  constructor() {
+    super(
+      "The signing key was replaced by a key rotation and can no longer sign. Sign with the current key."
+    );
+  }
+}
+
 export interface AuthenticateResult {
   alias: UserAlias;
   ethAddress?: string;
@@ -200,9 +209,12 @@ export async function authenticateSingleSignature(
     }
     if (dto.signerAddress !== undefined) {
       if (dto.signerAddress !== recoveredEth.address) {
-        // potentially a multisig profile
+        // potentially a multisig profile. The signer is identified by the key that signed,
+        // the same way as for multisig arrays, so a key retired by rotation matches no roster.
         const p = await PublicKeyService.getUserProfile(ctx, dto.signerAddress);
-        const alias = await resolveUserAlias(ctx, recoveredEth.address);
+        const signerProfile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
+        ensureKeyIsNotRetired(signerProfile);
+        const alias = signerProfile.alias;
         if (p && (p.signers ?? []).includes(alias)) {
           return multisigAuthResult(p, [alias]);
         } else {
@@ -274,6 +286,7 @@ async function authenticateMultipleSignatures(
       throw new CannotRecoverPublicKeyError(index, signature);
     }
     const profile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
+    ensureKeyIsNotRetired(profile);
 
     if (!multisigProfile.signers.includes(profile.alias)) {
       const msg = `Signer ${profile.alias} is not allowed to sign ${dto.signerAddress}.`;
@@ -425,6 +438,7 @@ function multipleSignatures(
 }
 
 function singleSignAuthResult(profile: UserProfileStrict): AuthenticateResult {
+  ensureKeyIsNotRetired(profile);
   return {
     alias: profile.alias,
     ethAddress: profile.ethAddress,
@@ -434,6 +448,16 @@ function singleSignAuthResult(profile: UserProfileStrict): AuthenticateResult {
     allowedSigners: [profile.alias],
     isMultisig: false
   };
+}
+
+/**
+ * Key rotation replaces the profile at the old key's address with the shared invalidated
+ * profile. A signature made with that retired key must not authenticate at all.
+ */
+function ensureKeyIsNotRetired(profile: UserProfileStrict): void {
+  if (profile.alias === invalidatedUserAlias) {
+    throw new RetiredPublicKeyError();
+  }
 }
 
 function multisigAuthResult(profile: UserProfileStrict, signedBy: UserAlias[]): AuthenticateResult {

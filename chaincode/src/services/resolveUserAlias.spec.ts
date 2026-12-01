@@ -66,4 +66,19 @@ describe("resolveUserAlias", () => {
     expect(fromPreservedAlias).toEqual(stableAlias);
     expect(fromNewAddress).toEqual(stableAlias);
   });
+
+  it("rejects the bare old address of a rotated eth identity", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract);
+    const oldAddress = signatures.normalizeEthAddress(users.testUser1.ethAddress);
+    const stableAlias = asValidUserAlias(`eth|${oldAddress}`);
+    const newKeyPair = signatures.genKeyPair();
+
+    await PublicKeyService.invalidateUserProfile(ctx, oldAddress);
+    await PublicKeyService.putPublicKey(ctx, newKeyPair.publicKey, stableAlias);
+
+    // When & Then
+    await expect(resolveUserAlias(ctx, oldAddress)).rejects.toThrow(/client\|invalidated/);
+    await expect(resolveUserAlias(ctx, stableAlias)).resolves.toEqual(stableAlias);
+  });
 });

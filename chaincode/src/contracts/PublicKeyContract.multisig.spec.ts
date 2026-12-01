@@ -1096,3 +1096,114 @@ describe("UpdateUserRoles", () => {
     );
   });
 });
+
+describe("Multisig signer that rotated its key", () => {
+  const op = (method: string) => `asset-channel_basic-asset_PublicKeyContract:${method}`;
+
+  async function rotate(chaincode: TestChaincode, oldKey: { privateKey: string; publicKey: string }) {
+    const newKey = signatures.genKeyPair();
+    const signerAlias = asValidUserAlias(`eth|${signatures.getEthAddress(oldKey.publicKey)}`);
+    const dto = (
+      await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newKey.publicKey, userAlias: signerAlias })
+    )
+      .withOperation(op("UpdatePublicKey"))
+      .withPublicKeySignedBy(newKey.privateKey)
+      .signed(oldKey.privateKey);
+    expect(await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto)).toEqual(transactionSuccess());
+    return newKey;
+  }
+
+  function getMyProfileAs(multisigAlias: UserAlias, privateKey: string) {
+    return new GetMyProfileDto()
+      .expiresInMs(60_000)
+      .withOperation(op("GetMyProfile"))
+      .withSigner(multisigAlias)
+      .signed(privateKey);
+  }
+
+  it("should reject the retired key acting alone for a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:GetMyProfile",
+      getMyProfileAs(alias, keys[0].privateKey)
+    );
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should reject the retired key changing the signers of a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 2, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+    const newSigner = asValidUserAlias(`eth|${signatures.getEthAddress(signatures.genKeyPair().publicKey)}`);
+    const dto = (
+      await createValidSubmitDTO(AddSignerDto, {
+        dtoOperation: op("AddSigner"),
+        signerAddress: alias,
+        signer: newSigner
+      })
+    )
+      .expiresInMs(60_000)
+      .signed(keys[0].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:AddSigner", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should reject the retired key signing for its own account", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys } = await createRegisteredMultiSigUser(chaincode, { keys: 2, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+    const dto = new GetMyProfileDto()
+      .expiresInMs(60_000)
+      .withOperation(op("GetMyProfile"))
+      .signed(keys[0].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should accept the new key of the rotated signer for a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 1 });
+    const newKey = await rotate(chaincode, keys[0]);
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:GetMyProfile",
+      getMyProfileAs(alias, newKey.privateKey)
+    );
+
+    // Then
+    expect(response).toEqual(transactionSuccess(expect.objectContaining({ alias, signatureQuorum: 1 })));
+  });
+
+  it("should reject the retired key in a multisig signature list", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+    await rotate(chaincode, keys[0]);
+    const dto = getMyProfileAs(alias, keys[0].privateKey).signed(keys[1].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+});

@@ -45,7 +45,7 @@ export async function resolveUserAlias(ctx: GalaChainContext, userRef: string): 
 
   if (res === UserRefValidationResult.VALID_USER_ALIAS) {
     if (userRef.startsWith("eth|")) {
-      return await resolveAliasFromEthAddress(ctx, userRef.slice(4));
+      return await resolveAliasFromEthAddress(ctx, userRef.slice(4), { followRotatedAlias: true });
     }
 
     rejectInvalidatedAlias(userRef);
@@ -53,7 +53,7 @@ export async function resolveUserAlias(ctx: GalaChainContext, userRef: string): 
   }
 
   if (res === UserRefValidationResult.VALID_ETH_ADDRESS) {
-    return await resolveAliasFromEthAddress(ctx, userRef);
+    return await resolveAliasFromEthAddress(ctx, userRef, { followRotatedAlias: false });
   }
 
   const key = UserRefValidationResult[res];
@@ -84,15 +84,20 @@ export function ethAliasFromUserRef(userRef: string): UserAlias | undefined {
   return asValidUserAlias(`eth|${signatures.normalizeEthAddress(rawEthAddress)}`);
 }
 
-async function resolveAliasFromEthAddress(ctx: GalaChainContext, rawEthAddress: string): Promise<UserAlias> {
+async function resolveAliasFromEthAddress(
+  ctx: GalaChainContext,
+  rawEthAddress: string,
+  options: { followRotatedAlias: boolean }
+): Promise<UserAlias> {
   const ethAddress = signatures.normalizeEthAddress(rawEthAddress);
   const userProfile = await PublicKeyService.getUserProfile(ctx, ethAddress);
   const actualAlias = userProfile?.alias ?? asValidUserAlias(`eth|${ethAddress}`);
 
-  if (actualAlias === invalidatedUserAlias) {
-    // A rotated eth| identity keeps eth|<address> as its stable alias even though the
+  if (actualAlias === invalidatedUserAlias && options.followRotatedAlias) {
+    // A rotated eth| identity keeps eth|<address> as its account alias even though the
     // address profile is invalidated. Keep that alias resolvable while a public key is
-    // still registered under it; otherwise reject the invalidated address.
+    // still registered under it. The bare address is not followed: it now belongs to a
+    // retired key, so it is rejected below like any other invalidated address.
     const stableAlias = asValidUserAlias(`eth|${ethAddress}`);
     const publicKey = await PublicKeyService.getPublicKey(ctx, stableAlias);
     if (publicKey !== undefined) {

@@ -993,7 +993,7 @@ describe("UpdatePublicKey", () => {
     expect(response2).toEqual(transactionErrorMessageContains("user client|invalidated"));
 
     // Case 3: UpdatePublicKey where dto is signed with old private key.
-    // It won't work because the old GCUP-key is marked as invalidated.
+    // It won't work because the old key was retired by the rotation.
 
     // Given
     const randomKeyPair = signatures.genKeyPair();
@@ -1009,9 +1009,8 @@ describe("UpdatePublicKey", () => {
     const response3 = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", signedUpdateDto3);
 
     // Then
-    const expectedMsg = `User client|invalidated does not have one of required roles: SUBMIT (has: no roles)`;
-    expect(response3).toEqual(transactionErrorKey("MISSING_ROLE"));
-    expect(response3).toEqual(transactionErrorMessageContains(expectedMsg));
+    expect(response3).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+    expect(response3).toEqual(transactionErrorMessageContains("replaced by a key rotation"));
   });
 });
 
