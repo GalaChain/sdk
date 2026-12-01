@@ -22,6 +22,11 @@ target_env="./fablo-target/fabric-docker/.env"
 fablo_config=./fablo-config.json
 configtx_policies="./configtx-policies.yml"
 
+if [ ! -f "$fablo_config" ]; then
+  echo "Missing $fablo_config next to this hook. Generate the network from a config file named fablo-config.json in this directory."
+  exit 1
+fi
+
 echo "Creating old configtx.yaml file backup"
 cp "$target_configtx" "$target_configtx.backup"
 
