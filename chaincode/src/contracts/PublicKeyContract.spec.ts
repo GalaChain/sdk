@@ -32,6 +32,7 @@ import {
   signatures
 } from "@gala-chain/api";
 import { asValidUserRef } from "@gala-chain/api";
+import { ChainClient, ChainUser, buildChainUserAPI } from "@gala-chain/client";
 import {
   TestChaincode,
   fixture,
@@ -1122,6 +1123,40 @@ describe("New-key proof under a wallet main signature", () => {
       expect(response).toEqual(transactionErrorMessageContains("Invalid secp256k1 public key signature"));
     }
   );
+});
+
+describe("Key rotation signed through chain-client", () => {
+  it("should accept a rotation whose operation was set before the new-key proof", async () => {
+    // Given
+    const { chaincode, user } = await setup();
+    const chainUser = new ChainUser({ name: "rotator", privateKey: user.privateKey });
+    const newChainUser = ChainUser.withRandomKeys("rotator");
+    const contractConfig = {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "PublicKeyContract"
+    };
+    const api = buildChainUserAPI(chainUser)({ contractConfig } as unknown as ChainClient);
+    const dto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+      publicKey: newChainUser.publicKey,
+      userAlias: user.alias
+    });
+    const proved = newChainUser.signPublicKey(
+      dto.withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+    );
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:UpdatePublicKey",
+      api.signFor("UpdatePublicKey", proved)
+    );
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(await getPublicKey(chaincode, user.alias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(newChainUser.publicKey) })
+    );
+  });
 });
 
 describe("VerifySignature", () => {

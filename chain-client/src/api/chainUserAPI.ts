@@ -40,6 +40,12 @@ export function buildChainUserAPI(user: ChainUser): (c: ChainClient) => ChainUse
     signFor: (method, dto, useDer) => {
       const operation = configuredDtoOperation(client.contractConfig, method);
       const operationAlreadySet = typeof dto.dtoOperation === "string" && dto.dtoOperation.length > 0;
+      if (operation !== undefined && !operationAlreadySet && hasNewKeyProof(dto)) {
+        throw new Error(
+          `The new-key proof does not cover dtoOperation. Set dtoOperation to ${operation} ` +
+            "before creating the new-key proof."
+        );
+      }
       if (operation === undefined || operationAlreadySet || hasApproval(dto)) {
         return user.sign(dto, useDer);
       }
@@ -47,4 +53,12 @@ export function buildChainUserAPI(user: ChainUser): (c: ChainClient) => ChainUse
     },
     signInPlace: (dto, useDer) => user.signInPlace(dto, useDer)
   });
+}
+
+/**
+ * A new-key proof covers the whole payload, so dtoOperation cannot be added once it exists.
+ */
+function hasNewKeyProof(dto: object): boolean {
+  const proof = (dto as { publicKeySignature?: unknown }).publicKeySignature;
+  return typeof proof === "string" && proof.length > 0;
 }
