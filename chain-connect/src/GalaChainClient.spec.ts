@@ -802,4 +802,23 @@ describe("validated submission", () => {
     expect(body.multisig).toEqual(["0xaaa", "0xbbb"]);
     expect(body.signature).toBeUndefined();
   });
+
+  it("signs a payload that carries only a public key proof", async () => {
+    // Given
+    const provider = new RecordingProvider();
+    mockOk();
+
+    // When
+    await provider.submit({
+      url: "https://example.com",
+      method: "UpdatePublicKey",
+      payload: { quantity: "1", publicKeySignature: "0xproof" },
+      sign: true
+    });
+
+    // Then
+    expect(provider.signCount).toBe(1);
+    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.publicKeySignature).toBe("0xproof");
+  });
 });

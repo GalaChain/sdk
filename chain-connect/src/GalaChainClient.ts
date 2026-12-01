@@ -17,7 +17,6 @@ import {
   ClassConstructor,
   GalaChainResponseType,
   createValidDTO,
-  hasApproval,
   serialize,
   signatures
 } from "@gala-chain/api";
@@ -184,7 +183,7 @@ export abstract class GalaChainProvider {
 
     let newPayload = instanceToPlain(validated);
 
-    if (sign === true && !hasApproval(validated)) {
+    if (sign === true && !hasMainSignature(validated)) {
       try {
         newPayload = await this.sign(method, newPayload, signingType);
       } catch (error: unknown) {
@@ -434,4 +433,21 @@ export abstract class WebSigner extends CustomClient {
       rethrowSigningError(error);
     }
   }
+}
+
+/**
+ * True when the payload already carries the caller's signature or a multisig set, so signing
+ * again before submit would replace or duplicate it. A public key proof alone (from
+ * withPublicKeySignedBy) is not the caller's signature: RegisterUser and UpdatePublicKey carry
+ * one and still need to be signed.
+ */
+function hasMainSignature(value: unknown): boolean {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  const record = value as { signature?: unknown; multisig?: unknown };
+  if (typeof record.signature === "string" && record.signature.length > 0) {
+    return true;
+  }
+  return Array.isArray(record.multisig) && record.multisig.length > 0;
 }
