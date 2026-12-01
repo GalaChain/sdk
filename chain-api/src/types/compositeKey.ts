@@ -17,6 +17,17 @@ import { classToPlain as instanceToPlain } from "class-transformer";
 import { ChainKeyMetadata, ValidationFailedError, getOwnChainKeys } from "../utils";
 import { ChainObject, NestedCompositeKeyPart } from "./ChainObject";
 
+/**
+ * Builds the composite key of `instance` under `indexKey` from its chain key fields in
+ * position order, leaving out each field named in `omitUnsetKeys` whose value is unset
+ * (undefined, null or an empty string).
+ *
+ * Only a trailing suffix of the key fields may be omitted: once a field is left out,
+ * every later key field must be left out too. A set field (optional or required) after
+ * an omitted one throws a ValidationFailedError. Omitted fields carry no position
+ * marker in the key, so this rule keeps two records that leave out different fields
+ * from getting the same key.
+ */
 export function compositeKeyOmittingUnset(
   instance: ChainObject,
   indexKey: string,
