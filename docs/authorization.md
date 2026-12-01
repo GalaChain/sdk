@@ -363,6 +363,8 @@ The authentication mode is controlled by the `USE_RBAC` environment variable:
 
 See the [Registrar Organizations and REGISTRAR Role](#registrar-organizations-and-registrar-role) section for more details.
 
+**Note**: Set `GC_NETWORK`, `USE_RBAC`, `CURATOR_ORG_MSP` and `REGISTRAR_ORG_MSPS` to identical values on every endorsing peer. Each peer reads them from its own environment, so peers with different values can authorize the same transaction differently.
+
 ### Default admin user
 
 When the chaincode is deployed, it contains a default admin end user.
