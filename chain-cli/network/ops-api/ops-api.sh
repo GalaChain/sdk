@@ -60,10 +60,10 @@ verifyOpsInstance() {
     http_code=$(echo "$response" | tail -n1)  # Get last line (status code)
     response=$(echo "$response" | sed \$d)     # Get all but last line (response body)
     
-    # Check if curl succeeded and the body is JSON describing a usable contract version and a non-empty contracts list
+    # Check if curl succeeded and the body is JSON with a non-empty contracts list in which every contract reports a real version
     if [ "$http_code" = "200" ] && [ -n "$response" ]; then
       if echo "$response" | jq -e \
-        '((.contractVersion | type == "string") and (.contractVersion | length > 0) and (.contractVersion != "?.?.?")) and ((.contracts // []) | type == "array") and ((.contracts // []) | length > 0)' \
+        '((.contracts // []) | type == "array") and ((.contracts // []) | length > 0) and all(.contracts[]; (.contractVersion | type == "string") and (.contractVersion | length > 0) and (.contractVersion != "?.?.?"))' \
         >/dev/null 2>&1; then
         echo "$response"
         echo -e "  [\033[32msuccess\033[0m]: ops-api $org is ready"

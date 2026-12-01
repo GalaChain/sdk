@@ -66,7 +66,7 @@ echo "$count" > "$COUNTER_FILE"
 if [ "$count" -le 2 ]; then
   printf 'not-json\\n200'
 else
-  printf '{"contractVersion":"1.0.0","contracts":[{"name":"x"}]}\\n200'
+  printf '{"contracts":[{"contractName":"x","contractVersion":"1.0.0"}]}\\n200'
 fi`
     );
 
@@ -91,7 +91,7 @@ fi`
       "curl",
       `count=$(( $(cat "$COUNTER_FILE" 2>/dev/null || echo 0) + 1 ))
 echo "$count" > "$COUNTER_FILE"
-printf '{"contractVersion":"1.0.0","contracts": []}\\n200'`
+printf '{"contracts": []}\\n200'`
     );
     writeStub(binDir, "sleep", `exit 0`);
 
@@ -104,8 +104,8 @@ printf '{"contractVersion":"1.0.0","contracts": []}\\n200'`
     expect(stdout).not.toContain("success");
   }, 20000);
 
-  it("should never report ready when the introspection body is missing contractVersion", async () => {
-    // Given a curl stub that always returns an HTTP 200 body with contracts but no contractVersion
+  it("should never report ready while a contract has no contractVersion", async () => {
+    // Given a curl stub that always returns an HTTP 200 body with a contract that has no contractVersion
     const binDir = path.join(tmpRoot, "bin");
     const counterFile = path.join(tmpRoot, "counter");
     fs.mkdirSync(binDir, { recursive: true });
@@ -116,7 +116,32 @@ printf '{"contractVersion":"1.0.0","contracts": []}\\n200'`
       "curl",
       `count=$(( $(cat "$COUNTER_FILE" 2>/dev/null || echo 0) + 1 ))
 echo "$count" > "$COUNTER_FILE"
-printf '{"contracts":[{"name":"x"}]}\\n200'`
+printf '{"contracts":[{"contractName":"x"}]}\\n200'`
+    );
+    writeStub(binDir, "sleep", `exit 0`);
+
+    // When ops-api.sh verify is run against the stub
+    const { code, stdout } = await runVerify(binDir, counterFile);
+
+    // Then it exhausts its attempts and reports failure rather than readiness
+    expect(code).not.toBe(0);
+    expect(stdout).toContain("failed");
+    expect(stdout).not.toContain("success");
+  }, 20000);
+
+  it("should never report ready while a contract reports the placeholder version", async () => {
+    // Given a curl stub that always returns an HTTP 200 body with one ready contract and one placeholder version
+    const binDir = path.join(tmpRoot, "bin");
+    const counterFile = path.join(tmpRoot, "counter");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(counterFile, "0");
+
+    writeStub(
+      binDir,
+      "curl",
+      `count=$(( $(cat "$COUNTER_FILE" 2>/dev/null || echo 0) + 1 ))
+echo "$count" > "$COUNTER_FILE"
+printf '{"contracts":[{"contractName":"x","contractVersion":"1.0.0"},{"contractName":"y","contractVersion":"?.?.?"}]}\\n200'`
     );
     writeStub(binDir, "sleep", `exit 0`);
 
@@ -142,7 +167,7 @@ printf '{"contracts":[{"name":"x"}]}\\n200'`
       binDir,
       "curl",
       `echo "$@" >> "$ARGS_FILE"
-printf '{"contractVersion":"1.0.0","contracts":[{"name":"x"}]}\\n200'`
+printf '{"contracts":[{"contractName":"x","contractVersion":"1.0.0"}]}\\n200'`
     );
 
     // When ops-api.sh verify is run against the stub
