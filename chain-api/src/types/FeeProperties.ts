@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import BigNumber from "bignumber.js";
-import { IsDefined, IsNotEmpty } from "class-validator";
+import { IsDefined, IsNotEmpty, IsString } from "class-validator";
 
 import { ChainKey } from "../utils";
 import { BigNumberIsInteger, BigNumberIsNotNegative, BigNumberProperty } from "../validators";
@@ -26,15 +26,19 @@ export class FeeProperties extends ChainObject {
   @IsNotEmpty()
   public id: string;
 
+  @IsString()
   @IsNotEmpty()
   public collection: string;
 
+  @IsString()
   @IsNotEmpty()
   public category: string;
 
+  @IsString()
   @IsNotEmpty()
   public type: string;
 
+  @IsString()
   @IsDefined()
   public additionalKey: string;
 

@@ -17,6 +17,7 @@ import {
   TokenInstanceKey,
   TransferTokenDto,
   UserAlias,
+  UserProfile,
   asValidUserRef,
   createValidDTO,
   createValidSubmitDTO
@@ -76,7 +77,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const tokenApi = new TokenApi("https://example.com", connection);
@@ -113,7 +118,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const publicKeyApi = new PublicKeyApi("https://example.com", connection);
@@ -133,6 +142,94 @@ describe("API tests", () => {
       Status: mockResponse.Status
     });
   });
+  it("returns a UserProfile instance from GetMyProfile", async () => {
+    // Given
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "PublicKeyContract"
+    });
+    await connection.connect();
+
+    const publicKeyApi = new PublicKeyApi("https://example.com", connection);
+
+    const mockResponse = {
+      Data: {
+        alias: "client|63580d94c574ad78b121c267",
+        ethAddress: "3bb75c2Da3B669E253C338101420CC8dEBf0a777",
+        roles: ["EVALUATE", "SUBMIT"]
+      },
+      Status: 1
+    };
+    mockFetch(mockResponse, { "x-transaction-id": createRandomHash() });
+
+    // When
+    const response = await publicKeyApi.GetMyProfile();
+
+    // Then
+    expect(response.Data).toBeInstanceOf(UserProfile);
+    expect(typeof response.Data.serialize).toBe("function");
+    expect(response.Data.alias).toBe("client|63580d94c574ad78b121c267");
+  });
+  it("defaults FetchBalances owner to the connected account", async () => {
+    // Given
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await connection.connect();
+
+    const tokenApi = new TokenApi("https://example.com", connection);
+    mockFetch({ Data: [], Status: 1 }, { "x-transaction-id": createRandomHash() });
+
+    // When
+    await tokenApi.FetchBalances({ collection: "GALA" });
+
+    // Then
+    const sent = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(sent.owner).toBe(connection.galaChainAddress);
+  });
+  it("keeps an explicit FetchBalances owner", async () => {
+    // Given
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await connection.connect();
+
+    const tokenApi = new TokenApi("https://example.com", connection);
+    mockFetch({ Data: [], Status: 1 }, { "x-transaction-id": createRandomHash() });
+
+    // When
+    const owner = asValidUserRef("client|63580d94c574ad78b121c267");
+    await tokenApi.FetchBalances({ owner });
+
+    // Then
+    const sent = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(sent.owner).toBe(owner);
+  });
+  it("defaults FullAllowanceCheck owner and grantedTo to the connected account", async () => {
+    // Given
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await connection.connect();
+
+    const tokenApi = new TokenApi("https://example.com", connection);
+    mockFetch({ Data: { all: true }, Status: 1 }, { "x-transaction-id": createRandomHash() });
+
+    // When
+    await tokenApi.FullAllowanceCheck({ collection: "GALA" });
+
+    // Then
+    const sent = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(sent.owner).toBe(connection.galaChainAddress);
+    expect(sent.grantedTo).toBe(connection.galaChainAddress);
+  });
   it("test both using same connection", async () => {
     const dto: RegisterUserDto = await createValidSubmitDTO(RegisterUserDto, {
       publicKey: "3",
@@ -140,7 +237,11 @@ describe("API tests", () => {
     });
 
     // call connect
-    const connection = new BrowserConnectClient();
+    const connection = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await connection.connect();
 
     const tokenApi = new PublicKeyApi("https://example.com", connection);

@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { GetMyProfileDto } from "@gala-chain/api";
+import { GetMyProfileDto, UpdatePublicKeyDto, signatures } from "@gala-chain/api";
 
 import {
   ChainClient,
@@ -78,5 +78,71 @@ describe("signFor", () => {
     const signed = client.signFor("GetMyProfile", new GetMyProfileDto().withOperation("already-set"));
 
     expect(signed.dtoOperation).toBe("already-set");
+  });
+
+  it("does not stamp an operation onto an already approved dto", () => {
+    // Given
+    const user = ChainUser.withRandomKeys("signer");
+    const client = new FakeClient({
+      channel: "product-channel",
+      chaincode: "basic-product",
+      contract: "PublicKeyContract"
+    }).extendAPI(buildChainUserAPI(user));
+    const approved = new GetMyProfileDto();
+    approved.multisig = ["existing-approval"];
+    approved.signerAddress = user.identityKey;
+    approved.dtoExpiresAt = Date.now() + 60_000;
+
+    // When & Then
+    // The operation is not stamped onto the approved payload, so appending a signature
+    // is rejected locally rather than covering a changed message.
+    expect(() => client.signFor("GetMyProfile", approved)).toThrow("dtoOperation is required");
+  });
+
+  it("refuses to sign a new-key proof payload without its operation", () => {
+    // Given
+    const user = ChainUser.withRandomKeys("signer");
+    const newUser = ChainUser.withRandomKeys("signer");
+    const client = new FakeClient({
+      channel: "product-channel",
+      chaincode: "basic-product",
+      contract: "PublicKeyContract"
+    }).extendAPI(buildChainUserAPI(user));
+    const dto = new UpdatePublicKeyDto();
+    dto.publicKey = newUser.publicKey;
+    dto.userAlias = user.identityKey;
+    dto.uniqueKey = "rotation-1";
+    const proved = newUser.signPublicKey(dto);
+
+    // When & Then
+    expect(() => client.signFor("UpdatePublicKey", proved)).toThrow(
+      "The new-key proof does not cover dtoOperation. Set dtoOperation to " +
+        "product-channel_basic-product_PublicKeyContract:UpdatePublicKey before creating the new-key proof."
+    );
+  });
+
+  it("signs a new-key proof payload whose operation was set before the proof", () => {
+    // Given
+    const user = ChainUser.withRandomKeys("signer");
+    const newUser = ChainUser.withRandomKeys("signer");
+    const client = new FakeClient({
+      channel: "product-channel",
+      chaincode: "basic-product",
+      contract: "PublicKeyContract"
+    }).extendAPI(buildChainUserAPI(user));
+    const dto = new UpdatePublicKeyDto();
+    dto.publicKey = newUser.publicKey;
+    dto.userAlias = user.identityKey;
+    dto.uniqueKey = "rotation-1";
+    const proved = newUser.signPublicKey(
+      dto.withOperation("product-channel_basic-product_PublicKeyContract:UpdatePublicKey")
+    );
+
+    // When
+    const signed = client.signFor("UpdatePublicKey", proved);
+
+    // Then
+    expect(signed.publicKeySignature).toBe(proved.publicKeySignature);
+    expect(signatures.isValidSignature(signed.signature as string, signed, user.publicKey)).toBe(true);
   });
 });

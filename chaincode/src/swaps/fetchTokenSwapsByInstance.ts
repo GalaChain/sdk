@@ -37,6 +37,24 @@ export interface FetchTokenSwapByInstance {
   limit?: number | undefined;
 }
 
+/**
+ * @description
+ *
+ * Fetches swap requests that offer a matching token instance, with pagination.
+ *
+ * Pagination runs over the per-leg `TokenSwapRequestInstanceOffered` index, which
+ * holds one row per offered leg. A swap that offers several legs of the same token
+ * class therefore has several index rows under the queried partial key. The
+ * `swapRequestId` values are deduplicated only within the rows of the returned
+ * page, so:
+ *
+ * - A page can contain fewer results than `limit`, because duplicate legs within
+ *   the page are collapsed before the swap records are read.
+ * - A swap whose matching legs straddle a page boundary can appear on more than
+ *   one page. Callers that accumulate results across pages must deduplicate by
+ *   `swapRequestId`; the returned records always carry that field for this
+ *   purpose.
+ */
 export async function fetchTokenSwapsByInstanceOffered(
   ctx: GalaChainContext,
   params: FetchTokenSwapByInstance
@@ -74,7 +92,7 @@ export async function fetchTokenSwapsByInstanceOffered(
 
   if (swapRequestIds.length === 0) {
     return plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-      nextPageBookMark: instancesOffered.metadata.bookmark,
+      nextPageBookmark: instancesOffered.metadata.bookmark,
       results: []
     });
   }
@@ -86,13 +104,31 @@ export async function fetchTokenSwapsByInstanceOffered(
   }
 
   const response = plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-    nextPageBookMark: instancesOffered.metadata.bookmark,
+    nextPageBookmark: instancesOffered.metadata.bookmark,
     results: results
   });
 
   return response;
 }
 
+/**
+ * @description
+ *
+ * Fetches swap requests that want a matching token instance, with pagination.
+ *
+ * Pagination runs over the per-leg `TokenSwapRequestInstanceWanted` index, which
+ * holds one row per wanted leg. A swap that wants several legs of the same token
+ * class therefore has several index rows under the queried partial key. The
+ * `swapRequestId` values are deduplicated only within the rows of the returned
+ * page, so:
+ *
+ * - A page can contain fewer results than `limit`, because duplicate legs within
+ *   the page are collapsed before the swap records are read.
+ * - A swap whose matching legs straddle a page boundary can appear on more than
+ *   one page. Callers that accumulate results across pages must deduplicate by
+ *   `swapRequestId`; the returned records always carry that field for this
+ *   purpose.
+ */
 export async function fetchTokenSwapsByInstanceWanted(
   ctx: GalaChainContext,
   params: FetchTokenSwapByInstance
@@ -130,7 +166,7 @@ export async function fetchTokenSwapsByInstanceWanted(
 
   if (swapRequestIds.length === 0) {
     return plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-      nextPageBookMark: instancesOffered.metadata.bookmark,
+      nextPageBookmark: instancesOffered.metadata.bookmark,
       results: []
     });
   }
@@ -142,7 +178,7 @@ export async function fetchTokenSwapsByInstanceWanted(
   }
 
   const response = plainToInstance(FetchTokenSwapsWithPaginationResponse, {
-    nextPageBookMark: instancesOffered.metadata.bookmark,
+    nextPageBookmark: instancesOffered.metadata.bookmark,
     results: results
   });
 

@@ -50,8 +50,9 @@ export async function validateMintRequest(
   const callingOnBehalf: string = params.authorizedOnBehalf?.callingOnBehalf ?? callingUser;
 
   const decimalPlaces = quantity.decimalPlaces() ?? 0;
-  if (decimalPlaces > tokenClass.decimals) {
-    throw new Error(`Quantity: ${quantity} has more than ${tokenClass.decimals} decimal places.`);
+  const allowedDecimals = tokenClass.isNonFungible ? 0 : tokenClass.decimals;
+  if (decimalPlaces > allowedDecimals) {
+    throw new Error(`Quantity: ${quantity} has more than ${allowedDecimals} decimal places.`);
   }
 
   // dto is valid, do chain code specific validation

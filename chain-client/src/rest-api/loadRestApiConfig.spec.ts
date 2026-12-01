@@ -162,6 +162,37 @@ describe("client configuration", () => {
     expect(loadRestApiConfig(file).channels[0].channelName).toBe("product");
   });
 
+  it("rejects a channel pathFragment that is not a single path segment", () => {
+    // Given a pathFragment that would split into extra route segments
+    const config = validConfig();
+    config.channels[0].pathFragment = "product/extra";
+    const file = write("rest.json", config);
+
+    // When & Then
+    expect(() => loadRestApiConfig(file)).toThrow(/instance\.channels\[0\]\.pathFragment/);
+  });
+
+  it("rejects a contract pathFragment that is not a single path segment", () => {
+    // Given a pathFragment carrying a dot-segment
+    const config = validConfig();
+    config.channels[0].contracts[0].pathFragment = "../token";
+    const file = write("rest.json", config);
+
+    // When & Then
+    expect(() => loadRestApiConfig(file)).toThrow(/instance\.channels\[0\]\.contracts\[0\]\.pathFragment/);
+  });
+
+  it("cannot construct colliding routes from distinct channel/contract pathFragments", () => {
+    // Given two channels whose pathFragments would otherwise both resolve to "a/b/c"
+    const config = validConfig();
+    config.channels[0].pathFragment = "a/b";
+    config.channels[0].contracts[0].pathFragment = "c";
+    const file = write("rest.json", config);
+
+    // When & Then: the "/" needed to create the collision is rejected before it can occur
+    expect(() => loadRestApiConfig(file)).toThrow(/instance\.channels\[0\]\.pathFragment/);
+  });
+
   it("loads a channel marked as localhost", () => {
     const config = validConfig();
     const file = write("rest.json", {

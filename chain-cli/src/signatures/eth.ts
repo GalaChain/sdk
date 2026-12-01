@@ -41,21 +41,25 @@ const CURVE_ORDER = new BN("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD2
 
 const secpPrivKeyLength = {
   secpBase64: 44,
-  secpHex1: 62,
-  secpHex2: 64,
-  secpHex3: 66,
+  secpHexMin: 61,
+  secpHexMax: 64,
 
-  isHex: (length: number) => length >= secpPrivKeyLength.secpHex1 - 1 && length <= secpPrivKeyLength.secpHex3,
+  isHex: (length: number) => length >= secpPrivKeyLength.secpHexMin && length <= secpPrivKeyLength.secpHexMax,
 
-  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64,
-
-  isMissingTrailing0: (length: number) =>
-    length === secpPrivKeyLength.secpHex1 - 1 ||
-    length === secpPrivKeyLength.secpHex2 - 1 ||
-    length === secpPrivKeyLength.secpHex3 - 1
+  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64
 };
 
+// Kept consistent with @gala-chain/api's normalizePrivateKey: accept 61-64 hex
+// digits (optionally 0x-prefixed) or a 44-char base64 string, and always return
+// exactly 32 bytes, so a key accepted here also works for DTO signing.
 function normalizePrivateKey(input: string): Buffer {
+  // Determine the encoding before stripping a hexadecimal prefix. A base64 key
+  // can legitimately begin with the letters "0x", so recognize a base64 key by
+  // its full length first and keep those leading characters intact.
+  if (secpPrivKeyLength.isBase64(input.length) && isValidBase64(input)) {
+    return Buffer.from(input, "base64");
+  }
+
   const startsWith0x = input.startsWith("0x");
   const inputNo0x = startsWith0x ? input.slice(2) : input;
   const length = inputNo0x.length;
@@ -67,18 +71,18 @@ function normalizePrivateKey(input: string): Buffer {
       : undefined;
 
   if (encoding !== undefined) {
-    const missing0 = secpPrivKeyLength.isMissingTrailing0(length) ? "0" : "";
-    if (isValidHex(inputNo0x) || isValidBase64(inputNo0x)) {
-      return Buffer.from(missing0 + inputNo0x, encoding);
+    const isValid = encoding === "hex" ? isValidHex(inputNo0x) : isValidBase64(inputNo0x);
+    if (isValid) {
+      const normalized = encoding === "hex" ? inputNo0x.padStart(64, "0") : inputNo0x;
+      return Buffer.from(normalized, encoding);
     }
     throw new InvalidKeyError("Invalid private key.");
   } else {
     const excl0x = startsWith0x ? " (excluding trailing '0x')" : "";
     const errorMessage =
       `Cannot normalize secp256k1 private key. Got string of length ${length}, ` +
-      `but expected ${secpPrivKeyLength.secpBase64} for base46 encoding, ` +
-      `or ${secpPrivKeyLength.secpHex1}, ${secpPrivKeyLength.secpHex2} ` +
-      `or ${secpPrivKeyLength.secpHex3} for hex encoding${excl0x}.`;
+      `but expected ${secpPrivKeyLength.secpBase64} for base64 encoding, ` +
+      `or ${secpPrivKeyLength.secpHexMin} to ${secpPrivKeyLength.secpHexMax} for hex encoding${excl0x}.`;
     throw new InvalidKeyError(errorMessage);
   }
 }
@@ -285,7 +289,53 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
   return sigObject;
 }
 
+// A DER-encoded ECDSA signature is a SEQUENCE (0x30) whose declared content
+// length matches the remaining bytes and holds two INTEGER (0x02) fields, r and
+// s, that together consume the sequence exactly. The lengths are always
+// short-form because such a signature never reaches 128 bytes. DER integer
+// fields are variable-length, so recognize DER by this structure rather than by
+// a fixed list of overall string lengths. Parse the whole structure, not just
+// the header bytes, so a raw fixed-length signature that happens to begin with
+// these bytes is not mistaken for DER.
+function isDerEncodedSignature(hex: string): boolean {
+  if (hex.length < 16 || hex.length % 2 !== 0 || !isValidHex(hex)) {
+    return false;
+  }
+  const buffer = Buffer.from(hex, "hex");
+  // SEQUENCE tag with short-form length covering the rest of the buffer
+  if (buffer[0] !== 0x30 || buffer[1] !== buffer.length - 2) {
+    return false;
+  }
+  // INTEGER r
+  if (buffer[2] !== 0x02) {
+    return false;
+  }
+  const rLength = buffer[3];
+  const sTagIndex = 4 + rLength;
+  // INTEGER s must follow r and stay within the buffer
+  if (sTagIndex + 1 >= buffer.length || buffer[sTagIndex] !== 0x02) {
+    return false;
+  }
+  const sLength = buffer[sTagIndex + 1];
+  // r and s must consume the declared sequence content exactly
+  return sTagIndex + 2 + sLength === buffer.length;
+}
+
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
+  // DER format, optionally preceded by 0x
+  const derHex = s.startsWith("0x") ? s.slice(2) : s;
+  if (isDerEncodedSignature(derHex)) {
+    return secp256k1signatureFromDERHexString(derHex);
+  }
+
+  // DER format, encoded with base64
+  if (isValidBase64(s)) {
+    const hex = Buffer.from(s, "base64").toString("hex");
+    if (isDerEncodedSignature(hex)) {
+      return secp256k1signatureFromDERHexString(hex);
+    }
+  }
+
   // standard format with recovery parameter
   if (s.length === 130) {
     return secp256k1signatureFrom130HexString(s);
@@ -304,23 +354,9 @@ export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
     }
   }
 
-  // DER format, preceded by 0x
-  if (s.startsWith("0x") && s.length <= 146) {
-    return secp256k1signatureFromDERHexString(s.slice(2));
-  }
-
-  // DER format
-  if (s.length === 136 || s.length === 138 || s.length === 140 || s.length === 142 || s.length === 144) {
-    return secp256k1signatureFromDERHexString(s);
-  }
-
-  // DER format, encoded with base64
-  if (s.length === 96 || s.length === 92) {
-    const hex = Buffer.from(s, "base64").toString("hex");
-    return secp256k1signatureFromDERHexString(hex);
-  }
-
-  const errorMessage = `Unknown signature format. Expected 88, 92, 96, 130, 132, 136, 138, 140, 142, or 144 characters, but got ${s.length}`;
+  const errorMessage =
+    `Unknown signature format. Expected a recoverable signature (130 or 132 hex characters, ` +
+    `or 88 base64 characters) or a DER-encoded signature, but got a string of length ${s.length}`;
   throw new InvalidSignatureFormatError(errorMessage, { signature: s });
 }
 

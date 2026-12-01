@@ -37,6 +37,7 @@ import {
   transactionErrorMessageContains,
   transactionSuccess
 } from "@gala-chain/test";
+import { Span, SpanStatusCode } from "@opentelemetry/api";
 import { instanceToPlain, plainToInstance } from "class-transformer";
 import { Context } from "fabric-contract-api";
 import { inspect } from "util";
@@ -47,6 +48,7 @@ import TestGalaContract, {
   SuperheroDto,
   SuperheroQueryDto
 } from "../__test__/TestGalaContract";
+import { _resetTracingForTests } from "../tracing";
 import { GalaChainContext } from "../types";
 
 /*
@@ -116,6 +118,45 @@ describe("GalaContract transaction consistency", () => {
     contract.createContext = originalCreateContext;
     expect(await chaincode.invoke("TestGalaContract:Get", key1)).toEqual(transactionSuccess(value1));
     expect(await chaincode.invoke("TestGalaContract:Get", key2)).toEqual(transactionSuccess(value2));
+  });
+
+  it("should end the SERVER span as failed when afterTransaction throws before reaching its own end() call", async () => {
+    // Given
+    const previousEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+
+    let capturedSpan: Span | undefined;
+    contract.createContext = () => {
+      const ctx = contextWithoutCachedStub();
+      const originalStart = ctx.otel.start.bind(ctx.otel);
+      ctx.otel.start = (...args: Parameters<typeof originalStart>) => {
+        originalStart(...args);
+        capturedSpan = ctx.otel.current;
+      };
+      return ctx;
+    };
+
+    // When — flushWrites is missing on the unwrapped stub, so afterTransaction throws
+    // before it reaches its own ctx.otel.end() call at the end of the happy path.
+    const response = await chaincode
+      .invoke("TestGalaContract:Put", "test-key-save", "robot")
+      .catch((e: Error) => e.message ?? e);
+
+    // Then
+    expect(response).toEqual("ctx.stub.flushWrites is not a function");
+    expect(capturedSpan?.isRecording()).toBe(false);
+    expect((capturedSpan as unknown as { status?: { code?: SpanStatusCode } })?.status?.code).toBe(
+      SpanStatusCode.ERROR
+    );
+
+    contract.createContext = originalCreateContext;
+    await _resetTracingForTests();
+    if (previousEndpoint === undefined) {
+      delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    } else {
+      process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previousEndpoint;
+    }
   });
 
   it("should not save anything when afterTransaction is altered (no proper flushWrites called)", async () => {
@@ -291,15 +332,43 @@ describe("GalaContract.DryRun", () => {
         response: { Status: GalaChainResponseType.Success },
         reads: {
           [callerProfileKey]: "",
-          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: ""
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: "",
+          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: "",
+          // A key read before it is written stays in the read set rather than being evicted.
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: ""
         },
         writes: {
           [superhero.getCompositeKey()]: serialize({ age: 32, name: "Batman" }),
-          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
         },
         deletes: {}
       }
     });
+  });
+
+  it("should accept an inner dto that names the simulated operation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const method = "CreateSuperhero";
+    const dto = SuperheroDto.create("Batman", 32);
+    const innerOperation = "asset-channel_basic-asset_TestGalaContract:CreateSuperhero";
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method,
+      callerPublicKey,
+      dto: { ...(instanceToPlain(dto) as Record<string, unknown>), dtoOperation: innerOperation }
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: { Status: GalaChainResponseType.Success }
+        })
+      )
+    );
   });
 
   it("should support DryRun for evaluate operations (read existing object)", async () => {
@@ -432,6 +501,38 @@ describe("GalaContract.DryRun", () => {
     });
   });
 
+  it("should discard attempted business writes on a failed simulated method, keeping only the replay reservation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = await createValidDTO(KVDto, { key: "test-key-1", value: "robot", uniqueKey: "dry-run-uk" });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "ReturnErrorAfterPutState",
+      callerPublicKey,
+      dto: instanceToPlain(dto) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual({
+      Status: GalaChainResponseType.Success,
+      Data: {
+        response: transactionErrorMessageContains("Some error returned after put"),
+        reads: {
+          [callerProfileKey]: "",
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: "",
+          [`\u0000UNTX\u0000${dto.uniqueKey}\u0000`]: "",
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: ""
+        },
+        writes: {
+          [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
+        },
+        deletes: {}
+      }
+    });
+  });
+
   it("should return error response on method not found", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
@@ -485,6 +586,160 @@ describe("GalaContract.DryRun", () => {
 
     expect(response).toEqual(transactionErrorMessageContains("CuratorOrg"));
   });
+
+  it("should reject a same-channel external call during DryRun", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = plainToInstance(KVDto, { key: "test-key-1" });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "ReadViaExternalCall",
+      callerPublicKey,
+      dto: instanceToPlain(dto) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionErrorKey("SIMULATED_INVOKE_CHAINCODE")
+        })
+      )
+    );
+  });
+
+  it("keeps dry run mode and the simulated caller in a nested batch operation", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "BatchSubmit",
+      callerPublicKey,
+      dto: {
+        uniqueKey: "dry-run-batch-outer",
+        operations: [{ method: "GetCtxData", dto: { uniqueKey: "dry-run-batch-inner" } }]
+      }
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess([
+            transactionSuccess(expect.objectContaining({ callingUser: callerAlias }))
+          ])
+        })
+      )
+    );
+  });
+
+  it("keeps the multisig profile metadata when simulating on behalf of a caller", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const signers = ["client|signer-a", "client|signer-b"] as UserAlias[];
+    const profile = await createValidChainObject(UserProfile, {
+      alias: user.identityKey as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort(),
+      signers,
+      signatureQuorum: 2
+    });
+    const profileKey = `\u0000GCUP\u0000${user.ethAddress}\u0000`;
+    const chaincode = new TestChaincode([TestGalaContract], { [profileKey]: profile.serialize() });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      callerPublicKey: user.publicKey,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort(),
+            isMultisig: true,
+            signatureQuorum: 2,
+            allowedSigners: signers
+          })
+        })
+      )
+    );
+  });
+
+  it("loads the stored roles when simulating on behalf of a registered signer address", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const storedRoles = [...UserProfile.ADMIN_ROLES, ...UserProfile.DEFAULT_ROLES].sort();
+    const profile = await createValidChainObject(UserProfile, {
+      alias: user.identityKey as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: storedRoles,
+      signatureQuorum: 1
+    });
+    const profileKey = `\u0000GCUP\u0000${user.ethAddress}\u0000`;
+    const chaincode = new TestChaincode([TestGalaContract], { [profileKey]: profile.serialize() });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: user.identityKey as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: storedRoles,
+            isMultisig: false,
+            signatureQuorum: 1,
+            allowedSigners: [user.identityKey]
+          })
+        })
+      )
+    );
+  });
+
+  it("keeps default roles when simulating on behalf of an unknown signer address", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: user.identityKey as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess({
+            callingUser: user.identityKey,
+            roles: [...UserProfile.DEFAULT_ROLES],
+            isMultisig: false,
+            signatureQuorum: 0,
+            allowedSigners: [user.identityKey]
+          })
+        })
+      )
+    );
+  });
 });
 
 describe("unique keys", () => {
@@ -499,6 +754,52 @@ describe("unique keys", () => {
     expect(first).toEqual(transactionSuccess());
     expect(second).toEqual(transactionSuccess());
     expect(repeat).toEqual(transactionErrorKey("UNIQUE_TRANSACTION_CONFLICT"));
+  });
+});
+
+describe("response normalization", () => {
+  it("should wrap a business payload that carries a Status field as success data", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnStatusLikePayload");
+
+    // Then
+    expect(response).toEqual(transactionSuccess({ Status: 0, count: 3 }));
+  });
+
+  it("should wrap a null handler result as success data", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnNull");
+
+    // Then
+    expect(response).toEqual(transactionSuccess(null));
+  });
+
+  it("should reject a response envelope with an unsupported status", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ReturnUnsupportedStatus");
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("unsupported status"));
+  });
+
+  it("should return a normal error response when a handler throws a non-Error value", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:ThrowNull");
+
+    // Then
+    expect(response).toEqual(transactionError());
   });
 });
 
@@ -613,6 +914,37 @@ describe("GalaContract.Batch", () => {
     expect(chaincode.getWrites()).toEqual({});
   });
 
+  it("should reject a same-channel external call during batch evaluate", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [{ method: "ReadViaExternalCall", dto: { key: "test-key-1" } }]
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(transactionSuccess([transactionErrorKey("SIMULATED_INVOKE_CHAINCODE")]));
+  });
+
+  it("should fail the transaction when a handler returns an error after invoking external chaincode", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = plainToInstance(KVDto, {
+      key: "test-key-return",
+      value: "zerg",
+      uniqueKey: "unique-key-return"
+    });
+
+    // When
+    const response = chaincode.invoke("TestGalaContract:ReturnErrorAfterExternalCall", dto.serialize());
+
+    // Then
+    await expect(response).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
+    expect(chaincode.getWrites()).toEqual({});
+  });
+
   it("should support batch operations with no partial success", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
@@ -634,6 +966,63 @@ describe("GalaContract.Batch", () => {
     expect(response).toEqual(
       transactionErrorMessageContains(
         "Batch operation with index 1 failed with error: UNIQUE_TRANSACTION_CONFLICT: Unique transaction key unique-key-1 is already saved"
+      )
+    );
+  });
+
+  it("should disclose retained replay reservations when an atomic batch aborts", async () => {
+    // Given a no-partial-success batch whose first op succeeds and reserves a key,
+    // and whose second op fails on a duplicate key
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ],
+      noPartialSuccess: true
+    });
+
+    // When the batch aborts
+    const response = await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    // Then the error lists the replay reservations kept across the rollback
+    expect(response).toEqual(transactionErrorKey("BATCH_PARTIAL_SUCCESS_REQUIRED"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(
+        "Rolled back, but these replay reservations are kept: unique-key-1, unique-key-batch."
+      )
+    );
+  });
+
+  it("should escape control characters in retained replay reservations", async () => {
+    // Given a no-partial-success batch whose retained key contains a newline
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        {
+          method: "PutKv",
+          dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1\nFAKE LOG LINE" }
+        },
+        {
+          method: "PutKv",
+          dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-1\nFAKE LOG LINE" }
+        },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ],
+      noPartialSuccess: true
+    });
+
+    // When the batch aborts
+    const response = await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    // Then the error message escapes the newline instead of reproducing it as is
+    expect(response).toEqual(transactionErrorKey("BATCH_PARTIAL_SUCCESS_REQUIRED"));
+    expect(response).toEqual(
+      transactionErrorMessageContains(
+        "Rolled back, but these replay reservations are kept: unique-key-1\\x0aFAKE LOG LINE, unique-key-batch."
       )
     );
   });
@@ -697,6 +1086,105 @@ describe("GalaContract.Batch", () => {
       expect.stringContaining("unique-key-batch-2"),
       expect.stringContaining("test-key-3")
     ]);
+  });
+
+  it("should fail on reads limit exceeded", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ]
+    });
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "GetCachedKv", dto: { key: "test-key-1" } },
+        { method: "GetCachedKv", dto: { key: "test-key-2" } },
+        { method: "GetCachedKv", dto: { key: "test-key-3" } }
+      ],
+      readsLimit: 2
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([
+        transactionSuccess("robot"),
+        transactionSuccess("zerg"),
+        transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")
+      ])
+    );
+  });
+
+  it("should count rows fetched by a paginated read toward the reads limit", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const adminPrivateKey = process.env.DEV_ADMIN_PRIVATE_KEY as string;
+
+    const createSuperhero = (dto: SuperheroDto) =>
+      chaincode.invoke(
+        "TestGalaContract:CreateSuperhero",
+        dto
+          .withOperation("asset-channel_basic-asset_TestGalaContract:CreateSuperhero")
+          .signed(adminPrivateKey)
+          .serialize()
+      );
+
+    await createSuperhero(SuperheroDto.create("Batman", 32));
+    await createSuperhero(SuperheroDto.create("Penguin", 55));
+    await createSuperhero(SuperheroDto.create("Joker", 44));
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "QuerySuperheroesWithPagination", dto: { limit: 10 } },
+        { method: "QuerySuperheroesWithPagination", dto: { limit: 10 } }
+      ],
+      readsLimit: 2
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([transactionSuccess(), transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")])
+    );
+  });
+
+  it("should count rows fetched by a history read toward the reads limit", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch-history",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } }
+      ]
+    });
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "GetObjectHistory", dto: { objectId: "test-key-1" } },
+        { method: "GetObjectHistory", dto: { objectId: "test-key-2" } }
+      ],
+      readsLimit: 1
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([transactionSuccess(), transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")])
+    );
   });
 
   it("should fail on duplicate unique keys", async () => {

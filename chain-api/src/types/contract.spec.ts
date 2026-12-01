@@ -49,6 +49,17 @@ it("should deserialize array response", async () => {
   expect(deserialized.Data?.[0]?.maxSupply).toEqual(new BigNumber("50000000000"));
 });
 
+it("should preserve null data instead of constructing an object", () => {
+  // Given
+  const responseString = `{"Status":1,"Data":null}`;
+
+  // When
+  const deserialized = GalaChainResponse.deserialize(DummyClass, responseString);
+
+  // Then
+  expect(deserialized.Data).toBeNull();
+});
+
 it("should deserialize single string response", () => {
   // Given
   const responseString = `{"Status":1,"Data":"GALA"}`;

@@ -13,7 +13,12 @@
  * limitations under the License.
  */
 import { ValidationFailedError } from "../utils";
-import { UserAliasValidationResult, meansValidUserAlias, validateUserAlias } from "../validators";
+import {
+  UserAliasValidationResult,
+  excerptRejectedValue,
+  meansValidUserAlias,
+  validateUserAlias
+} from "../validators";
 
 /**
  * @description
@@ -31,7 +36,7 @@ export function asValidUserAlias(value: unknown): UserAlias {
   const result = validateUserAlias(value);
   if (!meansValidUserAlias(result)) {
     const key = UserAliasValidationResult[result];
-    throw new ValidationFailedError(`Invalid user alias (${key}): ${value}`);
+    throw new ValidationFailedError(`Invalid user alias (${key}): ${excerptRejectedValue(value)}`);
   }
   return value as UserAlias;
 }

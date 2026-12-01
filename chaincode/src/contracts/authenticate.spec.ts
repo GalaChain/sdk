@@ -67,6 +67,37 @@ describe("authenticate", () => {
     await expect(result).rejects.toThrow(expectedErrorMessage);
   });
 
+  it("ignores the environment override when authenticating as origin chaincode", async () => {
+    // Given
+    const savedOverride = process.env.GC_CHAINCODE_ID;
+    process.env.GC_CHAINCODE_ID = "configured-destination";
+
+    try {
+      const { ctx } = mockedContext();
+
+      // The signer claims the configured override, not the proposal's chaincode id.
+      const dto = new SubmitCallDTO();
+      dto.signerAddress = asValidUserRef(`service|configured-destination`);
+      dto.signature = undefined;
+
+      const expectedErrorMessage =
+        "Chaincode authorization failed. Got DTO with signerAddress: " +
+        `${dto.signerAddress}, but signed proposal has chaincodeId: basic-asset`;
+
+      // When
+      const result = authenticate(ctx, dto, undefined);
+
+      // Then
+      await expect(result).rejects.toThrow(expectedErrorMessage);
+    } finally {
+      if (savedOverride === undefined) {
+        delete process.env.GC_CHAINCODE_ID;
+      } else {
+        process.env.GC_CHAINCODE_ID = savedOverride;
+      }
+    }
+  });
+
   it("does not emit MISSING_SIGNER when public-key recovery throws", async () => {
     const { ctx } = mockedContext();
     const { privateKey } = signatures.genKeyPair();
@@ -86,13 +117,13 @@ describe("authenticate", () => {
 function mockedContext() {
   const signedProposal = {
     proposal: {
+      // Same shape as the generated ChaincodeProposalPayload set by fabric-shim
       payload: {
-        array: [
+        getInput_asU8: () =>
           Buffer.from(
-            "CusECAESEQoAEgtiYXNpYy1hc3NldBoAGtMECh9HYWxhQ2hhaW5Ub2tlbjpDcmVhdGVUb2tlbkNsYXNzCq0EeyJkZWNpbWFscyI6MCwiZGVzY3JpcHRpb24iOiJUaGlzIGlzIGEgdGVzdCBkZXNjcmlwdGlvbiEiLCJpbWFnZSI6Imh0dHBzOi8vYXBwLmdhbGEuZ2FtZXMvX251eHQvaW1nL2dhbGEtbG9nb19ob3Jpem9udGFsX3doaXRlLjhiMDQwOWMucG5nIiwiaXNOb25GdW5naWJsZSI6dHJ1ZSwibWF4Q2FwYWNpdHkiOiIxMCIsIm1heFN1cHBseSI6IjEwIiwibmFtZSI6Ik1lZ2FBeGUiLCJuZXR3b3JrIjoiR0MiLCJzaWduYXR1cmUiOiIwYTRhODRmYWRjNDI0NDdjNjFhNjg3ZTJkNDA1YTZjNDc5ZGY3OTllMmQ4OWNkNzliNTRjMzU5MjVjZDA5ZWI3NGVlN2Q0MGYyNGIwNjg0OWExNDc2NDZjZDM0ZWM1NzY5YmE3ZmY1MjA1Nzk2ZjFhYWJjYTI2MzYyNWRiZGE3YjFiIiwic3ltYm9sIjoiTUEiLCJ0b2tlbkNsYXNzIjp7ImFkZGl0aW9uYWxLZXkiOiJub25lIiwiY2F0ZWdvcnkiOiJXZWFwb24iLCJjb2xsZWN0aW9uIjoiTWlyYW5kdXNnY29sdHNkbWppYyIsInR5cGUiOiJNZWdhQXhlIn0sInVuaXF1ZUtleSI6IkxDd2xXQmVoS3JyQnlPZytCNWtvQk92MFhGNXJRT0tQMDhxYmQ0UGZCOWM9In0YAA==",
+            "CAESEQoAEgtiYXNpYy1hc3NldBoAGtMECh9HYWxhQ2hhaW5Ub2tlbjpDcmVhdGVUb2tlbkNsYXNzCq0EeyJkZWNpbWFscyI6MCwiZGVzY3JpcHRpb24iOiJUaGlzIGlzIGEgdGVzdCBkZXNjcmlwdGlvbiEiLCJpbWFnZSI6Imh0dHBzOi8vYXBwLmdhbGEuZ2FtZXMvX251eHQvaW1nL2dhbGEtbG9nb19ob3Jpem9udGFsX3doaXRlLjhiMDQwOWMucG5nIiwiaXNOb25GdW5naWJsZSI6dHJ1ZSwibWF4Q2FwYWNpdHkiOiIxMCIsIm1heFN1cHBseSI6IjEwIiwibmFtZSI6Ik1lZ2FBeGUiLCJuZXR3b3JrIjoiR0MiLCJzaWduYXR1cmUiOiIwYTRhODRmYWRjNDI0NDdjNjFhNjg3ZTJkNDA1YTZjNDc5ZGY3OTllMmQ4OWNkNzliNTRjMzU5MjVjZDA5ZWI3NGVlN2Q0MGYyNGIwNjg0OWExNDc2NDZjZDM0ZWM1NzY5YmE3ZmY1MjA1Nzk2ZjFhYWJjYTI2MzYyNWRiZGE3YjFiIiwic3ltYm9sIjoiTUEiLCJ0b2tlbkNsYXNzIjp7ImFkZGl0aW9uYWxLZXkiOiJub25lIiwiY2F0ZWdvcnkiOiJXZWFwb24iLCJjb2xsZWN0aW9uIjoiTWlyYW5kdXNnY29sdHNkbWppYyIsInR5cGUiOiJNZWdhQXhlIn0sInVuaXF1ZUtleSI6IkxDd2xXQmVoS3JyQnlPZytCNWtvQk92MFhGNXJRT0tQMDhxYmQ0UGZCOWM9In0YAA==",
             "base64"
           )
-        ]
       }
     }
   };

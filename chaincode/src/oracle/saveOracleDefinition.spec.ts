@@ -71,4 +71,26 @@ describe("saveOracleDefinition", () => {
       })
     ).rejects.toThrow(/not registered/);
   });
+
+  it("accepts an unregistered service authority", async () => {
+    const { ctx } = curatorContext();
+
+    const saved = await saveOracleDefinition(ctx, {
+      name: "price",
+      authorities: ["service|some-chaincode"]
+    });
+
+    expect(saved.authorities).toEqual(["service|some-chaincode"]);
+  });
+
+  it("rejects a reserved system alias as an authority", async () => {
+    const { ctx } = curatorContext();
+
+    await expect(
+      saveOracleDefinition(ctx, {
+        name: "price",
+        authorities: ["EthereumBridge"]
+      })
+    ).rejects.toThrow(/reserved system alias/);
+  });
 });

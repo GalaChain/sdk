@@ -17,4 +17,5 @@ export * from "./decorators";
 export * from "./IsUserAlias";
 export * from "./IsUserRef";
 export * from "./IsValidChainAddress";
+export * from "./rejectedValueExcerpt";
 export * from "./transform-decorators";

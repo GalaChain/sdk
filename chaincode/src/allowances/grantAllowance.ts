@@ -16,6 +16,7 @@ import {
   AllowanceKey,
   AllowanceType,
   ChainObject,
+  GrantAllowanceDto,
   GrantAllowanceQuantity,
   TokenAllowance,
   TokenBalance,
@@ -35,7 +36,8 @@ import { instanceToPlain } from "class-transformer";
 
 import { fetchBalances } from "../balances";
 import { fetchKnownBurnCount } from "../burns/fetchBurns";
-import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import { readMintSupply } from "../mint/fetchMintSupply";
 import { resolveUserAlias } from "../services";
 import { fetchTokenInstance } from "../token";
 import {
@@ -59,6 +61,7 @@ import {
   DuplicateAllowanceError,
   DuplicateUserError,
   GrantAllowanceFailedError,
+  GrantAllowancePartialKeyExpansionLimitExceededError,
   InvalidTokenOwnerError,
   MintCapacityExceededError,
   TotalSupplyExceededError
@@ -87,10 +90,19 @@ async function grantAllowanceByPartialKey(
 
   const fetchAllowanceOps: Promise<TokenAllowance[]>[] = [];
 
+  // A partial key expands over every recipient, matching balance and NFT instance. Bound
+  // the resulting pair count here, before any lookup or write work is scheduled for it.
+  let expandedPairs = 0;
+
   for (const { user: grantedToUser } of quantities) {
     for (const balance of tokenBalances) {
       if (balance.containsAnyNftInstanceId()) {
         for (const balanceInstance of balance.getNftInstanceIds()) {
+          expandedPairs++;
+          if (expandedPairs > GrantAllowanceDto.MAX_AGGREGATE_EXPANSION) {
+            throw new GrantAllowancePartialKeyExpansionLimitExceededError();
+          }
+
           const allowanceQueryParamsForBalance = [
             grantedToUser,
             balance.collection,
@@ -112,6 +124,11 @@ async function grantAllowanceByPartialKey(
           );
         }
       } else {
+        expandedPairs++;
+        if (expandedPairs > GrantAllowanceDto.MAX_AGGREGATE_EXPANSION) {
+          throw new GrantAllowancePartialKeyExpansionLimitExceededError();
+        }
+
         // no instanceIds on balance, assume fungible TokenClass
         const allowanceQueryParamsForBalance = [
           grantedToUser,
@@ -147,10 +164,16 @@ async function grantAllowanceByPartialKey(
       });
   }
 
+  // Only still-useable historical allowances count as existing coverage. An exhausted
+  // row cannot be restored by changing its uses or expiry, so it must not suppress a
+  // fresh grant, and refreshing expired or exhausted rows must not revive their
+  // residual quantity. Recipient/instance pairs without a useable row get a fresh grant.
+  const useableAllowances = tokenAllowances.filter((allowance) => allowanceIsUseable(ctx, allowance));
+
   //refresh existing allowances
   await refreshAllowances(
     ctx,
-    tokenAllowances.map((allowance) => {
+    useableAllowances.map((allowance) => {
       const allowKey = new AllowanceKey();
       allowKey.grantedTo = allowance.grantedTo;
       allowKey.collection = allowance.collection;
@@ -187,7 +210,7 @@ async function grantAllowanceByPartialKey(
       allowanceInstanceKeys.forEach((allowanceKey) => {
         const remaining = quantities.filter(
           (quantity) =>
-            tokenAllowances.findIndex(
+            useableAllowances.findIndex(
               (allowance) =>
                 allowance.grantedTo === quantity.user &&
                 allowance.collection === allowanceKey.collection &&
@@ -262,6 +285,9 @@ export function ensureQuantityCanBeMinted(
   totalKnownMintAllowanceCount?: BigNumber,
   totalKnownBurnsCount?: BigNumber
 ): boolean {
+  // maxSupply is a lifetime cap on gross minted supply: burns do not free room to mint more.
+  // Grant and mint therefore run the same gross check of stored supply plus the new quantity
+  // against maxSupply.
   // todo: remove if applicable when totalSupply is fully deprecated
   // temporary hotfix for supporting maxSupply in the legacy MintToken function
   if (
@@ -281,16 +307,13 @@ export function ensureQuantityCanBeMinted(
     totalKnownMintAllowanceCount = new BigNumber("0");
   }
 
-  // Note older implementation had checked tokenClass.totalBurned,
-  // however `burnTokens` had not been updating this value due to MVCC READ CONFLICTs,
-  // so setting a default of 0 for backwards compatibility is the same result.
-  // enforcing burns on mint capacity will require moving to the high throughput mint implementation
+  // totalKnownBurnsCount is accepted for backward compatibility but no longer affects the cap,
+  // because maxSupply is a lifetime cap on gross minted supply and burns do not free room.
   if (!totalKnownBurnsCount) {
     totalKnownBurnsCount = new BigNumber("0");
   }
 
   // If there is a maxCapacity, then total mint allowance cannot exceed that
-  // If there is a maxSupply, then total mint allowance - burn quantity cannot exceed that
   if (
     tokenClass.maxCapacity &&
     tokenClass.maxCapacity.isGreaterThan(new BigNumber(0)) &&
@@ -299,13 +322,11 @@ export function ensureQuantityCanBeMinted(
     throw new MintCapacityExceededError(tokenClass.getCompositeKey(), tokenClass.maxCapacity, quantity);
   }
 
+  // If there is a maxSupply, then total mint allowance cannot exceed that
   if (
     tokenClass.maxSupply &&
     tokenClass.maxSupply.isGreaterThan(new BigNumber(0)) &&
-    totalKnownMintAllowanceCount
-      .minus(totalKnownBurnsCount)
-      .plus(quantity)
-      .isGreaterThan(tokenClass.maxSupply)
+    totalKnownMintAllowanceCount.plus(quantity).isGreaterThan(tokenClass.maxSupply)
   ) {
     throw new TotalSupplyExceededError(tokenClass.getCompositeKey(), tokenClass.maxSupply, quantity);
   }
@@ -353,7 +374,7 @@ async function putAllowancesOnChain(
       additionalKey: instanceKey.additionalKey,
       instance: instanceKey.instance,
       quantity: quantities[index].quantity,
-      uses: quantities[index].quantity.isFinite() ? uses : new BigNumber(Infinity),
+      uses,
       expires,
       allowanceType: allowanceType,
       grantedBy: ctx.callingUser,
@@ -363,6 +384,11 @@ async function putAllowancesOnChain(
 
     if (quantities[index].quantity.isFinite()) {
       newAllowance.quantitySpent = new BigNumber(0);
+    }
+
+    // Keep a use counter whenever either the quantity or the use count is finite, so each
+    // consumption is recorded and a finite use count is enforced even when the quantity is unlimited.
+    if (quantities[index].quantity.isFinite() || uses.isFinite()) {
       newAllowance.usesSpent = new BigNumber(0);
     }
 
@@ -375,18 +401,19 @@ async function putAllowancesOnChain(
       await preventDuplicateAllowance(ctx, newAllowance);
     }
 
-    // Allowances granted in one transaction share the same created time, so a repeated grant would overwrite
-    // an allowance that has not been used yet.
-    await preventAllowanceOverwrite(ctx, newAllowance);
+    // Allowances granted in one transaction share the same created time, so a repeated grant lands
+    // on the same key. A still-useable allowance there is rejected; an exhausted or expired one is
+    // merged into instead of overwritten, so earlier claim records at that key are kept.
+    const allowanceToPut = await resolveAllowanceOverwrite(ctx, newAllowance);
 
-    await putChainObject(ctx, newAllowance);
+    await putChainObject(ctx, allowanceToPut);
     // todo: this code appears to be writing an un-modified tokenClass on every mint allowance grant...?
     // I don't see code that increments the totalSupply, totalMintAllowanceSupply, etc.
     // can it just be removed as we migrate to TokenMintAllowanceRequest for knownMintAllowanceRequest totals?
     // if (allowanceType === AllowanceType.Mint) {
     //   await putChainObject(ctx, tokenClass);
     // }
-    returnArray.push(newAllowance);
+    returnArray.push(allowanceToPut);
   }
 
   return returnArray;
@@ -412,6 +439,9 @@ export async function putMintAllowanceRequestsOnChain(
 
     const grantedTo = quantities[index].user;
 
+    // Invariant: every request written here for the same class in one transaction records the
+    // same reconciled baseline, computed once before this loop. Supply reconstruction relies on
+    // grants that share a created time carrying one baseline, so do not recompute it per grant.
     // Ledger entry for new mint allowance qty
     const mintAllowanceEntry = await createValidRangedChainObject(TokenMintAllowanceRequest, {
       id: "-", // hack to avoid compilation error
@@ -520,9 +550,27 @@ export async function putMintAllowancesOnChain(
  */
 export async function grantAllowance(
   ctx: GalaChainContext,
-  { tokenInstance: tokenInstanceQueryKey, allowanceType, quantities, uses, expires }: GrantAllowanceParams
+  {
+    tokenInstance: tokenInstanceQueryKey,
+    allowanceType,
+    quantities: quantityRefs,
+    uses,
+    expires
+  }: GrantAllowanceParams
 ): Promise<TokenAllowance[]> {
   // This can be batched by passing multiple people
+
+  // Resolve each recipient to its canonical alias so the stored allowance, its
+  // lookups and later spending paths all use the same key, instead of a literal
+  // reference that those paths never reach.
+  const quantities: GrantAllowanceQuantity[] = [];
+  for (const quantity of quantityRefs) {
+    quantities.push(
+      Object.assign(new GrantAllowanceQuantity(), quantity, {
+        user: await resolveUserAlias(ctx, quantity.user)
+      })
+    );
+  }
 
   if (new Set(quantities.map((i) => i.user)).size !== quantities.length) {
     throw new DuplicateUserError(quantities.map((q) => q.user));
@@ -553,7 +601,10 @@ export async function grantAllowance(
       );
     }
 
-    if (tokenClass.isNonFungible && !instanceKey.instance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
+    // Mint allowances are always redeemed at the fungible instance, for both fungible and
+    // non-fungible classes: the actual NFT instance is not known until mint time. Reject any
+    // other instance instead of granting into a namespace redemption will never query.
+    if (!instanceKey.instance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
       throw new NftInstanceAllowanceMismatchError(instanceKey.instance, AllowanceType.Mint);
     }
 
@@ -564,10 +615,21 @@ export async function grantAllowance(
     // we expect MVCC conflicts in this case when multiple legacy grant mint allowance requests happen in the same block
     // only one will win, and be correct, subsequent requests in the same block would miss the others and potentially oversupply the token
     // using the legacy grantAllowance for mints and patching in an accurate supply counter can't work, supporting this method has the above tradeoff
+    await ensureLatestMintAllowanceGrant(ctx, tokenClass);
     const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 1);
     const knownBurnsCount = await fetchKnownBurnCount(ctx, tokenClass);
 
-    ensureQuantityCanBeMinted(tokenClass, totalQuantity, knownMintAllowanceSupply, knownBurnsCount);
+    // The reconstruction only counts grants recorded since the first request row, so add the
+    // historical baseline seeded on the class at creation before checking cumulative capacity,
+    // otherwise a positive seeded total is ignored and later grants can exceed it.
+    const totalKnownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
+
+    // The minted-supply check below reads tokenClass.totalSupply directly. Reconcile it with the
+    // mint-request history first, using the same baseline redemption uses, so a grant is not
+    // admitted against a stale lower total that redemption would later reject.
+    tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
+
+    ensureQuantityCanBeMinted(tokenClass, totalQuantity, totalKnownMintAllowanceSupply, knownBurnsCount);
 
     const tokenAllowances = await putAllowancesOnChain(
       ctx,
@@ -623,7 +685,10 @@ export async function grantAllowance(
   }
 }
 
-async function preventAllowanceOverwrite(ctx: GalaChainContext, tokenAllowance: TokenAllowance) {
+async function resolveAllowanceOverwrite(
+  ctx: GalaChainContext,
+  tokenAllowance: TokenAllowance
+): Promise<TokenAllowance> {
   const key = tokenAllowance.getCompositeKey();
   const existing = await getObjectByKey(ctx, TokenAllowance, key).catch((e) => {
     if (e instanceof ObjectNotFoundError) {
@@ -632,9 +697,29 @@ async function preventAllowanceOverwrite(ctx: GalaChainContext, tokenAllowance: 
     throw e;
   });
 
-  if (existing !== undefined && allowanceIsUseable(ctx, existing)) {
+  if (existing === undefined) {
+    return tokenAllowance;
+  }
+
+  if (allowanceIsUseable(ctx, existing)) {
     throw new DuplicateAllowanceError(key, instanceToPlain(tokenAllowance));
   }
+
+  // The existing allowance at this key is exhausted or expired. Merge the new grant into it,
+  // like mint allowance requests merge, instead of replacing it, and adopt the new expiry.
+  // The existing allowance counts as exhausted once either its uses or its quantity run out,
+  // so its unspent remainder must not be restored by the merge. Build the merged totals on top
+  // of the spent counters rather than the old totals: quantity = quantitySpent + new quantity
+  // and uses = usesSpent + new uses, so only the new grant is available. Keeping quantitySpent
+  // and usesSpent also means the next claim continues at usesSpent + 1 and does not reuse an
+  // earlier TokenClaim key recorded under this same allowance key.
+  const quantitySpent = existing.quantitySpent ?? new BigNumber(0);
+  const usesSpent = existing.usesSpent ?? new BigNumber(0);
+  existing.quantity = quantitySpent.plus(tokenAllowance.quantity);
+  existing.uses = usesSpent.plus(tokenAllowance.uses);
+  existing.expires = tokenAllowance.expires;
+
+  return existing;
 }
 
 export async function preventDuplicateAllowance(

@@ -78,6 +78,19 @@ describe("private key", () => {
     // Then
     expect(normalized.toString("hex")).toEqual(privateKey);
   });
+
+  it("should accept a base64 private key beginning with the letters 0x", () => {
+    // Given
+    const hexKey = "d316b58596cb29ff3adf3e181c4f648f6853bb3e00bdd3a0a7cae3c3310b2c32";
+    const base64Key = Buffer.from(hexKey, "hex").toString("base64");
+
+    // When
+    const normalized = signatures.normalizePrivateKey(base64Key);
+
+    // Then
+    expect(base64Key.startsWith("0x")).toBe(true);
+    expect(normalized.toString("hex")).toEqual(hexKey);
+  });
 });
 
 describe("public key", () => {
@@ -382,6 +395,48 @@ describe("signatures", () => {
     });
   });
 
+  it("should parse short DER signatures recognized by structure", async () => {
+    // Given
+    // A DER signature with a 31-byte r and a 30-byte s, i.e. 134 hex characters -
+    // a valid length outside the previously recognized hex length list.
+    const shortDerHex =
+      "3041021f30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f" +
+      "021e14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65";
+    const expected = {
+      r: new BN("30ef238065ff606bcb59ce9b40923bb1f86777056eabbf77ecbefd101d207f", "hex"),
+      s: new BN("14d3aed3bf7e07cb3bf2ef2c06cfde6db461eea8f58827df5b0fa4185d65", "hex"),
+      recoveryParam: undefined
+    };
+
+    // When
+    const fromHex = signatures.parseSecp256k1Signature(shortDerHex);
+    const fromPrefixedHex = signatures.parseSecp256k1Signature(`0x${shortDerHex}`);
+    const fromBase64 = signatures.parseSecp256k1Signature(Buffer.from(shortDerHex, "hex").toString("base64"));
+
+    // Then
+    expect(fromHex).toEqual(expected);
+    expect(fromPrefixedHex).toEqual(expected);
+    expect(fromBase64).toEqual(expected);
+  });
+
+  it("should parse a recoverable signature whose body begins with DER-like bytes", () => {
+    // Given
+    // A raw 65-byte recoverable signature whose r starts 0x30 0x3f 0x02, matching
+    // the DER SEQUENCE tag, a length equal to the remaining bytes, and the INTEGER
+    // tag. Structure-based detection must not route it to the DER parser.
+    const rawSigHex = "303f02" + "00".repeat(29) + "00".repeat(31) + "01" + "1b";
+
+    // When
+    const fromHex = signatures.parseSecp256k1Signature(rawSigHex);
+    const fromBase64 = signatures.parseSecp256k1Signature(Buffer.from(rawSigHex, "hex").toString("base64"));
+
+    // Then
+    expect(fromHex.r.eq(new BN("303f02" + "00".repeat(29), "hex"))).toBe(true);
+    expect(fromHex.s.eq(new BN(1))).toBe(true);
+    expect(fromHex.recoveryParam).toBe(0);
+    expect(fromBase64).toEqual(fromHex);
+  });
+
   it("test metamask signatures vs galachain signatures", async () => {
     // Given
     // Note: uniqueKey will be different for each payload
@@ -678,5 +733,160 @@ describe("EIP-712", () => {
 
     expect(recoverPubKey(signature42, dtoWithChainId(42))).toEqual(keyPair.publicKey);
     expect(recoverPubKey(`42:${signature42}`, dtoWithChainId(42))).toEqual(keyPair.publicKey);
+  });
+
+  it("should verify a prefixed signature with a chainId above the safe-integer range", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const largeChainId = "9007199254740993"; // Number.MAX_SAFE_INTEGER + 2
+
+    const dto = sampleDto();
+    const dtoWithLargeChainId = { ...dto, domain: { ...dto.domain, chainId: largeChainId } };
+    const signature = signatures.getSignature(dtoWithLargeChainId, privateKey);
+
+    // When
+    const isValid = signatures.isValid(
+      `${largeChainId}:${signature}`,
+      dtoWithLargeChainId,
+      keyPair.publicKey
+    );
+    const recovered = signatures.recoverPublicKey(`${largeChainId}:${signature}`, dtoWithLargeChainId);
+
+    // Then
+    expect(isValid).toEqual(true);
+    expect(recovered).toEqual(keyPair.publicKey);
+  });
+
+  it("should keep the caller's domain intact when a chainId prefix overrides it", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+
+    const dto = sampleDto();
+    dto.domain.chainId = 1;
+    const signatureChainId1 = signatures.getSignature(dto, privateKey);
+
+    // the DTO visible to the verifier reports a different chain id than the one signed
+    dto.domain.chainId = 42;
+
+    // When
+    const isValid = signatures.isValid(`1:${signatureChainId1}`, dto, keyPair.publicKey);
+    const recovered = signatures.recoverPublicKey(`1:${signatureChainId1}`, dto);
+
+    // Then
+    expect(isValid).toEqual(true);
+    expect(recovered).toEqual(keyPair.publicKey);
+    // the override is applied to a copy, so the caller's DTO still reports its own domain
+    expect(dto.domain.chainId).toEqual(42);
+  });
+
+  it("should keep the caller's domain intact when a chainId prefix clears it", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+
+    const dtoNoChainId = sampleDto();
+    delete dtoNoChainId.domain.chainId;
+    const signatureNoChainId = signatures.getSignature(dtoNoChainId, privateKey);
+
+    const dto = sampleDto();
+    dto.domain.chainId = 7;
+
+    // When
+    const isValid = signatures.isValid(`:${signatureNoChainId}`, dto, keyPair.publicKey);
+
+    // Then
+    expect(isValid).toEqual(true);
+    // clearing the chain id for verification does not remove it from the caller's DTO
+    expect(dto.domain.chainId).toEqual(7);
+  });
+
+  it("should reject a signature with a malformed chainId prefix", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(`abc:${signature}`)).toThrow();
+    expect(() => signatures.parseSecp256k1Signature(`12xyz:${signature}`)).toThrow();
+  });
+
+  it("should reject a signature with an over-long chainId prefix", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const overLongPrefix = "9".repeat(79); // one digit beyond the uint256 bound
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(`${overLongPrefix}:${signature}`)).toThrow(
+      InvalidSignatureFormatError
+    );
+  });
+
+  it("should reject a signature longer than the supported wrapper", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const oversized = `1:${signature}${"0".repeat(500)}`;
+
+    // When & Then
+    expect(() => signatures.parseSecp256k1Signature(oversized)).toThrow(InvalidSignatureFormatError);
+  });
+
+  it("should reject a signature body longer than the supported wrapper", () => {
+    // Given
+    const oversizedBody = "0".repeat(500);
+
+    // When & Then
+    expect(() => normalizeSecp256k1Signature(oversizedBody)).toThrow(InvalidSignatureFormatError);
+  });
+
+  it("should not carry the whole oversized signature in the error message or payload", () => {
+    // Given
+    const keyPair = sampleKeyPair();
+    const privateKey = signatures.normalizePrivateKey(keyPair.privateKey);
+    const signature = signatures.getSignature(sampleDto(), privateKey);
+    const oversized = `1:${signature}${"0".repeat(500)}`;
+
+    // When
+    let caught: unknown;
+    try {
+      signatures.parseSecp256k1Signature(oversized);
+    } catch (e) {
+      caught = e;
+    }
+
+    // Then
+    const error = caught as InstanceType<typeof InvalidSignatureFormatError>;
+    expect(error).toBeInstanceOf(InvalidSignatureFormatError);
+    expect(error.message).not.toContain(oversized);
+    expect(JSON.stringify(error.payload)).not.toContain(oversized);
+    expect(error.payload?.length).toEqual(oversized.length);
+    expect(error.payload?.prefix).toEqual(oversized.slice(0, 16));
+  });
+
+  it("should not carry the whole oversized signature body in the error message or payload", () => {
+    // Given
+    const oversizedBody = "0".repeat(500);
+
+    // When
+    let caught: unknown;
+    try {
+      normalizeSecp256k1Signature(oversizedBody);
+    } catch (e) {
+      caught = e;
+    }
+
+    // Then
+    const error = caught as InstanceType<typeof InvalidSignatureFormatError>;
+    expect(error).toBeInstanceOf(InvalidSignatureFormatError);
+    expect(error.message).not.toContain(oversizedBody);
+    expect(JSON.stringify(error.payload)).not.toContain(oversizedBody);
+    expect(error.payload?.length).toEqual(oversizedBody.length);
+    expect(error.payload?.prefix).toEqual(oversizedBody.slice(0, 16));
   });
 });

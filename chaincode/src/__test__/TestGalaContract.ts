@@ -50,8 +50,13 @@ import {
   requireCuratorAuth,
   saveRequest
 } from "../contracts";
+import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
-import { getObjectsByPartialCompositeKey, putChainObject } from "../utils";
+import {
+  getObjectsByPartialCompositeKey,
+  getObjectsByPartialCompositeKeyWithPagination,
+  putChainObject
+} from "../utils";
 
 export class SuperheroDto extends SubmitCallDTO {
   @IsNotEmpty()
@@ -77,6 +82,16 @@ export class SuperheroQueryDto extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => SuperheroDto)
   public saveBeforeReturn: SuperheroDto[];
+}
+
+export class SuperheroPaginationDto extends ChainCallDTO {
+  @IsOptional()
+  @IsString()
+  public bookmark?: string;
+
+  @IsOptional()
+  @IsPositive()
+  public limit?: number;
 }
 
 export class Superhero extends ChainObject {
@@ -128,6 +143,12 @@ export default class TestGalaContract extends GalaContract {
       const value = String(params.value ?? "");
       await ctx.stub.putState(key, Buffer.from(value));
       return { key, value };
+    },
+    ["TestGalaContract:ApplyErrorAfterExternalCall"]: async (ctx, params) => {
+      await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+      const key = String(params.key);
+      await ctx.stub.putState(key, Buffer.from(String(params.value ?? "")));
+      throw new NotImplementedError("Some error after external call was invoked");
     }
   };
 
@@ -152,6 +173,51 @@ export default class TestGalaContract extends GalaContract {
       },
       dto.uniqueKey as string
     );
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async RequestErrorAfterExternalCall(ctx: GalaChainContext, dto: KVDto): Promise<unknown> {
+    return saveRequest(
+      ctx,
+      this.getName(),
+      "TestGalaContract:ApplyErrorAfterExternalCall",
+      {
+        key: dto.key,
+        value: dto.value
+      },
+      dto.uniqueKey as string
+    );
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async ReturnErrorAfterExternalCall(
+    ctx: GalaChainContext,
+    dto: KVDto
+  ): Promise<GalaChainResponse<void>> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+    return GalaChainResponse.Error(new NotImplementedError("Some error returned after external call"));
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async ReturnErrorAfterPutState(ctx: GalaChainContext, dto: KVDto): Promise<GalaChainResponse<void>> {
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+    return GalaChainResponse.Error(new NotImplementedError("Some error returned after put"));
   }
 
   @Transaction()
@@ -199,6 +265,17 @@ export default class TestGalaContract extends GalaContract {
     return response;
   }
 
+  @UnsignedEvaluate({
+    in: KVDto
+  })
+  public async GetCachedKv(ctx: GalaChainContext, dto: KVDto): Promise<string> {
+    const response = (await ctx.stub.getCachedState(dto.key)).toString();
+    if (response === "") {
+      throw new NotFoundError(`Object ${dto.key} not found`);
+    }
+    return response;
+  }
+
   @GalaTransaction({
     type: SUBMIT,
     in: KVDto,
@@ -208,6 +285,22 @@ export default class TestGalaContract extends GalaContract {
   public async ErrorAfterPutKv(ctx: GalaChainContext, dto: KVDto): Promise<void> {
     await this.PutKv(ctx, dto);
     throw new NotImplementedError("Some error after put was invoked");
+  }
+
+  // Consumes a one-time proof (dto.value) flagged to roll back with its effect,
+  // then writes dto.key, mirroring how a fee credit records its proof and balance.
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async PutKvWithProof(ctx: GalaChainContext, dto: KVDto): Promise<void> {
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, dto.value as string, {
+      global: true,
+      rollbackWithEffect: true
+    });
+    await ctx.stub.putState(dto.key, Buffer.from("credited"));
   }
 
   @GalaTransaction({
@@ -220,6 +313,14 @@ export default class TestGalaContract extends GalaContract {
     await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
     await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
     throw new NotImplementedError("Some error after external call was invoked");
+  }
+
+  @UnsignedEvaluate({
+    in: KVDto
+  })
+  public async ReadViaExternalCall(ctx: GalaChainContext, dto: KVDto): Promise<string> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Get", "{}"], "");
+    return dto.key;
   }
 
   @Transaction()
@@ -266,6 +367,22 @@ export default class TestGalaContract extends GalaContract {
     );
 
     return getObjectsByPartialCompositeKey(ctx, Superhero.INDEX_KEY, [], Superhero);
+  }
+
+  @GalaTransaction({
+    type: EVALUATE,
+    in: SuperheroPaginationDto,
+    out: "object"
+  })
+  public async QuerySuperheroesWithPagination(ctx: GalaChainContext, dto: SuperheroPaginationDto) {
+    return getObjectsByPartialCompositeKeyWithPagination(
+      ctx,
+      Superhero.INDEX_KEY,
+      [],
+      Superhero,
+      dto.bookmark,
+      dto.limit
+    );
   }
 
   @GalaTransaction({
@@ -396,5 +513,54 @@ export default class TestGalaContract extends GalaContract {
       txId: ctx.stub.getTxID(),
       txUnixTime: ctx.txUnixTime
     };
+  }
+
+  @GalaTransaction({
+    type: EVALUATE,
+    in: ChainCallDTO,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async GetAuthCtxData(ctx: GalaChainContext, dto: ChainCallDTO): Promise<unknown> {
+    return {
+      callingUser: ctx.callingUser,
+      roles: ctx.callingUserRoles,
+      isMultisig: ctx.isMultisig,
+      signatureQuorum: ctx.callingUserSignatureQuorum,
+      allowedSigners: ctx.callingUserAllowedSigners
+    };
+  }
+
+  @GalaTransaction({
+    type: EVALUATE,
+    out: "object"
+  })
+  public async ReturnStatusLikePayload(ctx: GalaChainContext): Promise<unknown> {
+    // Business data that happens to carry a numeric Status field.
+    return { Status: 0, count: 3 };
+  }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
+  public async ReturnNull(ctx: GalaChainContext): Promise<unknown> {
+    return null;
+  }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
+  public async ReturnUnsupportedStatus(ctx: GalaChainContext): Promise<unknown> {
+    // A response envelope whose Status is neither Success nor Error.
+    const response = GalaChainResponse.Success<unknown>({ ok: true });
+    (response as { Status: number }).Status = 2;
+    return response;
+  }
+
+  @GalaTransaction({
+    type: EVALUATE
+  })
+  public async ThrowNull(ctx: GalaChainContext): Promise<unknown> {
+    // Handler throws a non-Error value to exercise error normalization.
+    throw null;
   }
 }

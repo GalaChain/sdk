@@ -23,6 +23,8 @@ import {
   IsString,
   Min,
   ValidateNested,
+  ValidationArguments,
+  registerDecorator,
   validate
 } from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
@@ -88,9 +90,25 @@ export class TokenQuantityNotUnlockedError extends ValidationFailedError {
   }
 }
 
+export class TooManyLockedHoldsError extends ValidationFailedError {
+  constructor(owner: string, tokenClass: TokenClassKeyProperties, max: number) {
+    const tokenClassKey = TokenClassKey.toStringKey(tokenClass);
+    super(`Balance of ${owner} for ${tokenClassKey} already has the maximum of ${max} active locked holds`, {
+      owner,
+      tokenClassKey,
+      max
+    });
+  }
+}
+
 export class TokenBalance extends ChainObject {
   @Exclude()
   public static readonly INDEX_KEY = "GCTB";
+
+  // Independent of any quantity limit: caps how many active holds a single balance can
+  // accumulate, regardless of their quantity. Checked only when a new hold is added, so it
+  // does not reject balances whose already-stored holds exceed it.
+  public static readonly MAX_LOCKED_HOLDS = 1000;
 
   @ChainKey({ position: 0 })
   @IsUserAlias()
@@ -174,7 +192,11 @@ export class TokenBalance extends ChainObject {
   public limit?: TokenBalanceLimit;
 
   @JSONSchema({
-    description: "Optional destination restrictions for fungible subtract."
+    description:
+      "Optional destination restrictions for fungible subtract. When restricted to a non-empty allow " +
+      "list, burn is not an allowed target, so a fee charged against this balance can only be paid if " +
+      "its split sends the whole quantity to allow-listed recipients; a split with a positive burn " +
+      "share is rejected."
   })
   @IsOptional()
   @ValidateNested()
@@ -242,6 +264,9 @@ export class TokenBalance extends ChainObject {
 
     // update quantity
     this.quantity = new BigNumber(this.instanceIds.length);
+
+    // an instance no longer in this balance keeps no holds of its own
+    this.clearHolds(instanceId, currentTime);
   }
 
   public lockInstance(hold: TokenHold, currentTime: number): void {
@@ -249,10 +274,14 @@ export class TokenBalance extends ChainObject {
     this.ensureInstanceIsInBalance(hold.instanceId);
     this.ensureInstanceIsNotLockedWithTheSameName(hold.instanceId, hold.name, currentTime);
 
-    this.lockedHolds = [...this.getUnexpiredLockedHolds(currentTime), hold];
+    const unexpiredLockedHolds = this.getUnexpiredLockedHolds(currentTime);
+    this.ensureLockedHoldsWithinLimit(unexpiredLockedHolds.length);
+    this.lockedHolds = [...unexpiredLockedHolds, hold];
   }
 
   public unlockInstance(instanceId: BigNumber, name: string | undefined, currentTime: number): void {
+    this.ensureInstanceIsNft(instanceId);
+
     const unexpiredLockedHolds = this.getUnexpiredLockedHolds(currentTime);
     const updated = unexpiredLockedHolds.filter((h) => !h.matches(instanceId, name));
 
@@ -263,6 +292,20 @@ export class TokenBalance extends ChainObject {
     this.lockedHolds = updated;
   }
 
+  /**
+   * Determine whether the given NFT hold may be released by the provided user,
+   * following the same rules as ordinary NFT unlocking: when a lock authority
+   * is set, only that authority may release it; otherwise the hold creator or
+   * the balance owner may release it.
+   */
+  public isNftHoldReleasableBy(hold: TokenHold, user: UserAlias): boolean {
+    if (hold.lockAuthority !== undefined) {
+      return hold.lockAuthority === user;
+    }
+
+    return hold.createdBy === user || this.owner === user;
+  }
+
   public clearHolds(instanceId: BigNumber, currentTime: number): void {
     this.ensureInstanceIsNft(instanceId);
 
@@ -271,6 +314,8 @@ export class TokenBalance extends ChainObject {
     );
   }
 
+  // Matches vesting holds regardless of whether their vesting start has been reached, so the
+  // authorized releaser (see isNftHoldReleasableBy) can cancel an NFT vesting hold early.
   public findLockedHold(
     instanceId: BigNumber,
     name: string | undefined,
@@ -290,6 +335,19 @@ export class TokenBalance extends ChainObject {
 
   public getNftInstanceIds(): BigNumber[] {
     return this.instanceIds?.filter((id) => !TokenInstance.isFungible(id)) ?? [];
+  }
+
+  /**
+   * Instance identifiers whose allowances are relevant for this balance: every held NFT
+   * instance, or the fungible instance (0) when this balance holds a positive fungible
+   * quantity. Empty when there is nothing held to grant an allowance against.
+   */
+  public getAllowanceCheckInstanceIds(): BigNumber[] {
+    if (this.containsAnyNftInstanceId()) {
+      return this.getNftInstanceIds();
+    }
+
+    return this.getQuantityTotal().isGreaterThan(0) ? [TokenInstance.FUNGIBLE_TOKEN_INSTANCE] : [];
   }
 
   public cleanupExpiredHolds(currentTime: number): TokenBalance {
@@ -505,6 +563,12 @@ export class TokenBalance extends ChainObject {
     }
   }
 
+  private ensureLockedHoldsWithinLimit(currentUnexpiredHoldsCount: number): void {
+    if (currentUnexpiredHoldsCount >= TokenBalance.MAX_LOCKED_HOLDS) {
+      throw new TooManyLockedHoldsError(this.owner, this, TokenBalance.MAX_LOCKED_HOLDS);
+    }
+  }
+
   private ensureTokenQuantityHoldIsFungible(hold: TokenHold) {
     if (!hold.instanceId.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
       const message = `Attempted to perform FT-specific operation on balance containing NFT instances`;
@@ -519,7 +583,9 @@ export class TokenBalance extends ChainObject {
     this.ensureTokenQuantityHoldIsFungible(hold);
     this.ensureQuantityIsSpendable(hold.quantity, hold.created);
 
-    this.lockedHolds = [...this.getUnexpiredLockedHolds(hold.created), hold];
+    const unexpiredLockedHolds = this.getUnexpiredLockedHolds(hold.created);
+    this.ensureLockedHoldsWithinLimit(unexpiredLockedHolds.length);
+    this.lockedHolds = [...unexpiredLockedHolds, hold];
   }
 
   private isCallingUserAuthorized(
@@ -531,9 +597,10 @@ export class TokenBalance extends ChainObject {
     return (
       hold.name === name &&
       (isTokenAuthority ||
-        callingUser === hold.lockAuthority ||
-        (hold.lockAuthority === undefined && callingUser === this.owner) ||
-        (hold.lockAuthority === undefined && callingUser === hold.createdBy))
+        (callingUser !== undefined &&
+          (callingUser === hold.lockAuthority ||
+            (hold.lockAuthority === undefined && callingUser === this.owner) ||
+            (hold.lockAuthority === undefined && callingUser === hold.createdBy))))
     );
   }
 
@@ -550,7 +617,10 @@ export class TokenBalance extends ChainObject {
     let remainingQuantityToUnlock = quantity;
 
     for (const hold of unexpiredLockedHolds) {
-      // don't try to unlock vesting holds
+      // Fungible vesting holds are irrevocable: they are always skipped here, before the
+      // name/authority check below, so no caller (including the token authority) can unlock
+      // or reduce one early. This differs from NFT vesting holds, which findLockedHold still
+      // matches and the authorized releaser can cancel before the vesting start.
       if (hold.isVestingHold()) {
         updated.push(hold);
         continue;
@@ -618,8 +688,40 @@ export class TokenBalance extends ChainObject {
   }
 }
 
+function RequireVestingExpiryAtOrAfterStart() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "requireVestingExpiryAtOrAfterStart",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (typeof value !== "number" || value === 0) {
+            return true;
+          }
+
+          const vestingPeriodStart = (args.object as TokenHold).vestingPeriodStart;
+
+          return vestingPeriodStart === undefined || value >= vestingPeriodStart;
+        },
+        defaultMessage() {
+          return "expires must be at or after vestingPeriodStart for vesting holds, unless expires is 0 (no expiration)";
+        }
+      }
+    });
+  };
+}
+
 export class TokenHold {
   public static readonly DEFAULT_EXPIRES = 0;
+
+  // Used only to compute the vested share of a vesting hold at precision well beyond the
+  // 32 decimals a token class can have, always rounding it down so the subtracted locked
+  // remainder never drops below its exact value.
+  private static readonly VESTED_SHARE_PRECISION = BigNumber.clone({
+    DECIMAL_PLACES: 40,
+    ROUNDING_MODE: BigNumber.ROUND_DOWN
+  });
 
   @IsUserAlias()
   public readonly createdBy: UserAlias;
@@ -646,6 +748,7 @@ export class TokenHold {
   })
   @Min(0)
   @IsInt()
+  @RequireVestingExpiryAtOrAfterStart()
   public readonly expires: number;
 
   @IsString()
@@ -766,9 +869,16 @@ export class TokenHold {
     }
 
     // if the current time is between the vesting vestingPeriodStart and expires, the quantity is partially unlocked
-    // Multiply before divide to preserve precision with large time values
-    const vestedQuantity = this.quantity.times(timeSinceStart).div(vestingDuration);
-    return this.quantity.minus(vestedQuantity);
+    // Multiply before divide to preserve precision with large time values, and round the vested
+    // share down so the locked remainder it's subtracted from never drops below its exact value.
+    const vestedQuantity = new BigNumber(
+      new TokenHold.VESTED_SHARE_PRECISION(this.quantity.toFixed())
+        .times(timeSinceStart)
+        .div(vestingDuration)
+        .toFixed()
+    );
+    const lockedQuantity = this.quantity.minus(vestedQuantity);
+    return BigNumber.maximum(0, BigNumber.minimum(lockedQuantity, this.quantity));
   }
 
   // sort holds in order of ascending expiration, 0 = no expiration date

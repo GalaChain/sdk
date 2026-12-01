@@ -12,11 +12,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { X509Certificate, randomBytes } from "crypto";
 import FabricCAServices from "fabric-ca-client";
 import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
 import fs from "fs";
 
+/**
+ * Enrolls and registers Fabric identities against a CA, caching the results in a wallet
+ * keyed by CA/wallet scope and user id. Within that scope, identities are reused by user id:
+ * once an identity for a user id exists in the wallet, later calls return it as-is and do not
+ * contact the CA, so any enrollment secret passed afterward for that same user id is not
+ * checked. Callers that need separate credential contexts for the same user id must use a
+ * separate connection profile (a different CA/wallet scope) rather than relying on this
+ * client to isolate them. A wallet is retained in that process-global cache for the life of
+ * the process unless a caller explicitly removes an identity with `invalidateIdentity` (to
+ * force a refresh of one user) or the whole scope with `retireWallet` (once a connection
+ * profile is no longer in use).
+ */
 export class CAClient {
   public readonly orgMsp: string;
   public readonly caHostName: string;
@@ -49,7 +62,9 @@ export class CAClient {
     }
 
     const pending = this.wallet
-      .then((wallet) => enrollUser(this.caClient, wallet, this.orgMsp, this.adminId, this.adminSecret))
+      .then((wallet) =>
+        enrollUser(this.caClient, wallet, this.orgMsp, this.adminId, this.adminSecret, this.provisioningScope)
+      )
       .then((identity) => {
         if (identity === undefined) {
           throw new Error(`Failed to enroll admin user (${this.adminId})`);
@@ -72,6 +87,13 @@ export class CAClient {
     return true;
   }
 
+  /**
+   * Returns the identity for `userId` in this CA/wallet scope, registering and enrolling it
+   * first if none exists yet. If an identity for `userId` is already in the wallet and its
+   * certificate has not expired, it is returned directly; this call does not re-enroll or
+   * re-validate it against the CA. An identity whose certificate has expired (and an expired
+   * admin identity) is dropped through `invalidateIdentity` and refreshed first.
+   */
   async getIdentityOrRegisterUser(userId: string): Promise<Identity> {
     const key = onboardingKey(this.provisioningScope, userId);
     const current = userProvisioning.get(key);
@@ -88,34 +110,189 @@ export class CAClient {
     return pending;
   }
 
+  /**
+   * Removes the cached identity for `userId` in this CA/wallet scope and remembers its current
+   * credentials so a later call to `getIdentityOrRegisterUser` refreshes `userId` with the CA
+   * instead of registering an id the CA already knows. The refresh re-enrolls with the remembered
+   * certificate and key while they are still usable, and otherwise has the admin reset the id's
+   * secret through the CA and enrolls once with that secret. For the admin id, enrollment uses the
+   * configured admin secret, so no credentials are remembered. Identities for other user ids and
+   * other CA/wallet scopes are unaffected.
+   */
+  public async invalidateIdentity(userId: string): Promise<void> {
+    const wallet = await this.wallet;
+    const existing = await wallet.get(userId);
+    await wallet.remove(userId);
+    if (userId === this.adminId) {
+      this.adminEnrollment = undefined;
+      return;
+    }
+    if (existing !== undefined) {
+      // Keep the removed credentials so the next provisioning re-enrolls the existing id rather
+      // than registering it a second time, which a CA rejecting duplicate ids would reject.
+      refreshCredentials.set(onboardingKey(this.provisioningScope, userId), existing);
+    }
+  }
+
+  /**
+   * Removes this CA's wallet from the process-global cache, along with any registration secrets
+   * still held for pending registrations in it and any credentials remembered for a pending
+   * refresh, so a connection profile that has been superseded by a new CA configuration does not
+   * keep its identities and private keys reachable for the rest of the process lifetime. Only call
+   * this once no other code still
+   * needs identities from this CA/wallet scope: a `Wallet` already obtained through `wallet`
+   * keeps working for whoever is holding it, but a new `CAClient` built from the same
+   * connection profile starts a fresh, empty wallet instead of reusing this one.
+   */
+  public retireWallet(): void {
+    globalWallets.delete(this.provisioningScope);
+    for (const key of [...registrationSecrets.keys()]) {
+      if (scopeOfOnboardingKey(key) === this.provisioningScope) {
+        registrationSecrets.delete(key);
+      }
+    }
+    for (const key of [...refreshCredentials.keys()]) {
+      if (scopeOfOnboardingKey(key) === this.provisioningScope) {
+        refreshCredentials.delete(key);
+      }
+    }
+  }
+
   private async provisionUser(userId: string): Promise<Identity> {
+    await this.invalidateIfExpired(this.adminId);
     await this.isReady();
 
     const wallet = await this.wallet;
+    await this.invalidateIfExpired(userId);
     const identity = await wallet.get(userId);
     if (identity !== undefined) {
       return identity;
     }
 
     const key = onboardingKey(this.provisioningScope, userId);
-    let userSecret = registrationSecrets.get(key);
-    if (userSecret === undefined) {
-      // The CA uses the registrar's affiliation when this request does not set one.
-      userSecret = await registerUser(this.caClient, this.adminId, wallet, userId);
-      registrationSecrets.set(key, userSecret);
+    const refreshing = refreshCredentials.get(key);
+    if (refreshing !== undefined) {
+      // The id was invalidated for a refresh, so re-enroll the existing id instead of registering
+      // it again. Only drop the remembered credentials once the refresh succeeds, so a failed
+      // attempt retries the refresh rather than falling through to registration.
+      const refreshed = await this.refreshUser(wallet, userId, refreshing);
+      if (refreshCredentials.get(key) === refreshing) {
+        refreshCredentials.delete(key);
+      }
+      return refreshed;
     }
 
-    const enrolled = await enrollUser(this.caClient, wallet, this.orgMsp, userId, userSecret);
-    registrationSecrets.delete(key);
+    let userSecret = registrationSecrets.get(key);
+    if (userSecret === undefined) {
+      // Choose the secret here, and retain it before registering, instead of letting the CA
+      // generate one and returning it in the response. Holding it before the request means a
+      // registration whose response is lost can still be enrolled with a known secret rather
+      // than registering the same id twice (which a CA rejecting duplicate ids would reject).
+      userSecret = randomBytes(32).toString("base64");
+      registrationSecrets.set(key, userSecret);
+      try {
+        // The CA uses the registrar's affiliation when this request does not set one.
+        await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
+      } catch (error) {
+        // Drop the retained secret when the registration definitely did not take effect (the CA
+        // rejected it or was never reached), so a retry registers again instead of skipping
+        // registration and trying to enroll an id the CA never registered. Keep it only when the
+        // outcome is unknown (a timeout or a connection dropped after the request was sent),
+        // where the id may already be registered with this secret.
+        if (!registrationOutcomeUnknown(error) && registrationSecrets.get(key) === userSecret) {
+          registrationSecrets.delete(key);
+        }
+        throw error;
+      }
+    }
+
+    const enrolled = await enrollUser(
+      this.caClient,
+      wallet,
+      this.orgMsp,
+      userId,
+      userSecret,
+      this.provisioningScope
+    );
+    // The registration has now been consumed by a successful enrollment, so release the retained
+    // secret: secrets are held only while a registration is pending, not for every user for the
+    // life of the scope.
+    if (registrationSecrets.get(key) === userSecret) {
+      registrationSecrets.delete(key);
+    }
     return enrolled;
+  }
+
+  // Drops a cached identity whose certificate is past its notAfter date, so the next provisioning
+  // refreshes it with the CA instead of returning credentials the network would reject.
+  private async invalidateIfExpired(userId: string): Promise<void> {
+    const identity = await (await this.wallet).get(userId);
+    if (identity !== undefined && certificateExpired(identity)) {
+      await this.invalidateIdentity(userId);
+    }
+  }
+
+  private async refreshUser(wallet: Wallet, userId: string, current: Identity): Promise<Identity> {
+    try {
+      // Re-enroll the existing id with its current certificate and key while they are still usable.
+      // This refreshes the credentials against the CA without registering an id it already knows.
+      return await reenrollUser(this.caClient, wallet, this.orgMsp, userId, current);
+    } catch {
+      // The current certificate or key is not usable (expired, missing or rejected), so fall back
+      // to resetting the id's secret through the CA and enrolling once with it. The id is still
+      // never registered a second time.
+      return this.resetSecretAndEnroll(wallet, userId);
+    }
+  }
+
+  private async resetSecretAndEnroll(wallet: Wallet, userId: string): Promise<Identity> {
+    const adminIdentity = await wallet.get(this.adminId);
+    if (!adminIdentity) {
+      throw new Error("An identity for the admin user does not exist in the wallet");
+    }
+
+    const provider = wallet.getProviderRegistry().getProvider(adminIdentity.type);
+    const adminUser = await provider.getUserContext(adminIdentity, this.adminId);
+
+    // Reset the id's secret to a fresh random value through the CA identity service, then enroll
+    // once with it. The secret is passed straight to enrollment and never retained.
+    const newSecret = randomBytes(32).toString("base64");
+    const request = {
+      enrollmentID: userId,
+      enrollmentSecret: newSecret
+    } as FabricCAServices.IIdentityRequest;
+    await this.caClient.newIdentityService().update(userId, request, adminUser);
+
+    return enrollUser(this.caClient, wallet, this.orgMsp, userId, newSecret, this.provisioningScope);
   }
 }
 
 const userProvisioning = new Map<string, Promise<Identity>>();
 const registrationSecrets = new Map<string, string>();
+const refreshCredentials = new Map<string, Identity>();
 
 function onboardingKey(provisioningScope: string, userId: string): string {
   return JSON.stringify([provisioningScope, userId]);
+}
+
+function scopeOfOnboardingKey(key: string): string {
+  return (JSON.parse(key) as [string, string])[0];
+}
+
+// Returns true only for a parsable X.509 certificate whose notAfter date has passed. Anything that
+// cannot be parsed is left to the existing handling and is not treated as expired here.
+function certificateExpired(identity: Identity): boolean {
+  const certificate = (identity as { credentials?: { certificate?: unknown } }).credentials?.certificate;
+  if (typeof certificate !== "string") {
+    return false;
+  }
+  let notAfter: number;
+  try {
+    notAfter = Date.parse(new X509Certificate(certificate).validTo);
+  } catch {
+    return false;
+  }
+  return Number.isFinite(notAfter) && notAfter <= Date.now();
 }
 
 function getCAHostName(connectionProfile: Record<string, unknown>, orgMsp: string): string {
@@ -142,9 +319,7 @@ function buildCAClient(ccp: Record<string, unknown>, caHostName: string): Fabric
 
   const tlsCACerts = caInfo.tlsCACerts as unknown as { pem?: string; path?: string };
   const caTLSCACerts = readTlsTrustedRoot(tlsCACerts);
-  const tlsConfig = caTLSCACerts
-    ? { trustedRoots: [caTLSCACerts], verify: caInfo?.httpOptions?.verify }
-    : undefined;
+  const tlsConfig = buildTlsConfig(caUrl, caHostName, caTLSCACerts, caInfo?.httpOptions?.verify);
 
   const caName = caInfo.caName;
   if (caName === undefined) {
@@ -155,14 +330,21 @@ function buildCAClient(ccp: Record<string, unknown>, caHostName: string): Fabric
   return new FabricCAServices(caUrl, tlsConfig, caName);
 }
 
-const pendingEnrollments = new Map<string, true>();
+const pendingEnrollments = new Map<string, Promise<Identity>>();
 
+/**
+ * Enrolls `userId` with the CA using `userSecret` and stores the resulting identity in
+ * `wallet`, unless `wallet` already holds an identity for `userId`. In that case the existing
+ * identity is reused and returned without contacting the CA, so `userSecret` is ignored and
+ * not checked against the CA for this call.
+ */
 export async function enrollUser(
   caClient: FabricCAServices,
   wallet: Wallet,
   orgMspId: string,
   userId: string,
-  userSecret: string
+  userSecret: string,
+  provisioningScope: string
 ): Promise<Identity> {
   // Check to see if we've already enrolled the admin user.
   const identity = await wallet.get(userId);
@@ -171,18 +353,16 @@ export async function enrollUser(
     return identity;
   }
 
-  // Verify if the enrollment is already in progress - too many simultaneous
-  // enrollments will cause the CA to fail with a timeout
-  if (pendingEnrollments.has(userId)) {
-    // Try again after a short delay
-    return new Promise((res) => {
-      setTimeout(() => res(undefined), 200);
-    }).then(() => enrollUser(caClient, wallet, orgMspId, userId, userSecret));
+  // Key the in-flight guard by CA/wallet scope together with the user id, and share
+  // the actual enrollment promise, so concurrent callers in the same scope await the
+  // same outcome instead of coordinating unrelated CAs through a process-wide user id.
+  const key = onboardingKey(provisioningScope, userId);
+  const inFlight = pendingEnrollments.get(key);
+  if (inFlight) {
+    return inFlight;
   }
 
-  pendingEnrollments.set(userId, true);
-
-  try {
+  const pending = (async (): Promise<Identity> => {
     // Enroll the user, and import the new identity into the wallet.
     const enrollment = await caClient.enroll({
       enrollmentID: userId,
@@ -200,18 +380,54 @@ export async function enrollUser(
     await wallet.put(userId, x509Identity);
 
     return x509Identity;
-  } finally {
-    // Always clear the pending flag, even on error, to prevent infinite retry loops
-    pendingEnrollments.delete(userId);
-  }
+  })().finally(() => {
+    // Always clear the pending entry, even on error, to prevent infinite retry loops
+    if (pendingEnrollments.get(key) === pending) {
+      pendingEnrollments.delete(key);
+    }
+  });
+
+  pendingEnrollments.set(key, pending);
+  return pending;
+}
+
+/**
+ * Re-enrolls `userId` with the CA using the current certificate and key in `current`, and stores
+ * the refreshed identity in `wallet`. Re-enrollment authenticates with the existing credentials, so
+ * it refreshes an id the CA already knows without registering it again.
+ */
+async function reenrollUser(
+  caClient: FabricCAServices,
+  wallet: Wallet,
+  orgMspId: string,
+  userId: string,
+  current: Identity
+): Promise<Identity> {
+  const provider = wallet.getProviderRegistry().getProvider(current.type);
+  const currentUser = await provider.getUserContext(current, userId);
+
+  const enrollment = await caClient.reenroll(currentUser, []);
+
+  const x509Identity = {
+    credentials: {
+      certificate: enrollment.certificate,
+      privateKey: enrollment.key.toBytes()
+    },
+    mspId: orgMspId,
+    type: "X.509"
+  };
+  await wallet.put(userId, x509Identity);
+
+  return x509Identity;
 }
 
 async function registerUser(
   caClient: FabricCAServices,
   adminId: string,
   wallet: Wallet,
-  userId: string
-): Promise<string> {
+  userId: string,
+  enrollmentSecret: string
+): Promise<void> {
   const adminIdentity = await wallet.get(adminId);
 
   if (!adminIdentity) {
@@ -225,11 +441,25 @@ async function registerUser(
   // Affiliation is omitted. The CA assigns the registrar's affiliation.
   const request = {
     enrollmentID: userId,
+    enrollmentSecret,
     role: "client",
     maxEnrollments: 0
   } as FabricCAServices.IRegisterRequest;
 
-  return await caClient.register(request, adminUser);
+  await caClient.register(request, adminUser);
+}
+
+// A registration failure leaves the outcome unknown only when the request may have reached the
+// CA but no usable response came back: a timeout, or a connection dropped mid-exchange. Any other
+// failure (the CA was never reached, or it returned an error) is treated as a definite
+// non-registration, so the retained secret is dropped and a retry registers again.
+function registrationOutcomeUnknown(error: unknown): boolean {
+  const code =
+    typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return /ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|EPIPE|timed?\s?out|timeout|socket hang up/i.test(
+    `${code} ${message}`
+  );
 }
 
 const globalWallets = new Map<string, Promise<Wallet>>();
@@ -237,7 +467,25 @@ const globalWallets = new Map<string, Promise<Wallet>>();
 function walletCacheKey(orgMsp: string, connectionProfile: Record<string, unknown>): string {
   const caHostName = getCAHostName(connectionProfile, orgMsp);
   const authorities = connectionProfile.certificateAuthorities as Record<string, unknown> | undefined;
-  return JSON.stringify([orgMsp, caHostName, authorities?.[caHostName] ?? null]);
+  return JSON.stringify(canonicalize([orgMsp, caHostName, authorities?.[caHostName] ?? null]));
+}
+
+// Sorts object keys recursively so equivalent CA configurations produce the same cache
+// scope regardless of property insertion order.
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+
+  if (value !== null && typeof value === "object") {
+    const sortedKeys = Object.keys(value as Record<string, unknown>).sort();
+    return sortedKeys.reduce<Record<string, unknown>>((acc, key) => {
+      acc[key] = canonicalize((value as Record<string, unknown>)[key]);
+      return acc;
+    }, {});
+  }
+
+  return value;
 }
 
 function getGlobalWallet(orgMsp: string, connectionProfile: Record<string, unknown>): Promise<Wallet> {
@@ -250,6 +498,39 @@ function getGlobalWallet(orgMsp: string, connectionProfile: Record<string, unkno
   const wallet = Wallets.newInMemoryWallet();
   globalWallets.set(key, wallet);
   return wallet;
+}
+
+function buildTlsConfig(
+  caUrl: string,
+  caHostName: string,
+  caTLSCACerts: string | undefined,
+  verify: boolean | undefined
+): FabricCAServices.TLSOptions | undefined {
+  if (caTLSCACerts !== undefined) {
+    return { trustedRoots: [caTLSCACerts], verify } as FabricCAServices.TLSOptions;
+  }
+
+  // The pinned CA client treats a missing TLS config as "do not verify the
+  // server certificate". Keep that only when the profile explicitly opts out.
+  if (verify === false) {
+    return { verify: false } as FabricCAServices.TLSOptions;
+  }
+
+  // An https CA with no trusted root cannot be verified through the CA client,
+  // so reject the profile instead of silently connecting without verification.
+  if (isHttpsUrl(caUrl)) {
+    const msg =
+      `CA profile at .certificateAuthorities.${caHostName} uses https and requires certificate ` +
+      `verification but supplies no trusted root. Provide .tlsCACerts.pem or .tlsCACerts.path, ` +
+      `or set .httpOptions.verify to false to opt out of verification.`;
+    throw new Error(msg);
+  }
+
+  return undefined;
+}
+
+function isHttpsUrl(caUrl: string): boolean {
+  return /^https:/i.test(caUrl.trim());
 }
 
 function readTlsTrustedRoot(tlsCACerts: { pem?: string; path?: string } | undefined): string | undefined {

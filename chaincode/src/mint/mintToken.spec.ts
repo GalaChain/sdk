@@ -35,11 +35,13 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { TotalSupplyExceededError } from "../allowances/AllowanceError";
+import { MintCapacityExceededError, TotalSupplyExceededError } from "../allowances/AllowanceError";
 import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError } from "../token";
+import { GalaChainContext } from "../types";
 import { inverseEpoch, inverseTime } from "../utils";
 import { InsufficientMintAllowanceError } from "./MintError";
+import { MintTokenParams, mintToken } from "./mintToken";
 
 describe("MintToken", () => {
   test("mints currency, i.e. FTs", async () => {
@@ -273,6 +275,57 @@ describe("MintToken", () => {
     expect(fulfillments).toHaveLength(2);
   });
 
+  test("records the reconciled supply as the request baseline when the class total leads", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    // A migrated class whose stored total leads the mint-request history.
+    const currencyClass = currency.tokenClass();
+    currencyClass.totalSupply = new BigNumber("50");
+    const tokenAllowance = currency.tokenAllowance();
+
+    const testFixture = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, tokenAllowance);
+    const { ctx, contract, getWrites } = testFixture;
+
+    // Request records reconstruct to a lower total than the class leads with.
+    const priorRequest = await createValidRangedChainObject(TokenMintRequest, {
+      id: "prior-mint",
+      collection: currencyClass.collection,
+      category: currencyClass.category,
+      type: currencyClass.type,
+      additionalKey: currencyClass.additionalKey,
+      timeKey: inverseTime(ctx, 2000),
+      totalKnownMintsCount: new BigNumber("0"),
+      requestor: users.admin.identityKey,
+      owner: users.testUser1.identityKey,
+      created: ctx.txUnixTime - 2000,
+      quantity: new BigNumber("13"),
+      state: TokenMintStatus.Minted,
+      epoch: inverseEpoch(ctx, 0)
+    });
+    testFixture.savedRangeState([priorRequest]);
+
+    const dto = await createValidSubmitDTO(MintTokenDto, {
+      tokenClass: currency.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.MintToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success([currency.tokenInstanceKey()]));
+
+    const newRequests = Object.entries(getWrites())
+      .filter(([key]) => key.startsWith(TokenMintRequest.INDEX_KEY))
+      .map(([, value]) => JSON.parse(value) as { totalKnownMintsCount: string });
+    expect(newRequests).toEqual([expect.objectContaining({ totalKnownMintsCount: "50" })]);
+  });
+
   test("numbers new NFTs after the larger of the class total and the mint requests", async () => {
     // Given
     const nftClass = nft.tokenClass();
@@ -323,6 +376,38 @@ describe("MintToken", () => {
       .filter(([key]) => key.startsWith(`\u0000${TokenClass.INDEX_KEY}\u0000`))
       .map(([, value]) => JSON.parse(value) as { totalSupply: string });
     expect(savedClass).toEqual([expect.objectContaining({ totalSupply: "16" })]);
+  });
+
+  test("reserves distinct NFT instance numbers for concurrent mints sharing a context", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    const tokenAllowance = nft.tokenMintAllowance();
+    tokenAllowance.uses = new BigNumber("2");
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .callingUser(users.admin)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const mintParams = (owner: UserAlias): MintTokenParams => ({
+      tokenClassKey: nft.tokenClassKey(),
+      owner,
+      quantity: new BigNumber("1"),
+      authorizedOnBehalf: undefined
+    });
+
+    // When - two mints of the same class run concurrently on one context
+    const [firstKeys, secondKeys] = await Promise.all([
+      mintToken(ctx as GalaChainContext, mintParams(users.testUser1.identityKey)),
+      mintToken(ctx as GalaChainContext, mintParams(users.testUser2.identityKey))
+    ]);
+
+    // Then - each mint reserves its own instance number instead of the same one
+    const mintedInstances = [...firstKeys, ...secondKeys]
+      .map((key) => key.instance.toNumber())
+      .sort((a, b) => a - b);
+    expect(mintedInstances).toEqual([1, 2]);
   });
 
   test("refuses to mint an NFT whose instance number already exists", async () => {
@@ -491,6 +576,141 @@ describe("MintToken", () => {
     expect(getWrites()).toEqual({});
   });
 
+  test("does not mint a fractional quantity for an NFT class, even if its decimals are non-zero", async () => {
+    // Given
+    const nftClass = nft.tokenClass();
+    nftClass.decimals = 1; // legacy/custom state bypassing current model validation
+    const tokenAllowance = nft.tokenMintAllowance();
+    const fractionalQuantity = new BigNumber("0.5");
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const dto = await createValidSubmitDTO(MintTokenDto, {
+      tokenClass: nft.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: fractionalQuantity
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+      .signed(users.admin.privateKey);
+
+    // When
+    const response = await contract.MintToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Error(new InvalidDecimalError(fractionalQuantity, 0)));
+    expect(getWrites()).toEqual({});
+  });
+
+  test("mints an integral quantity for an NFT class whose stored decimals are non-zero", async () => {
+    // Given
+    const nftInstanceKey = nft.tokenInstance1Key();
+    const nftClass = nft.tokenClass();
+    nftClass.decimals = 1; // legacy/custom state carrying non-zero decimals
+    const mintQty = new BigNumber("2");
+    const tokenAllowance = nft.tokenMintAllowance();
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(nftClass, tokenAllowance)
+      .savedRangeState([]);
+
+    const dto = await createValidSubmitDTO(MintTokenDto, {
+      tokenClass: nft.tokenClassKey(),
+      owner: users.testUser1.identityKey,
+      quantity: mintQty
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+      .signed(users.admin.privateKey);
+
+    const nft1 = await createValidChainObject(TokenInstance, {
+      ...nftInstanceKey,
+      instance: new BigNumber("1"),
+      isNonFungible: true,
+      owner: users.testUser1.identityKey
+    });
+
+    const nft2 = await createValidChainObject(TokenInstance, {
+      ...nftInstanceKey,
+      instance: new BigNumber("2"),
+      isNonFungible: true,
+      owner: users.testUser1.identityKey
+    });
+
+    const expectedBalance = new TokenBalance({ ...nftClass, owner: users.testUser1.identityKey });
+    expectedBalance.addInstance(new BigNumber("1"));
+    expectedBalance.addInstance(new BigNumber("2"));
+
+    const expectedAllowance = await createValidChainObject(TokenAllowance, {
+      ...tokenAllowance,
+      usesSpent: new BigNumber("1"),
+      quantitySpent: mintQty,
+      expires: ctx.txUnixTime
+    });
+
+    const expectedClass = await createValidChainObject(TokenClass, {
+      ...nftClass,
+      totalSupply: new BigNumber("2")
+    });
+
+    const tokenClaim = await createValidChainObject(TokenClaim, {
+      ...nftInstanceKey,
+      ownerKey: users.admin.identityKey,
+      issuerKey: users.admin.identityKey,
+      instance: new BigNumber("0"),
+      action: 4,
+      quantity: mintQty,
+      allowanceCreated: 1,
+      claimSequence: new BigNumber("1"),
+      created: ctx.txUnixTime
+    });
+
+    const { collection, category, type, additionalKey } = nftClass;
+    const timeKey = inverseTime(ctx, 0);
+    const epochKey = inverseEpoch(ctx, 0);
+
+    const mintRequest = await createValidRangedChainObject(TokenMintRequest, {
+      id: "-", // will be set in the mintRequest.requestId() call
+      collection,
+      category,
+      type,
+      additionalKey,
+      timeKey,
+      totalKnownMintsCount: new BigNumber("0"),
+      requestor: users.admin.identityKey,
+      owner: users.testUser1.identityKey,
+      created: ctx.txUnixTime,
+      quantity: mintQty,
+      state: TokenMintStatus.Unknown,
+      epoch: epochKey
+    });
+
+    mintRequest.id = mintRequest.requestId();
+
+    const mintFulfillment: TokenMintFulfillment = mintRequest.fulfill(mintRequest.quantity);
+
+    // When
+    const response = await contract.MintToken(ctx, dto);
+
+    // Then
+    expect(response).toEqual(GalaChainResponse.Success([nft1.instanceKeyObj(), nft2.instanceKeyObj()]));
+
+    expect(getWrites()).toEqual(
+      writesMap(
+        tokenClaim,
+        expectedAllowance,
+        nft1,
+        nft2,
+        expectedBalance,
+        expectedClass,
+        mintRequest,
+        mintFulfillment
+      )
+    );
+  });
+
   test("does not mint if quantity exceeds maxSupply", async () => {
     // Given
     const currencyInstance = currency.tokenInstance();
@@ -527,6 +747,47 @@ describe("MintToken", () => {
       )
     );
     expect(getWrites()).toEqual({});
+  });
+
+  test("does not mint when cumulative supply would exceed max capacity", async () => {
+    // Given
+    const currencyInstance = currency.tokenInstance();
+    const currencyClass = currency.tokenClass();
+    // unlimited supply so only the max capacity backstop can reject the mint
+    currencyClass.maxSupply = new BigNumber("0");
+    currencyClass.maxCapacity = new BigNumber("100");
+    const mintQty = new BigNumber("60");
+
+    // an allowance large enough to redeem twice, representing grants that already exceed capacity
+    const tokenAllowance = currency.tokenAllowance();
+    tokenAllowance.quantity = new BigNumber("200");
+    tokenAllowance.uses = new BigNumber("2");
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .savedState(currencyClass, currencyInstance, tokenAllowance)
+      .savedRangeState([]);
+
+    const mintDto = () =>
+      createValidSubmitDTO(MintTokenDto, {
+        tokenClass: currency.tokenClassKey(),
+        owner: users.admin.identityKey,
+        quantity: mintQty
+      })
+        .withOperation("asset-channel_basic-asset_GalaChainToken:MintToken")
+        .signed(users.admin.privateKey);
+
+    // When
+    const firstResponse = await contract.MintToken(ctx, await mintDto());
+    const secondResponse = await contract.MintToken(ctx, await mintDto());
+
+    // Then
+    expect(firstResponse).toEqual(GalaChainResponse.Success([currency.tokenInstanceKey()]));
+    expect(secondResponse).toEqual(
+      GalaChainResponse.Error(
+        new MintCapacityExceededError(currencyClass.getCompositeKey(), currencyClass.maxCapacity, mintQty)
+      )
+    );
   });
 
   it("mints NFTs with an explicitly specified admin allowance", async () => {

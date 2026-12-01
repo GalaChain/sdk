@@ -66,7 +66,7 @@ describe("log requests", () => {
     });
     await getCalled;
     const stream = new PassThrough();
-    resolveGet({ data: stream });
+    resolveGet({ data: stream, headers: { "content-type": "text/event-stream" } });
     await new Promise((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
 
@@ -87,15 +87,57 @@ describe("log requests", () => {
     });
     const rejected = streamLogs({ privateKey }, () => undefined);
     await failingCalled;
-    resolveFailing({ data: failing });
+    resolveFailing({ data: failing, headers: { "content-type": "text/event-stream" } });
     await new Promise((resolve) => setImmediate(resolve));
     failing.emit("error", new Error("broken stream"));
     await expect(rejected).rejects.toThrow(/broken stream/);
+    expect(failing.destroyed).toBe(true);
+  });
+
+  it("closes the stream when the data callback throws", async () => {
+    const stream = new PassThrough();
+    (axios.get as jest.Mock).mockResolvedValueOnce({
+      data: stream,
+      headers: { "content-type": "text/event-stream" }
+    });
+
+    const rejected = streamLogs({ privateKey }, () => {
+      throw new Error("callback failed");
+    });
+    stream.write("a chunk\n");
+    await expect(rejected).rejects.toThrow(/callback failed/);
+    expect(stream.destroyed).toBe(true);
+  });
+
+  it("rejects a successful response that is not an event stream", async () => {
+    const stream = new PassThrough();
+    (axios.get as jest.Mock).mockResolvedValueOnce({
+      data: stream,
+      headers: { "content-type": "application/json" }
+    });
+
+    await expect(streamLogs({ privateKey }, () => undefined)).rejects.toThrow(/text\/event-stream/);
+    expect(stream.destroyed).toBe(true);
+  });
+
+  it("closes an unconsumed error response body", async () => {
+    const errorBody = new PassThrough();
+    (axios.get as jest.Mock).mockRejectedValueOnce({
+      isAxiosError: true,
+      message: "Request failed",
+      response: { status: 500, data: errorBody }
+    });
+
+    await expect(streamLogs({ privateKey }, () => undefined)).rejects.toThrow();
+    expect(errorBody.destroyed).toBe(true);
   });
 
   it("closes an active log stream when the caller cancels", async () => {
     const stream = new PassThrough();
-    (axios.get as jest.Mock).mockResolvedValueOnce({ data: stream });
+    (axios.get as jest.Mock).mockResolvedValueOnce({
+      data: stream,
+      headers: { "content-type": "text/event-stream" }
+    });
     const controller = new AbortController();
 
     const pending = streamLogs({ privateKey, signal: controller.signal }, () => undefined);

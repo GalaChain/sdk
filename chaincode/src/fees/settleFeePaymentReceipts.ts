@@ -22,7 +22,8 @@ import {
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, getObjectsByKeys, putChainObject } from "../utils";
+import { getObjectByKey, getObjectsByKeysMatching, putChainObject } from "../utils";
+import { deriveUserPaymentReceiptStatus } from "./deriveUserPaymentReceiptStatus";
 
 export interface SettleFeePaymentReceiptsParams {
   chainKeys: string[];
@@ -32,14 +33,20 @@ export async function settleFeePaymentReceipts(
   ctx: GalaChainContext,
   data: SettleFeePaymentReceiptsParams
 ): Promise<SettleFeePaymentReceiptsResponse> {
-  const results = await getObjectsByKeys(ctx, FeeChannelPaymentReceipt, data.chainKeys);
+  const results = await getObjectsByKeysMatching(ctx, FeeChannelPaymentReceipt, data.chainKeys);
+
+  // A user receipt aggregates channel receipts across every fee code charged to the
+  // user for a given day and transaction. Settle the selected channel receipts first,
+  // collecting the fee codes settled for each affected user receipt, then fold them
+  // into each user receipt so it is only marked settled when no component stays open.
+  const settledFeeCodesByUserReceipt = new Map<string, Set<string>>();
 
   for (const receipt of results) {
     receipt.status = FeeReceiptStatus.Settled;
 
     await putChainObject(ctx, receipt);
 
-    const { paidByUser, year, month, day, txId } = receipt;
+    const { paidByUser, year, month, day, txId, feeCode } = receipt;
     const userReceiptKey = ChainObject.getCompositeKeyFromParts(FeeUserPaymentReceipt.INDEX_KEY, [
       paidByUser,
       year,
@@ -48,9 +55,29 @@ export async function settleFeePaymentReceipts(
       txId
     ]);
 
+    const settledFeeCodes = settledFeeCodesByUserReceipt.get(userReceiptKey) ?? new Set<string>();
+    settledFeeCodes.add(feeCode);
+    settledFeeCodesByUserReceipt.set(userReceiptKey, settledFeeCodes);
+  }
+
+  for (const [userReceiptKey, settledFeeCodes] of settledFeeCodesByUserReceipt) {
     const userReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
 
-    userReceipt.status = FeeReceiptStatus.Settled;
+    if (userReceipt.openFeeCodes === undefined) {
+      // Receipt written before open fee codes were tracked: derive from its components.
+      const { paidByUser, year, month, day, txId } = userReceipt;
+      userReceipt.status = await deriveUserPaymentReceiptStatus(ctx, {
+        paidByUser,
+        year,
+        month,
+        day,
+        txId
+      });
+    } else {
+      userReceipt.openFeeCodes = userReceipt.openFeeCodes.filter((feeCode) => !settledFeeCodes.has(feeCode));
+      userReceipt.status =
+        userReceipt.openFeeCodes.length === 0 ? FeeReceiptStatus.Settled : FeeReceiptStatus.Open;
+    }
 
     await putChainObject(ctx, userReceipt);
   }

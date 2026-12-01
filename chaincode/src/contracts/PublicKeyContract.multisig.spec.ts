@@ -14,6 +14,7 @@
  */
 import {
   AddSignerDto,
+  DEV_SIGNING_DOMAIN,
   GetMyProfileDto,
   RegisterUserDto,
   RemoveSignerDto,
@@ -203,6 +204,54 @@ describe("PublicKeyContract Multisignature", () => {
         transactionErrorMessageContains(`User profile is already saved for user ${alias}`)
       );
     });
+
+    it("should fail when a signer cannot supply a signature", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const ghostSigner = asValidUserRef("client|ghost-signer");
+
+      const dto = await createValidSubmitDTO(RegisterUserDto, {
+        user: asValidUserAlias("client|roster-with-ghost"),
+        signers: [asValidUserRef(user1.alias), ghostSigner],
+        signatureQuorum: 2
+      });
+      const signedDto = dto
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${ghostSigner} cannot supply a signature`)
+      );
+    });
+
+    it("should fail when a signer is a service identity", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const serviceSigner = asValidUserRef("service|worker");
+
+      const dto = await createValidSubmitDTO(RegisterUserDto, {
+        user: asValidUserAlias("client|roster-with-service"),
+        signers: [asValidUserRef(user1.alias), serviceSigner],
+        signatureQuorum: 2
+      });
+      const signedDto = dto
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${serviceSigner} cannot supply a signature`)
+      );
+    });
   });
 
   describe("GetMyProfile", () => {
@@ -282,6 +331,7 @@ describe("PublicKeyContract Multisignature", () => {
 
       // missing operation (requires manual addition of signatures)
       const dto1 = new GetMyProfileDto().expiresInMs(60_000).withSigner(alias);
+      dto1.domainName = DEV_SIGNING_DOMAIN;
       dto1.multisig = [
         signatures.getSignature(dto1, signatures.normalizePrivateKey(keys1.privateKey)),
         signatures.getSignature(dto1, signatures.normalizePrivateKey(keys2.privateKey))
@@ -361,6 +411,31 @@ describe("PublicKeyContract Multisignature", () => {
         .withSigner(alias)
         .signed(keys1.privateKey)
         .signed(keys1.privateKey);
+
+      // When
+      const resp1 = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto1);
+
+      // Then
+      expect(resp1).toEqual(transactionErrorKey("DUPLICATE_SIGNER"));
+      expect(resp1).toEqual(transactionErrorMessageContains("Duplicate signer in"));
+    });
+
+    it("should reject a duplicate signer before processing later entries", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [keys1] = keys;
+      const operationId = "asset-channel_basic-asset_PublicKeyContract:GetMyProfile";
+
+      // an unregistered key follows a repeated valid key
+      const wrongKey = signatures.genKeyPair();
+      const dto1 = new GetMyProfileDto()
+        .expiresInMs(60_000)
+        .withOperation(operationId)
+        .withSigner(alias)
+        .signed(keys1.privateKey)
+        .signed(keys1.privateKey)
+        .signed(wrongKey.privateKey);
 
       // When
       const resp1 = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto1);
@@ -501,6 +576,7 @@ describe("PublicKeyContract Multisignature", () => {
       const dto = (
         await createValidSubmitDTO(UpdatePublicKeyDto, {
           publicKey: newKey.publicKey,
+          userAlias: alias,
           signerAddress: alias,
           dtoOperation: "asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey"
         })
@@ -620,6 +696,35 @@ describe("PublicKeyContract Multisignature", () => {
         })
       );
     });
+
+    it("should not allow adding a signer that cannot supply a signature", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const user1 = await createRegisteredUser(chaincode);
+      const multisigUser = await createRegisteredMultiSigUserForUsers(chaincode, {
+        users: [user1],
+        quorum: 1
+      });
+      const ghostSigner = asValidUserRef("client|ghost-signer");
+
+      const dto = (
+        await createValidSubmitDTO(AddSignerDto, {
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:AddSigner",
+          signerAddress: multisigUser.alias,
+          signer: ghostSigner
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(user1.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:AddSigner", dto);
+
+      // Then
+      expect(response).toEqual(
+        transactionErrorMessageContains(`Signer ${ghostSigner} cannot supply a signature`)
+      );
+    });
   });
 
   describe("RemoveSigner", () => {
@@ -690,6 +795,84 @@ describe("PublicKeyContract Multisignature", () => {
           ].sort()
         })
       );
+    });
+
+    it("removes a stored signer after its address is registered under a separate alias", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2, key3] = keys;
+
+      // The first signer's key is later registered under its own alias, so resolving
+      // its address now yields that alias instead of the stored eth| signer entry.
+      const registerDto = (
+        await createValidSubmitDTO(RegisterUserDto, {
+          user: asValidUserAlias("client|registered-signer"),
+          publicKey: key1.publicKey
+        })
+      )
+        .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+        .withPublicKeySignedBy(key1.privateKey)
+        .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+      expect(await chaincode.invoke("PublicKeyContract:RegisterUser", registerDto)).toEqual(
+        transactionSuccess()
+      );
+
+      const removeDto = (
+        await createValidSubmitDTO(RemoveSignerDto, {
+          signer: asValidUserRef(signatures.getEthAddress(key1.publicKey)),
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:RemoveSigner",
+          signerAddress: alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key2.privateKey)
+        .signed(key3.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RemoveSigner", removeDto);
+
+      // Then
+      expect(response).toEqual(transactionSuccess());
+
+      const profileResponse = await getUserProfile(chaincode, alias);
+      expect(profileResponse).toEqual(
+        transactionSuccess({
+          alias,
+          roles: UserProfile.DEFAULT_ROLES,
+          signatureQuorum: 2,
+          signers: [
+            `eth|${signatures.getEthAddress(key2.publicKey)}`,
+            `eth|${signatures.getEthAddress(key3.publicKey)}`
+          ].sort()
+        })
+      );
+    });
+
+    it("rejects removing a signer that is not in the roster", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2] = keys;
+      const outsider = await createRegisteredUser(chaincode);
+
+      const removeDto = (
+        await createValidSubmitDTO(RemoveSignerDto, {
+          signer: asValidUserRef(outsider.alias),
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:RemoveSigner",
+          signerAddress: alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key1.privateKey)
+        .signed(key2.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RemoveSigner", removeDto);
+
+      // Then
+      expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+      expect(response).toEqual(transactionErrorMessageContains("is not in the list of signers"));
     });
   });
 
@@ -911,5 +1094,116 @@ describe("UpdateUserRoles", () => {
         ].sort()
       })
     );
+  });
+});
+
+describe("Multisig signer that rotated its key", () => {
+  const op = (method: string) => `asset-channel_basic-asset_PublicKeyContract:${method}`;
+
+  async function rotate(chaincode: TestChaincode, oldKey: { privateKey: string; publicKey: string }) {
+    const newKey = signatures.genKeyPair();
+    const signerAlias = asValidUserAlias(`eth|${signatures.getEthAddress(oldKey.publicKey)}`);
+    const dto = (
+      await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newKey.publicKey, userAlias: signerAlias })
+    )
+      .withOperation(op("UpdatePublicKey"))
+      .withPublicKeySignedBy(newKey.privateKey)
+      .signed(oldKey.privateKey);
+    expect(await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto)).toEqual(transactionSuccess());
+    return newKey;
+  }
+
+  function getMyProfileAs(multisigAlias: UserAlias, privateKey: string) {
+    return new GetMyProfileDto()
+      .expiresInMs(60_000)
+      .withOperation(op("GetMyProfile"))
+      .withSigner(multisigAlias)
+      .signed(privateKey);
+  }
+
+  it("should reject the retired key acting alone for a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:GetMyProfile",
+      getMyProfileAs(alias, keys[0].privateKey)
+    );
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should reject the retired key changing the signers of a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 2, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+    const newSigner = asValidUserAlias(`eth|${signatures.getEthAddress(signatures.genKeyPair().publicKey)}`);
+    const dto = (
+      await createValidSubmitDTO(AddSignerDto, {
+        dtoOperation: op("AddSigner"),
+        signerAddress: alias,
+        signer: newSigner
+      })
+    )
+      .expiresInMs(60_000)
+      .signed(keys[0].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:AddSigner", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should reject the retired key signing for its own account", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys } = await createRegisteredMultiSigUser(chaincode, { keys: 2, quorum: 1 });
+    await rotate(chaincode, keys[0]);
+    const dto = new GetMyProfileDto()
+      .expiresInMs(60_000)
+      .withOperation(op("GetMyProfile"))
+      .signed(keys[0].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should accept the new key of the rotated signer for a 1-of-N multisig", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 1 });
+    const newKey = await rotate(chaincode, keys[0]);
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:GetMyProfile",
+      getMyProfileAs(alias, newKey.privateKey)
+    );
+
+    // Then
+    expect(response).toEqual(transactionSuccess(expect.objectContaining({ alias, signatureQuorum: 1 })));
+  });
+
+  it("should reject the retired key in a multisig signature list", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+    await rotate(chaincode, keys[0]);
+    const dto = getMyProfileAs(alias, keys[0].privateKey).signed(keys[1].privateKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
   });
 });

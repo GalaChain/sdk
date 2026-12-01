@@ -156,7 +156,7 @@ describe("EIP-712 Signing", () => {
             collection: "GALA",
             category: "Unit",
             additionalKey: "none",
-            instance: "0",
+            instance: "1",
             type: "none"
           })
         }
@@ -251,6 +251,57 @@ describe("EIP-712 Signing", () => {
     expect(ethers.verifyTypedData(domain, types, signingValue, signature)).toBe(wallet.address);
   });
 
+  it("signs a representative DTO with generated types and verifies it", async () => {
+    // Given a DTO exercising every supported scalar shape: strings, a boolean, a positive
+    // and a negative integer, a fractional number (signed as a string), an integer array
+    // and a nested struct.
+    const params = {
+      name: "representative",
+      enabled: true,
+      count: 7,
+      delta: -3,
+      burnPercentage: 0.9,
+      amounts: [1, 2, 3],
+      tokenInstance: { collection: "GALA", instance: "0" },
+      uniqueKey: "representative-1"
+    };
+    const domain = { name: "GalaChain" };
+    const wallet = new ethers.Wallet("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+
+    // When the DTO is signed with the generated types and verified through the SDK verifier
+    const types = generateEIP712Types("Representative", params);
+    const signingValue = valueForTypedDataSigning(types, "Representative", params);
+    const signature = await wallet.signTypedData(domain, types, signingValue);
+    const recovered = signatures.recoverPublicKey(signature, { ...params, types, domain });
+
+    // Then the generated types pass the scalar-coverage checks and recover the signer
+    expect(types.Representative).toEqual([
+      { name: "name", type: "string" },
+      { name: "enabled", type: "bool" },
+      { name: "count", type: "uint256" },
+      { name: "delta", type: "int256" },
+      { name: "burnPercentage", type: "string" },
+      { name: "amounts", type: "uint256[]" },
+      { name: "tokenInstance", type: "tokenInstance" },
+      { name: "uniqueKey", type: "string" }
+    ]);
+    expect("0x" + signatures.getEthAddress(recovered)).toBe(wallet.address);
+  });
+
+  it("rejects a non-finite numeric array element regardless of its position", () => {
+    // Given
+    const paramsWithFiniteFirst = { values: [0.5, Infinity] };
+    const paramsWithFiniteLast = { values: [Infinity, 0.5] };
+
+    // When & Then
+    expect(() => generateEIP712Types("Values", paramsWithFiniteFirst)).toThrow(
+      "Unsupported type, number, value: Infinity"
+    );
+    expect(() => generateEIP712Types("Values", paramsWithFiniteLast)).toThrow(
+      "Unsupported type, number, value: Infinity"
+    );
+  });
+
   it("does not treat inherited property names as existing types", async () => {
     const params = {
       constructor: { label: "kept" },
@@ -272,7 +323,11 @@ describe("EIP-712 Signing", () => {
   });
 
   it("signs the original numeric value through the signing client", async () => {
-    const client = new SigningClient("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const client = new SigningClient("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     const signed = (await client.sign("FeeSplit", {
       feeCode: "SPLIT",
       burnPercentage: 0.9,
@@ -293,33 +348,63 @@ describe("EIP-712 Signing", () => {
     );
   });
 
-  it("includes fields that only later array elements have", () => {
+  it("rejects an object array whose elements set different fields", () => {
     // Given
     const params = {
       tokenInstances: [
         { quantity: "1", tokenInstanceKey: { collection: "GALA", instance: "0" } },
-        {
-          quantity: "2",
-          owner: "eth|abc",
-          tokenInstanceKey: { collection: "GALA", instance: "1", type: "none" }
-        }
+        { quantity: "2", owner: "eth|abc", tokenInstanceKey: { collection: "GALA", instance: "1" } }
       ]
     };
 
+    // When & Then
+    expect(() => generateEIP712Types("LockTokens", params)).toThrow(
+      "Cannot sign LockTokens.tokenInstances as EIP-712 typed data: its objects must all have the same " +
+        'fields, and "owner" is set on some but not all of them. Set "owner" on every object, or sign ' +
+        "with personal sign."
+    );
+  });
+
+  it("rejects nested objects in an array that set different fields", () => {
+    // Given
+    const params = {
+      tokenInstances: [
+        { quantity: "1", tokenInstanceKey: { collection: "GALA", instance: "0" } },
+        { quantity: "2", tokenInstanceKey: { collection: "GALA", instance: "1", type: "none" } }
+      ]
+    };
+
+    // When & Then
+    expect(() => generateEIP712Types("LockTokens", params)).toThrow(
+      "Cannot sign LockTokens.tokenInstances.tokenInstanceKey as EIP-712 typed data: its objects must " +
+        'all have the same fields, and "type" is set on some but not all of them.'
+    );
+  });
+
+  it("signs and verifies an object array whose elements set the same optional field", async () => {
+    // Given
+    const params = {
+      tokenInstances: [
+        { quantity: "1", owner: "eth|abc", tokenInstanceKey: { collection: "GALA", instance: "0" } },
+        { quantity: "2", owner: "eth|def", tokenInstanceKey: { collection: "GALA", instance: "1" } }
+      ],
+      uniqueKey: "lock-1"
+    };
+    const wallet = new ethers.Wallet("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const domain = { name: "GalaChain" };
+
     // When
     const types = generateEIP712Types("LockTokens", params);
+    const signature = await wallet.signTypedData(domain, types, params);
 
     // Then
     expect(types.tokenInstances).toEqual([
       { name: "quantity", type: "string" },
-      { name: "tokenInstanceKey", type: "tokenInstanceKey" },
-      { name: "owner", type: "string" }
+      { name: "owner", type: "string" },
+      { name: "tokenInstanceKey", type: "tokenInstanceKey" }
     ]);
-    expect(types.tokenInstanceKey).toEqual([
-      { name: "collection", type: "string" },
-      { name: "instance", type: "string" },
-      { name: "type", type: "string" }
-    ]);
+    const recovered = signatures.recoverPublicKey(signature, { ...params, types, domain });
+    expect("0x" + signatures.getEthAddress(recovered)).toBe(wallet.address);
   });
 
   it("allows a repeated nested name with the same fields and signs it", async () => {

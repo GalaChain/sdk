@@ -24,6 +24,21 @@ jest.mock("fabric-ca-client", () => jest.fn());
 
 const pem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n";
 
+// A self-signed certificate valid from 2020-01-01 to 2020-01-02, so it has expired.
+const expiredPem = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBdDCCARugAwIBAgIUShzxkEOFGN1FKzeYWyj66yfmo0gwCgYIKoZIzj0EAwIw",
+  "EDEOMAwGA1UEAwwFYWxpY2UwHhcNMjAwMTAxMDAwMDAwWhcNMjAwMTAyMDAwMDAw",
+  "WjAQMQ4wDAYDVQQDDAVhbGljZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABP8m",
+  "wf1GwFCSLdMSK9ldCbLz5AzeaRDlzxLs503hAwkBL2m8KIXkK9Kzo+jjyXitVstQ",
+  "WN/btopIworU/mNYpamjUzBRMB0GA1UdDgQWBBQzDvXERSEb5cMnRKR/0m4WP/3I",
+  "ojAfBgNVHSMEGDAWgBQzDvXERSEb5cMnRKR/0m4WP/3IojAPBgNVHRMBAf8EBTAD",
+  "AQH/MAoGCCqGSM49BAMCA0cAMEQCIEhwa7cjjzYXPCWy6l9WtJBVf8IWpEGHt884",
+  "36uVxpLxAiALMJksIRjZb8keaM/vdSVwj3t9l4oZHlT4VfWvySuiRw==",
+  "-----END CERTIFICATE-----",
+  ""
+].join("\n");
+
 function walletProfile(caName: string, tlsCACerts: { pem?: string; path?: string }): Record<string, unknown> {
   return {
     organizations: {
@@ -48,7 +63,8 @@ function orgProfile(orgMsp: string, caUrl = "https://ca.example:7054"): Record<s
     certificateAuthorities: {
       "ca.example": {
         url: caUrl,
-        caName: "ca.example"
+        caName: "ca.example",
+        tlsCACerts: { pem }
       }
     }
   };
@@ -90,6 +106,51 @@ describe("Fabric CA wallet", () => {
     expect(await (await again.wallet).get("user")).toEqual(identity);
   });
 
+  it("shares the wallet when the same CA config is reordered", async () => {
+    // Given
+    const ordered = walletProfile("ca.example", { pem });
+    const reordered = {
+      certificateAuthorities: {
+        "ca.example": {
+          httpOptions: { verify: true },
+          tlsCACerts: { pem },
+          caName: "ca.example",
+          url: "https://ca.example:7054"
+        }
+      },
+      organizations: {
+        Org1MSP: { certificateAuthorities: ["ca.example"] }
+      }
+    };
+
+    // When
+    const first = new CAClient("Org1MSP", "admin", "pw", ordered);
+    const second = new CAClient("Org1MSP", "admin", "pw", reordered);
+
+    // Then
+    expect(second.wallet).toBe(first.wallet);
+  });
+
+  it("starts a fresh wallet for the same profile after retireWallet", async () => {
+    // Given
+    const profile = walletProfile("ca-retire.example", { pem });
+    const first = new CAClient("Org1MSP", "admin", "pw", profile);
+    const identity = {
+      credentials: { certificate: "cert", privateKey: "key" },
+      mspId: "Org1MSP",
+      type: "X.509"
+    };
+    await (await first.wallet).put("user", identity);
+
+    // When
+    first.retireWallet();
+    const second = new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(second.wallet).not.toBe(first.wallet);
+    expect(await (await second.wallet).get("user")).toBeUndefined();
+  });
+
   it("reads tlsCACerts.path as certificate contents", () => {
     const certPath = path.join(directory, "ca.pem");
     fs.writeFileSync(certPath, pem);
@@ -101,6 +162,73 @@ describe("Fabric CA wallet", () => {
       { trustedRoots: [pem], verify: true },
       "ca.example"
     );
+  });
+
+  it("rejects an https CA profile that requires verification but supplies no trusted root", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": {
+          url: "https://ca.example:7054",
+          caName: "ca.example",
+          httpOptions: { verify: true }
+        }
+      }
+    };
+
+    // When & Then
+    expect(() => new CAClient("Org1MSP", "admin", "pw", profile)).toThrow(/no trusted root/);
+    expect(FabricCAServices).not.toHaveBeenCalled();
+  });
+
+  it("rejects an https CA profile with no trusted root and no explicit verify option", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": { url: "https://ca.example:7054", caName: "ca.example" }
+      }
+    };
+
+    // When & Then
+    expect(() => new CAClient("Org1MSP", "admin", "pw", profile)).toThrow(/no trusted root/);
+  });
+
+  it("keeps verification disabled when the profile explicitly opts out", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": {
+          url: "https://ca.example:7054",
+          caName: "ca.example",
+          httpOptions: { verify: false }
+        }
+      }
+    };
+
+    // When
+    new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(FabricCAServices).toHaveBeenCalledWith("https://ca.example:7054", { verify: false }, "ca.example");
+  });
+
+  it("allows an http CA profile with no trusted root", () => {
+    // Given
+    const profile = {
+      organizations: { Org1MSP: { certificateAuthorities: ["ca.example"] } },
+      certificateAuthorities: {
+        "ca.example": { url: "http://ca.example:7054", caName: "ca.example" }
+      }
+    };
+
+    // When
+    new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(FabricCAServices).toHaveBeenCalledWith("http://ca.example:7054", undefined, "ca.example");
   });
 });
 
@@ -118,17 +246,30 @@ function enrolled(id: string) {
 describe("enrollment retry", () => {
   const register = jest.fn().mockResolvedValue("user-secret");
   const enroll = jest.fn();
+  const reenroll = jest.fn();
+  const identityUpdate = jest.fn();
 
   beforeEach(() => {
     register.mockClear();
     enroll.mockReset();
-    (FabricCAServices as unknown as jest.Mock).mockImplementation(() => ({ enroll, register }));
+    reenroll.mockReset();
+    identityUpdate.mockReset();
+    identityUpdate.mockResolvedValue({ success: true, result: {}, errors: [], messages: [] });
+    (FabricCAServices as unknown as jest.Mock).mockImplementation(() => ({
+      enroll,
+      register,
+      reenroll,
+      newIdentityService: () => ({ update: identityUpdate })
+    }));
     jest.spyOn(Wallets, "newInMemoryWallet").mockImplementation(async () => {
       const stored = new Map<string, unknown>();
       return {
         get: async (id: string) => stored.get(id),
         put: async (id: string, identity: unknown) => {
           stored.set(id, identity);
+        },
+        remove: async (id: string) => {
+          stored.delete(id);
         },
         getProviderRegistry: () => ({
           getProvider: () => ({
@@ -177,6 +318,28 @@ describe("enrollment retry", () => {
     expect(register).toHaveBeenCalledTimes(2);
   });
 
+  it("enrolls the same admin id for independent CAs without waiting on each other", async () => {
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const first = new CAClient(
+      "OrgIndependentOne",
+      "admin",
+      "pw",
+      orgProfile("OrgIndependentOne", "https://ca-indep-one.example:7054")
+    );
+    const second = new CAClient(
+      "OrgIndependentTwo",
+      "admin",
+      "pw",
+      orgProfile("OrgIndependentTwo", "https://ca-indep-two.example:7054")
+    );
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+
+    await Promise.all([first.isReady(), second.isReady()]);
+
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(enroll).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses the registration secret when enrollment fails", async () => {
     enroll
       .mockResolvedValueOnce(enrolled("admin"))
@@ -187,9 +350,46 @@ describe("enrollment retry", () => {
     await expect(client.getIdentityOrRegisterUser("bob")).rejects.toThrow("enroll down");
     const identity = await client.getIdentityOrRegisterUser("bob");
 
+    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
     expect(register).toHaveBeenCalledTimes(1);
-    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "bob", enrollmentSecret: "user-secret" });
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "bob", enrollmentSecret: registeredSecret });
     expect(certificateOf(identity)).toBe("bob-cert");
+  });
+
+  it("retains the registered secret and skips re-registering when the registration outcome is unknown", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    const client = new CAClient("OrgLostResponse", "admin", "pw", orgProfile("OrgLostResponse"));
+
+    // When
+    await expect(client.getIdentityOrRegisterUser("carol")).rejects.toThrow("request timed out");
+    const registeredSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const identity = await client.getIdentityOrRegisterUser("carol");
+
+    // Then
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "carol", enrollmentSecret: registeredSecret });
+    expect(certificateOf(identity)).toBe("carol-cert");
+  });
+
+  it("drops the registered secret and registers again when the CA rejects the registration", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register.mockRejectedValueOnce(new Error("Registration failed with errors [[ ... ]]"));
+    const client = new CAClient("OrgRejected", "admin", "pw", orgProfile("OrgRejected"));
+
+    // When
+    await expect(client.getIdentityOrRegisterUser("dave")).rejects.toThrow("Registration failed");
+    const firstSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const identity = await client.getIdentityOrRegisterUser("dave");
+
+    // Then
+    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "dave", enrollmentSecret: secondSecret });
+    expect(certificateOf(identity)).toBe("dave-cert");
   });
 
   it("retries administrator enrollment after a rejection", async () => {
@@ -198,6 +398,123 @@ describe("enrollment retry", () => {
 
     await expect(client.isReady()).rejects.toThrow("ca down");
     await expect(client.isReady()).resolves.toBe(true);
+    expect(enroll).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-enrolls an invalidated user without registering again", async () => {
+    // Given a user whose first provisioning registered and enrolled it
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    reenroll.mockResolvedValue({ certificate: "alice-recert", key: { toBytes: () => "alice-rekey" } });
+    const client = new CAClient("OrgRefresh", "admin", "pw", orgProfile("OrgRefresh"));
+    const first = await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is invalidated and provisioned again
+    await client.invalidateIdentity("alice");
+    const second = await client.getIdentityOrRegisterUser("alice");
+
+    // Then the id is re-enrolled, not registered a second time
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(certificateOf(first)).toBe("alice-cert");
+    expect(certificateOf(second)).toBe("alice-recert");
+  });
+
+  it("resets the secret and enrolls when the current certificate is unusable", async () => {
+    // Given a provisioned user whose current certificate can no longer be re-enrolled
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    reenroll.mockRejectedValue(new Error("certificate expired"));
+    const client = new CAClient("OrgReset", "admin", "pw", orgProfile("OrgReset"));
+    await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is invalidated and provisioned again
+    await client.invalidateIdentity("alice");
+    const refreshed = await client.getIdentityOrRegisterUser("alice");
+
+    // Then the admin resets the secret through the CA and enrolls once with it, without registering again
+    const resetReq = identityUpdate.mock.calls[0][1] as { enrollmentSecret: string };
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).toHaveBeenCalledTimes(1);
+    expect(identityUpdate.mock.calls[0][0]).toBe("alice");
+    expect(enroll).toHaveBeenLastCalledWith({
+      enrollmentID: "alice",
+      enrollmentSecret: resetReq.enrollmentSecret
+    });
+    expect(certificateOf(refreshed)).toBe("alice-cert");
+  });
+
+  it("uses a fresh secret for each reset and retains none", async () => {
+    // Given a user whose certificate stays unusable across refreshes
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    reenroll.mockRejectedValue(new Error("certificate expired"));
+    const client = new CAClient("OrgResetTwice", "admin", "pw", orgProfile("OrgResetTwice"));
+    await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is invalidated and reset twice
+    await client.invalidateIdentity("alice");
+    await client.getIdentityOrRegisterUser("alice");
+    await client.invalidateIdentity("alice");
+    await client.getIdentityOrRegisterUser("alice");
+
+    // Then each reset uses a new secret and the id is never registered again
+    const firstSecret = (identityUpdate.mock.calls[0][1] as { enrollmentSecret: string }).enrollmentSecret;
+    const secondSecret = (identityUpdate.mock.calls[1][1] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
+  });
+
+  it("registers again after retireWallet clears a secret retained for a pending registration", async () => {
+    // Given a registration that succeeded but whose enrollment failed, leaving the secret retained
+    enroll
+      .mockResolvedValueOnce(enrolled("admin"))
+      .mockRejectedValueOnce(new Error("enroll down"))
+      .mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgRetireSecret");
+    const first = new CAClient("OrgRetireSecret", "admin", "pw", profile);
+    await expect(first.getIdentityOrRegisterUser("alice")).rejects.toThrow("enroll down");
+
+    // When
+    first.retireWallet();
+    const second = new CAClient("OrgRetireSecret", "admin", "pw", profile);
+    await second.getIdentityOrRegisterUser("alice");
+
+    // Then
+    expect(register).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes a cached identity whose certificate has expired", async () => {
+    // Given a user enrolled with a certificate that has since expired
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) =>
+      enrollmentID === "alice"
+        ? { certificate: expiredPem, key: { toBytes: () => "alice-key" } }
+        : enrolled(enrollmentID)
+    );
+    reenroll.mockResolvedValue({ certificate: "alice-recert", key: { toBytes: () => "alice-rekey" } });
+    const client = new CAClient("OrgExpired", "admin", "pw", orgProfile("OrgExpired"));
+    const first = await client.getIdentityOrRegisterUser("alice");
+
+    // When the identity is requested again
+    const second = await client.getIdentityOrRegisterUser("alice");
+
+    // Then it is re-enrolled instead of returned from the wallet, and not registered again
+    expect(certificateOf(first)).toBe(expiredPem);
+    expect(certificateOf(second)).toBe("alice-recert");
+    expect(reenroll).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-enrolls the admin after invalidateIdentity", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgInvalidateAdmin", "admin", "pw", orgProfile("OrgInvalidateAdmin"));
+    await client.isReady();
+
+    // When
+    await client.invalidateIdentity("admin");
+    await client.isReady();
+
+    // Then
     expect(enroll).toHaveBeenCalledTimes(2);
   });
 });
@@ -215,10 +532,48 @@ describe("pending enrollment ids", () => {
       put: jest.fn().mockResolvedValue(undefined)
     };
 
-    const identity = await enrollUser(caClient as never, wallet as never, "Org1MSP", userId, "secret");
+    const identity = await enrollUser(
+      caClient as never,
+      wallet as never,
+      "Org1MSP",
+      userId,
+      "secret",
+      "scope"
+    );
 
     expect(caClient.enroll).toHaveBeenCalledWith({ enrollmentID: userId, enrollmentSecret: "secret" });
     expect(wallet.put).toHaveBeenCalledWith(userId, expect.objectContaining({ type: "X.509" }));
     expect(identity.mspId).toBe("Org1MSP");
+  });
+});
+
+describe("cached identity reuse", () => {
+  it("returns the wallet identity without checking a later enrollment secret", async () => {
+    // Given
+    const cachedIdentity = {
+      credentials: { certificate: "cached-cert", privateKey: "cached-key" },
+      mspId: "Org1MSP",
+      type: "X.509"
+    };
+    const caClient = { enroll: jest.fn() };
+    const wallet = {
+      get: jest.fn().mockResolvedValue(cachedIdentity),
+      put: jest.fn()
+    };
+
+    // When
+    const identity = await enrollUser(
+      caClient as never,
+      wallet as never,
+      "Org1MSP",
+      "alice",
+      "a-different-secret",
+      "scope"
+    );
+
+    // Then
+    expect(identity).toBe(cachedIdentity);
+    expect(caClient.enroll).not.toHaveBeenCalled();
+    expect(wallet.put).not.toHaveBeenCalled();
   });
 });

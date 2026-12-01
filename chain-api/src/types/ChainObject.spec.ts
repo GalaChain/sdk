@@ -13,8 +13,9 @@
  * limitations under the License.
  */
 import { BigNumber } from "bignumber.js";
+import bs58 from "bs58";
 import { Transform } from "class-transformer";
-import { IsString } from "class-validator";
+import { IsNotEmpty, IsString } from "class-validator";
 
 import { ChainKey } from "../utils";
 import { BigNumberProperty } from "../validators";
@@ -52,6 +53,60 @@ class TestClassWithConstructorField extends ChainObject {
     this.plantedAt = 0;
   }
 }
+
+it("rejects a subclass that adds its own chain key on top of inherited keys", () => {
+  // Given
+  class BaseKeyedClass extends ChainObject {
+    static INDEX_KEY = "base-keyed";
+
+    @ChainKey({ position: 0 })
+    @IsString()
+    collection: string;
+  }
+
+  // When
+  const declare = () => {
+    class SubclassWithExtraKey extends BaseKeyedClass {
+      static INDEX_KEY = "sub-extra-key";
+
+      @ChainKey({ position: 1 })
+      @IsString()
+      additionalKey: string;
+    }
+    return SubclassWithExtraKey;
+  };
+
+  // Then
+  expect(declare).toThrow(/inherited from a parent class/);
+});
+
+it("rejects building a composite key for a subclass with no chain key of its own", () => {
+  // Given
+  class BaseKeyedClass extends ChainObject {
+    static INDEX_KEY = "base-keyed-no-sub";
+
+    @ChainKey({ position: 0 })
+    @IsString()
+    collection: string;
+
+    constructor(collection: string) {
+      super();
+      this.collection = collection;
+    }
+  }
+
+  class SubclassWithoutKey extends BaseKeyedClass {
+    static INDEX_KEY = "sub-no-key";
+  }
+
+  const obj = new SubclassWithoutKey("my-collection");
+
+  // When
+  const buildKey = () => obj.getCompositeKey();
+
+  // Then
+  expect(buildKey).toThrow(/inherits them from a parent class/);
+});
 
 it("should drop undeclared fields when deserializing a chain object", () => {
   // Given
@@ -100,6 +155,55 @@ it("rejects a NUL character inside a composite key part", () => {
   expect(() => ChainObject.getCompositeKeyFromParts("outer", [nested])).toThrow(/NUL/);
 });
 
+it("rejects an empty index key", () => {
+  // Given / When / Then
+  expect(() => ChainObject.getCompositeKeyFromParts("", ["a"])).toThrow(InvalidCompositeKeyError);
+  expect(() => ChainObject.getCompositeKeyFromParts("", ["a"])).toThrow(/empty/);
+});
+
+it("rejects the Fabric range sentinel character inside a composite key part", () => {
+  // Given
+  const sentinel = ChainObject.MAX_UNICODE_RUNE_VALUE;
+
+  // When & Then
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [`a${sentinel}b`, "c"])).toThrow(
+    InvalidCompositeKeyError
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [`a${sentinel}b`, "c"])).toThrow(/sentinel/);
+  expect(() => ChainObject.getCompositeKeyFromParts(`id${sentinel}x`, ["a"])).toThrow(/sentinel/);
+});
+
+it("rejects a lone UTF-16 surrogate inside a composite key part", () => {
+  // Given
+  const loneHighSurrogate = "a\uD800b";
+  const loneLowSurrogate = "a\uDC00b";
+
+  // When & Then
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneHighSurrogate, "c"])).toThrow(
+    InvalidCompositeKeyError
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneHighSurrogate, "c"])).toThrow(
+    /not well-formed UTF-16/
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts("idx", [loneLowSurrogate, "c"])).toThrow(
+    /not well-formed UTF-16/
+  );
+  expect(() => ChainObject.getCompositeKeyFromParts(`id${loneHighSurrogate}x`, ["a"])).toThrow(
+    /not well-formed UTF-16/
+  );
+});
+
+it("accepts a composite key part with a valid astral character", () => {
+  // Given
+  const astralChar = "a😀b"; // U+1F600 GRINNING FACE, a valid surrogate pair
+
+  // When
+  const key = ChainObject.getCompositeKeyFromParts("idx", [astralChar, "c"]);
+
+  // Then
+  expect(key).toEqual(`\u0000idx\u0000${astralChar}\u0000c\u0000`);
+});
+
 it("rejects composite key parts that only look like nested composite keys", () => {
   // Given
   const nul = "\u0000";
@@ -135,6 +239,11 @@ it("allows $ only as the first character of a string key part", () => {
   expect(ChainObject.getPartsFromStringKey("a$b_c")).toEqual(["a", "b_c"]);
   expect(() => ChainObject.getStringKeyFromParts(["aaa$", "bb"])).toThrow(/first character/);
   expect(() => ChainObject.getStringKeyFromParts(["aa$a", "bb"])).toThrow(/first character/);
+  expect(() => ChainObject.getStringKeyFromParts(["$a$$b", "$c"])).toThrow(/index 0 contains \$ after/);
+  expect(() => ChainObject.getStringKeyFromParts(["$a", "$b$$c"])).toThrow(/index 1 contains \$ after/);
+  expect(() => ChainObject.getStringKeyFromParts(["$$a"])).toThrow(/first character/);
+  expect(ChainObject.getStringKeyFromParts(["a", "$", "b"])).toEqual("a$$$b");
+  expect(ChainObject.getPartsFromStringKey("a$$$b")).toEqual(["a", "$", "b"]);
   expect(() => ChainObject.getStringKeyFromParts(["a\u0000b"])).toThrow(/NUL/);
 });
 
@@ -154,6 +263,30 @@ it("rejects a NUL character in a joined query prefix", () => {
   expect(() => ChainObject.joinKeyParts(["a\u0000b", "c"])).toThrow(/NUL/);
 });
 
+it("rejects an invalid Base58 string with InvalidCompositeKeyError", () => {
+  // Given
+  const invalidBase58 = "0OIl"; // "0", "O", "I", "l" are not part of the Base58 alphabet
+
+  // When & Then
+  expect(() => ChainObject.decodeFromBase58(invalidBase58)).toThrow(InvalidCompositeKeyError);
+});
+
+it("rejects an unpaired UTF-16 surrogate instead of replacing it when encoding to Base58", () => {
+  // Given
+  const unpairedSurrogate = "a\uD800b";
+
+  // When & Then
+  expect(() => ChainObject.encodeToBase58(unpairedSurrogate)).toThrow(InvalidCompositeKeyError);
+});
+
+it("rejects malformed UTF-8 bytes instead of replacing them when decoding from Base58", () => {
+  // Given
+  const malformedUtf8 = bs58.encode(Buffer.from([0xff]));
+
+  // When & Then
+  expect(() => ChainObject.decodeFromBase58(malformedUtf8)).toThrow(InvalidCompositeKeyError);
+});
+
 it("should use custom serializers while constructing composite key", () => {
   // Given
   const bigNumStr = "730750818665451215712927172538123444058715062271"; // MAX_SAFE_INTEGER^3
@@ -169,4 +302,25 @@ it("should use custom serializers while constructing composite key", () => {
 
   // Then
   expect(key).toEqual(expectedKey);
+});
+
+class TestClassWithManyInvalidFields extends ChainObject {
+  static INDEX_KEY = "test-many-invalid-fields";
+}
+const MANY_INVALID_FIELD_COUNT = 100;
+for (let i = 0; i < MANY_INVALID_FIELD_COUNT; i++) {
+  IsNotEmpty()(TestClassWithManyInvalidFields.prototype, `field${i}`);
+}
+
+it("should cap the combined message for an object with many invalid fields", async () => {
+  // Given
+  const obj = new TestClassWithManyInvalidFields();
+
+  // When
+  const failed = obj.validateOrReject();
+
+  // Then
+  await expect(failed).rejects.toThrow(/\.\.\. \(truncated\)$/);
+  const error: Error = await failed.catch((e) => e);
+  expect(error.message.length).toBeLessThan(4200);
 });

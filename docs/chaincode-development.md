@@ -109,8 +109,11 @@ All decorators support the following parameters:
   If not provided, defaults to `SUBMIT` for submit transactions and `EVALUATE` for evaluate transactions.
 - `quorum` - optional parameter to override the user's signature quorum requirement.
   This allows you to require fewer signatures than the user's configured quorum for specific operations.
-- `apiMethodName` - optional name of the contract method that should be used in the GalaChain REST API.
-  If not provided, the name of the contract method is used.
+- `apiMethodName` - optional alias for the contract method.
+  `methodName` in the contract method API definition is always the canonical name (the decorated method's name).
+  `apiMethodName`, when provided, is the name used for the GalaChain REST API route, and can also be used to select the method in a `BatchSubmit`/`BatchEvaluate` operation's `method` field and in `DryRun`'s `method` field.
+  `GetContractAPI` reports both `methodName` and, when set, `apiMethodName` for each method.
+  A signed call must always use the canonical `methodName` as its `dtoOperation`; a `dtoOperation` built from `apiMethodName` is rejected.
 - `sequence` - optional parameter for advanced use cases.
   It means that the method call should actually be defined as a sequence of calls.
   It is useful when a GalaChain REST API call should consist of multiple calls, and each call should be executed in a separate transaction in a separate block.
@@ -420,3 +423,8 @@ Accidental (or maliciously intentional) duplicate calls of some transactions cou
 To prevent this class of problems, DTOs can contain a `uniqueKey` property.
 It is an optional string, provided client-side, that is used to prevent duplicate calls.
 If the same `uniqueKey` is provided in two different transactions, the second transaction is rejected with `UniqueTransactionConflictError` error.
+
+In a `BatchSubmit` with `noPartialSuccess` set to `true`, a failing operation rolls back the business writes of the whole batch, but not the `uniqueKey` reservations.
+The unique keys of the operations before the failing one, of the failing operation (if its key was already reserved), and of the outer batch stay consumed.
+The `BatchPartialSuccessRequiredError` lists them in `retainedUniqueKeys`.
+To retry, send the batch again with new unique keys for the outer batch and for every listed operation.

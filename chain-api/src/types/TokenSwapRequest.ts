@@ -86,7 +86,17 @@ export class TokenSwapRequest extends ChainObject {
   @IsUserAlias()
   public offeredBy: UserAlias;
 
+  /**
+   * @deprecated This field is no longer updated. Records written by earlier versions may still
+   * hold fill ids here, but new fills are no longer appended. Read `TokenSwapFill` records
+   * (keyed by `swapRequestId`) instead.
+   */
   @IsNotEmpty() // i.e. not null/undefined, it can be an empty array
+  @JSONSchema({
+    description:
+      "Deprecated and no longer updated. Records written by earlier versions may still hold fill ids " +
+      "here, but new fills are no longer appended. Read the TokenSwapFill records instead."
+  })
   public fillIds: Array<string>;
 
   @BigNumberIsPositive()

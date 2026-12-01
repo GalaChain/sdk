@@ -13,13 +13,15 @@
  * limitations under the License.
  */
 import { signatures } from "../utils";
+import { asValidUserAlias } from "./UserAlias";
 import { UpdatePublicKeyDto, createValidSubmitDTO } from "./dtos";
 
 it("should allow to sign and verify public key with different signing schemes", async () => {
   // Given
   const pk1 = signatures.genKeyPair();
   const pk2 = signatures.genKeyPair();
-  const dto = (await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: pk2.publicKey }))
+  const userAlias = asValidUserAlias(`eth|${signatures.getEthAddress(pk1.publicKey)}`);
+  const dto = (await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: pk2.publicKey, userAlias }))
     .withPublicKeySignedBy(pk2.privateKey)
     .signed(pk1.privateKey);
 

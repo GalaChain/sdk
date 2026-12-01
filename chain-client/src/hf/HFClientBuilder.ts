@@ -21,6 +21,15 @@ import { validateConnectionProfile } from "./validateConnectionProfile";
 
 export class HFClientBuilder extends ChainClientBuilder {
   public readonly useServiceDiscovery: boolean;
+
+  /**
+   * True when the connection profile's peer URLs resolve to a loopback address, meaning the
+   * profile is the development opt-in that redirects traffic to localhost instead of the real
+   * org hostnames. Connection profiles generated this way also disable CA certificate
+   * verification, since the CA hostname is replaced by localhost and would otherwise fail
+   * certificate checks. Profiles used outside local development should not resolve to
+   * loopback addresses.
+   */
   public readonly asLocalhost: boolean;
   private readonly caClient: CAClient;
 
@@ -34,6 +43,10 @@ export class HFClientBuilder extends ChainClientBuilder {
 
     validateConnectionProfile(connectionProfile, orgMsp);
 
+    // Give every organization an explicit peer list so the Fabric SDK never
+    // iterates an omitted one. A client-only organization lists no peers.
+    normalizeOrgPeers(connectionProfile);
+
     this.caClient = new CAClient(orgMsp, adminId, adminSecret, connectionProfile);
 
     // if there are both orderers and channels in the connection profile, then we don't need to use service discovery
@@ -41,10 +54,10 @@ export class HFClientBuilder extends ChainClientBuilder {
       isNonEmptyObject(connectionProfile.orderers) && isNonEmptyObject(connectionProfile.channels)
     );
 
-    // if peer urls contain localhost, then asLocalhost = true
+    // if peer urls resolve to a loopback address, then asLocalhost = true
     const peers = connectionProfile.peers as Record<string, { url: string }>;
     const peerUrls = Object.values(peers).map((peer) => peer.url);
-    const localhostUrls = peerUrls.filter((url) => url.includes("//localhost:"));
+    const localhostUrls = peerUrls.filter((url) => isLoopbackUrl(url));
 
     if (localhostUrls.length > 0 && localhostUrls.length !== peerUrls.length) {
       throw new Error("Cannot mix localhost and non-localhost peer urls");
@@ -68,17 +81,27 @@ export class HFClientBuilder extends ChainClientBuilder {
     const gateway = new Gateway();
 
     const wallet = await this.caClient.wallet;
-    const identity = await this.caClient.getIdentityOrRegisterUser(userId);
+    await this.caClient.getIdentityOrRegisterUser(userId);
     const useServiceDiscovery = this.useServiceDiscovery;
     const asLocalhost = this.asLocalhost;
 
+    // Pass the wallet label, not the resolved identity object: fabric-network logs
+    // GatewayOptions verbatim at debug level, and the resolved identity carries the
+    // enrollment private key.
     const gatewayOpts = {
       wallet,
-      identity,
+      identity: userId,
       discovery: { enabled: useServiceDiscovery, asLocalhost: asLocalhost }
     };
 
-    await gateway.connect(this.connectionProfile, gatewayOpts);
+    try {
+      await gateway.connect(this.connectionProfile, gatewayOpts);
+    } catch (error) {
+      // connect() can open peer and orderer connections before it fails. The gateway is not
+      // returned to the caller, so release them here.
+      gateway.disconnect();
+      throw error;
+    }
 
     return gateway;
   }
@@ -100,4 +123,27 @@ export async function loadGatewayContract(
 
 function isNonEmptyObject(obj: unknown): boolean {
   return typeof obj === "object" && obj !== null && Object.keys(obj).length > 0;
+}
+
+function isLoopbackUrl(url: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+
+  return hostname === "localhost" || hostname === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
+function normalizeOrgPeers(connectionProfile: Record<string, unknown>): void {
+  const organizations = connectionProfile.organizations;
+  if (typeof organizations !== "object" || organizations === null) {
+    return;
+  }
+  for (const org of Object.values(organizations as Record<string, unknown>)) {
+    if (typeof org === "object" && org !== null && (org as Record<string, unknown>).peers === undefined) {
+      (org as Record<string, unknown>).peers = [];
+    }
+  }
 }

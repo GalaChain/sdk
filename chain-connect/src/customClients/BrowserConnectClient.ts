@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, signatures, withDtoOperation } from "@gala-chain/api";
+import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
 import {
   BrowserProvider,
   Eip1193Provider,
@@ -23,7 +23,7 @@ import {
 } from "ethers";
 
 import { GalaChainProviderOptions, WebSigner } from "../GalaChainClient";
-import { ExtendedEip1193Provider } from "../helpers";
+import { ExtendedEip1193Provider, rethrowSigningError } from "../helpers";
 import { SigningType } from "../types";
 import { generateEIP712Types, valueForTypedDataSigning } from "../utils";
 
@@ -40,22 +40,32 @@ declare global {
 export class BrowserConnectClient extends WebSigner {
   protected isInitialized = false;
   protected activeProvider?: ExtendedEip1193Provider;
+  /**
+   * Counter bumped whenever the connected account is superseded (a new connect() call,
+   * a disconnect(), or an authoritative accountsChanged event). A connect() in flight only
+   * publishes its result if the generation it started with is still current.
+   */
+  protected connectionGeneration = 0;
 
   /**
    * Creates a new browser connect client.
    * @param provider - Optional EIP-1193 provider (defaults to window.ethereum)
    * @param options - Configuration options for the provider
-   * @throws {Error} If no Ethereum provider is found
+   * @param deferProvider - When true, do not require a provider at construction
+   *   time. A subclass that resolves its provider asynchronously in connect()
+   *   uses this to avoid failing before injection completes.
+   * @throws {Error} If no Ethereum provider is found and resolution is not deferred
    */
-  constructor(provider?: Eip1193Provider, options?: GalaChainProviderOptions) {
+  constructor(provider?: Eip1193Provider, options?: GalaChainProviderOptions, deferProvider = false) {
     super(options);
     this.address = "";
     this.onAccountsChanged = this.onAccountsChanged.bind(this);
     const active = provider ?? window.ethereum;
-    if (!active) {
+    if (active) {
+      this.useEip1193Provider(active);
+    } else if (!deferProvider) {
       throw new Error("Ethereum provider not found");
     }
-    this.useEip1193Provider(active);
   }
 
   protected useEip1193Provider(provider: Eip1193Provider): void {
@@ -65,6 +75,21 @@ export class BrowserConnectClient extends WebSigner {
     }
     this.activeProvider = provider as ExtendedEip1193Provider;
     this.provider = new BrowserProvider(provider);
+    this.ethereumAddress = "";
+  }
+
+  /**
+   * Tears down the current provider, listener and account so a failed reconnect leaves a
+   * clearly disconnected state instead of keeping the previous provider's listener active.
+   */
+  protected clearActiveProvider(): void {
+    if (this.isInitialized && this.activeProvider) {
+      this.activeProvider.removeListener("accountsChanged", this.onAccountsChanged);
+      this.isInitialized = false;
+    }
+    this.activeProvider = undefined;
+    this.provider = undefined;
+    this.ethereumAddress = "";
   }
 
   /**
@@ -83,6 +108,7 @@ export class BrowserConnectClient extends WebSigner {
    * @param accounts - Array of account addresses from the wallet
    */
   protected onAccountsChanged(accounts: string[]) {
+    this.connectionGeneration++;
     if (accounts.length > 0) {
       this.ethereumAddress = getAddress(accounts[0]);
       this.emit("accountChanged", this.galaChainAddress);
@@ -96,10 +122,13 @@ export class BrowserConnectClient extends WebSigner {
 
   /**
    * Connects to the wallet and requests account access.
+   * @param generation - Internal: the connection generation this call belongs to. Subclasses
+   *   that resolve a provider before delegating here pass the generation they started with so a
+   *   stale resolution cannot overwrite a newer connection, disconnect or account change.
    * @returns Promise resolving to the connected GalaChain address
    * @throws {Error} If no provider is found or connection fails
    */
-  public async connect() {
+  public async connect(generation: number = ++this.connectionGeneration) {
     if (!this.provider) {
       throw new Error("Ethereum provider not found");
     }
@@ -108,10 +137,13 @@ export class BrowserConnectClient extends WebSigner {
 
     try {
       const accounts = (await this.provider.send("eth_requestAccounts", [])) as string[];
+      if (generation !== this.connectionGeneration) {
+        return this.galaChainAddress;
+      }
       this.ethereumAddress = getAddress(accounts[0]);
       return this.galaChainAddress;
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 
@@ -119,11 +151,16 @@ export class BrowserConnectClient extends WebSigner {
    * Disconnects from the wallet and cleans up event listeners.
    */
   public disconnect() {
+    this.connectionGeneration++;
     if (this.isInitialized && this.activeProvider) {
       this.activeProvider.removeListener("accountsChanged", this.onAccountsChanged);
       this.isInitialized = false;
     }
     this.ethereumAddress = "";
+  }
+
+  protected signingSession(): string {
+    return `${this.connectionGeneration}:${super.signingSession()}`;
   }
 
   /**
@@ -134,7 +171,8 @@ export class BrowserConnectClient extends WebSigner {
    * @param signingType - The type of signing to use (defaults to signTypedData). When the payload
    *   is already signed, the new signature uses the same mode as the existing ones instead.
    * @returns Promise resolving to the signed payload with signature
-   * @throws {Error} If no provider/account is connected or signing fails
+   * @throws {Error} If no provider/account is connected, signing fails, or the account changed
+   *   while signing
    */
   public async sign<T extends object>(
     method: string,
@@ -148,15 +186,19 @@ export class BrowserConnectClient extends WebSigner {
       throw new Error("No account connected");
     }
 
+    const session = this.signingSession();
     try {
-      const stamped = withDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
       const record = stamped as T & Record<string, unknown>;
       const existing = existingSignatures(record);
       const signer = await this.provider.getSigner();
+      await this.requireConnectedSigner(signer);
 
       if (existing.length > 0) {
         assertMultisigReady(record);
-        return (await this.appendSignature(signer, record, existing)) as T & {
+        const appended = await this.appendSignature(signer, record, existing);
+        this.requireSameSigningSession(session);
+        return withRestoredTrace(record, appended) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
@@ -176,17 +218,19 @@ export class BrowserConnectClient extends WebSigner {
           types,
           valueForTypedDataSigning(types, method, prefixedPayload)
         );
-        return { ...prefixedPayload, types, domain, signature } as T & {
+        this.requireSameSigningSession(session);
+        return withRestoredTrace(record, { ...prefixedPayload, types, domain, signature }) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
         };
       } else if (signingType === SigningType.PERSONAL_SIGN) {
-        const body = omitTypedData(message);
+        const body = this.withSigningDomainName(omitTypedData(message));
         const personalMessage = signatures.personalSignMessage(body);
         const prefix = this.calculatePersonalSignPrefix(body);
         const signature = await signer.signMessage(personalMessage);
-        return { ...body, prefix, signature } as T & {
+        this.requireSameSigningSession(session);
+        return withRestoredTrace(record, { ...body, prefix, signature }) as T & {
           prefix: string;
           signature?: string;
           multisig?: string[];
@@ -195,7 +239,7 @@ export class BrowserConnectClient extends WebSigner {
         throw new Error("Unsupported signing type");
       }
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
 
@@ -222,7 +266,7 @@ export class BrowserConnectClient extends WebSigner {
       return {
         ...body,
         ...(prefix !== undefined ? { prefix } : {}),
-        types,
+        types: messageTypes,
         domain,
         multisig: [...existing, signature]
       };
@@ -247,6 +291,15 @@ export class BrowserConnectClient extends WebSigner {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Restores the trace field dropped by omitVerificationMetadata onto a signed result. Trace
+ * stays out of the signed preimage but is not part of the signature, so it is safe to carry
+ * through on the returned DTO unchanged.
+ */
+function withRestoredTrace<T extends object>(source: Record<string, unknown>, result: T): T {
+  return source.trace !== undefined ? ({ ...result, trace: source.trace } as T) : result;
 }
 
 function existingSignatures(payload: object): string[] {

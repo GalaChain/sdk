@@ -18,12 +18,15 @@ import * as secp from "@noble/secp256k1";
 import { stat, unlink, writeFile } from "node:fs/promises";
 
 import BaseCommand from "../../base-command";
+import { warnIfWindows } from "../../galachain-utils";
 
 export default class Keygen extends BaseCommand<typeof Keygen> {
   static override description =
     `Generate a Public / Private key signing pair for Chain DTO (Data Transfer Object) signatures. ` +
     `Uses ${"`@noble/secp256k1`"} npm library under-the-hood. ` +
-    `Always handle private keys with the utmost care.`;
+    `Always handle private keys with the utmost care. ` +
+    `On Windows, file permissions are not restricted automatically; keep the private key file in a ` +
+    `location only the current user can read (for example inside the user profile).`;
 
   static override examples = ["galachain keygen data/user1"];
 
@@ -56,6 +59,7 @@ export default class Keygen extends BaseCommand<typeof Keygen> {
     this.log(`private key... ${file}`);
     try {
       await writeFile(file, privateKey.toString(), { mode: 0o600, flag: "wx" });
+      warnIfWindows();
     } catch (e) {
       await unlink(publicKeyFile).catch(() => undefined);
       if ((e as NodeJS.ErrnoException).code === "EEXIST") {

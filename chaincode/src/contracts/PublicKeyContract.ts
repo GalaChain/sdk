@@ -30,7 +30,13 @@ import {
 } from "@gala-chain/api";
 import { Info } from "fabric-contract-api";
 
-import { PublicKeyService, resolveUserAlias, resolveUserAliases } from "../services";
+import {
+  PublicKeyService,
+  ethAliasFromUserRef,
+  invalidatedUserAlias,
+  resolveUserAlias,
+  resolveUserAliases
+} from "../services";
 import { PkNotFoundError } from "../services/PublicKeyError";
 import { GalaChainContext } from "../types";
 import { getVersion } from "../utils/version";
@@ -49,6 +55,7 @@ export class PublicKeyContract extends GalaContract {
 
   @Evaluate({
     in: GetMyProfileDto,
+    out: UserProfile,
     description:
       "Returns profile for the calling user. " +
       "Since the profile contains also eth address of the user, this method is supported only for signature based authentication."
@@ -67,6 +74,11 @@ export class PublicKeyContract extends GalaContract {
   public async RegisterUser(ctx: GalaChainContext, dto: RegisterUserDto): Promise<string> {
     if (!dto.user.startsWith("client|")) {
       const message = `User alias should start with 'client|', but got: ${dto.user}`;
+      throw new ValidationFailedError(message);
+    }
+
+    if (dto.user === invalidatedUserAlias) {
+      const message = `User alias is reserved and cannot be registered: ${dto.user}`;
       throw new ValidationFailedError(message);
     }
 
@@ -132,7 +144,7 @@ export class PublicKeyContract extends GalaContract {
   })
   public async RemoveSigner(ctx: GalaChainContext, dto: RemoveSignerDto): Promise<void> {
     const signer = await resolveUserAlias(ctx, dto.signer);
-    await PublicKeyService.removeSigner(ctx, signer);
+    await PublicKeyService.removeSigner(ctx, signer, ethAliasFromUserRef(dto.signer));
   }
 
   @Submit({
@@ -140,7 +152,8 @@ export class PublicKeyContract extends GalaContract {
     description: "Updates signers for the calling user's multisig setup by adding and/or removing signers."
   })
   public async UpdateSigners(ctx: GalaChainContext, dto: UpdateSignersDto): Promise<void> {
-    const signersToRemove = await resolveUserAliases(ctx, dto.toRemove);
+    const toRemove = dto.toRemove ?? [];
+    const signersToRemove = await resolveUserAliases(ctx, toRemove);
     const signersToAdd = await resolveUserAliases(ctx, dto.toAdd);
 
     // Check for conflicts: same signer in both toAdd and toRemove
@@ -151,8 +164,8 @@ export class PublicKeyContract extends GalaContract {
       }
     }
 
-    for (const signer of signersToRemove) {
-      await PublicKeyService.removeSigner(ctx, signer);
+    for (let i = 0; i < signersToRemove.length; i++) {
+      await PublicKeyService.removeSigner(ctx, signersToRemove[i], ethAliasFromUserRef(toRemove[i]));
     }
 
     for (const signer of signersToAdd) {
@@ -188,7 +201,9 @@ export class PublicKeyContract extends GalaContract {
   @Evaluate({
     in: ChainCallDTO,
     description:
-      "Verifies signature of the DTO signed with caller's private key to be verified with user's public key saved on chain."
+      "Verifies that the DTO carries a valid signature and authenticates the signer. A valid signature " +
+      "does not require or prove on-chain registration, because a recoverable signature is accepted for " +
+      "an unregistered key. Check registration separately when that guarantee is needed."
   })
   public async VerifySignature(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

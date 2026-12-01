@@ -16,6 +16,7 @@ import {
   ChainObject,
   CleanTokenSwapsResponse,
   Inferred,
+  InvalidCompositeKeyError,
   NestedCompositeKeyPart,
   TokenSwapRequest,
   TokenSwapRequestInstanceOffered,
@@ -51,18 +52,32 @@ export async function cleanTokenSwaps(
   }
 
   const deletes: TokenSwapRequest[] = [];
+  const skipped: TokenSwapRequest[] = [];
 
   for (const swap of results) {
     const usesExhausted = swap.uses.isLessThanOrEqualTo(swap.usesSpent);
     if ((swap.expires !== 0 && swap.expires <= ctx.txUnixTime) || usesExhausted) {
-      await deindexTokenSwapRequest(ctx, swap);
+      try {
+        await deindexTokenSwapRequest(ctx, swap);
+      } catch (e) {
+        if (e instanceof InvalidCompositeKeyError) {
+          // A legacy record whose key cannot form a valid nested composite key
+          // part is left in place and reported, so one such record does not
+          // abort the sweep and discard the deletions already queued for
+          // unrelated records. Any other failure is rethrown.
+          skipped.push(swap);
+          continue;
+        }
+        throw e;
+      }
 
       deletes.push(swap);
     }
   }
 
   const response = plainToInstance(CleanTokenSwapsResponse, {
-    deletes
+    deletes,
+    skipped
   });
 
   return response;
@@ -88,7 +103,12 @@ async function deleteIndexIfExists<T extends ChainObject>(
 }
 
 export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: TokenSwapRequest) {
-  const { offeredBy, offeredTo, offered, wanted, swapRequestId } = swap;
+  const { offeredBy, offeredTo, offered, wanted } = swap;
+
+  // A legacy record may lack a stored swapRequestId. Fall back to the key the
+  // primary record lives at, matching how index repair backfills a missing id,
+  // so deindexing proceeds instead of failing on an empty id.
+  const swapRequestId = swap.swapRequestId || swap.getCompositeKey();
   const nestedSwapRequestId = NestedCompositeKeyPart.from(swapRequestId);
 
   const offeredByIndexKey = ChainObject.getCompositeKeyFromParts(TokenSwapRequestOfferedBy.INDEX_KEY, [

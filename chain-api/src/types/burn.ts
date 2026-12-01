@@ -15,7 +15,9 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsDefined,
   IsInt,
   IsNotEmpty,
@@ -37,10 +39,39 @@ import { UserRef } from "./UserRef";
 import { ChainCallDTO, SubmitCallDTO } from "./dtos";
 import { BatchMintTokenDto } from "./mint";
 
+function burnTokenQuantityIdentity(entry: BurnTokenQuantity): string {
+  const tokenInstanceKey = entry?.tokenInstanceKey;
+  if (!tokenInstanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(tokenInstanceKey.instance)
+    ? tokenInstanceKey.instance.toString()
+    : `${tokenInstanceKey.instance ?? ""}`;
+
+  const parts = [
+    tokenInstanceKey.collection,
+    tokenInstanceKey.category,
+    tokenInstanceKey.type,
+    tokenInstanceKey.additionalKey,
+    instance
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
+}
+
 @JSONSchema({
   description: "Contains parameters for fetching burns."
 })
 export class FetchBurnsDto extends ChainCallDTO {
+  public static DEFAULT_LIMIT = 1000;
+  public static MAX_LIMIT = 10000;
+
   @JSONSchema({
     description: "The user who burned the token."
   })
@@ -118,20 +149,36 @@ export class FetchBurnsDto extends ChainCallDTO {
   @IsInt()
   @IsOptional()
   public created?: number;
+
+  @JSONSchema({
+    description:
+      "Maximum number of burns the query may match, read in composite key order. If the query " +
+      "matches more than this many records, the call fails; narrow the query or raise this value. " +
+      `Default: ${FetchBurnsDto.DEFAULT_LIMIT}. Max: ${FetchBurnsDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
 }
 
 @JSONSchema({
   description: "Defines burns to be created."
 })
 export class BurnTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "Array of token instances of token to be burned. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE} and quantity set to 1.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE} and quantity set to 1. ` +
+      `Max size: ${BurnTokensDto.MAX_ARR_SIZE}.`
   })
   @ValidateNested({ each: true })
   @Type(() => BurnTokenQuantity)
   @ArrayNotEmpty()
+  @ArrayMaxSize(BurnTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(burnTokenQuantityIdentity)
   tokenInstances: Array<BurnTokenQuantity>;
 
   @JSONSchema({
@@ -154,6 +201,11 @@ export class BurnTokensDto extends SubmitCallDTO {
     "All operations occur in the same transaction, meaning either all succeed or none are written to chain."
 })
 export class BurnAndMintDto extends SubmitCallDTO {
+  /**
+   * @deprecated burnDto.tokenInstances is capped by BurnTokensDto.MAX_ARR_SIZE and mintDto.mintDtos is
+   * capped by BatchMintTokenDto.MAX_ARR_SIZE, enforced through their own nested validation. Kept for
+   * compatibility.
+   */
   static MAX_ARR_SIZE = 1000;
 
   @JSONSchema({
@@ -191,28 +243,28 @@ export class FetchBurnCountersWithPaginationDto extends ChainCallDTO {
   @JSONSchema({
     description: "Token collection. Optional, but required if category is provided."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, but required if type is provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, but required if additionalKey is provided."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
   @JSONSchema({
     description: "Token additionalKey. Optional, but required if instance is provided."
   })
-  @ValidateIf((o) => !!o.instance)
+  @ValidateIf((o) => o.additionalKey !== undefined)
   @IsNotEmpty()
   additionalKey?: string;
 

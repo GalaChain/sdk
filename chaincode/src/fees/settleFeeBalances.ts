@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ConflictError,
   FeeBalanceCreditReceipt,
   FeeBalanceSettlement,
   FeePendingBalance,
@@ -23,7 +24,7 @@ import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
-import { getObjectsByKeys, putChainObject, txUnixTimeToDateIndexKeys } from "../utils";
+import { getObjectsByKeysMatching, putChainObject, txUnixTimeToDateIndexKeys } from "../utils";
 
 export interface SettleFeeBalancesParams {
   chainKeys: string[];
@@ -50,6 +51,16 @@ export interface SettleFeeBalancesParams {
  * written on-chain represents a credit due in $GALA on the asset channel to
  * refund unspent, previously-authorized (burned) $GALA for cross-channel fees.
  *
+ * @remarks
+ *
+ * This is a low-level helper. The caller is responsible for restricting the
+ * settlement operator and for confirming that the matching asset-channel credit
+ * has been issued before invoking it; neither check is performed here. A balance
+ * may only be settled from a positive (pending) quantity. A balance already at
+ * zero is left unchanged so a partially completed batch can be retried safely,
+ * while a balance with a negative quantity is rejected rather than silently
+ * zeroed.
+ *
  * @param ctx
  * @param data
  * @returns
@@ -58,7 +69,7 @@ export async function settleFeeBalances(
   ctx: GalaChainContext,
   data: SettleFeeBalancesParams
 ): Promise<SettleFeeBalancesResponse> {
-  const results = await getObjectsByKeys(ctx, FeePendingBalance, data.chainKeys);
+  const results = await getObjectsByKeysMatching(ctx, FeePendingBalance, data.chainKeys);
 
   const settlementResults: FeeBalanceSettlement[] = [];
 
@@ -67,17 +78,25 @@ export async function settleFeeBalances(
 
   for (const balance of results) {
     const unspentBalance: BigNumber = new BigNumber(balance.quantity);
+
+    if (unspentBalance.isEqualTo(0)) {
+      settlementResults.push(plainToInstance(FeeBalanceSettlement, { balance }));
+      continue;
+    }
+
+    if (unspentBalance.isLessThan(0)) {
+      throw new ConflictError(
+        `Fee pending balance ${balance.getCompositeKey()} cannot be settled from a negative quantity ${unspentBalance.toFixed()}.`,
+        { chainKey: balance.getCompositeKey(), quantity: unspentBalance.toFixed() }
+      );
+    }
+
     balance.quantity = new BigNumber("0");
     await putChainObject(ctx, balance);
 
     const settlement = plainToInstance(FeeBalanceSettlement, {
       balance: balance
     });
-
-    if (unspentBalance.isEqualTo(0)) {
-      settlementResults.push(settlement);
-      continue;
-    }
 
     const receipt: FeeBalanceCreditReceipt = plainToInstance(FeeBalanceCreditReceipt, {
       year,

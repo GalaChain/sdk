@@ -14,7 +14,7 @@
  */
 import { instanceToPlain } from "class-transformer";
 
-import { TypedDataEncoder } from "../../ethers/hash/typed-data";
+import { TypedDataEncoder, TypedDataField } from "../../ethers/hash/typed-data";
 import serialize from "../serialize";
 
 // Type definitions
@@ -68,16 +68,24 @@ function isEIP712Object(obj: object): obj is EIP712Object {
  * and this throws before the signer is trusted).
  */
 function assertNoUnsignedFields(
-  encoder: TypedDataEncoder,
+  types: Record<string, Array<TypedDataField>>,
   typeName: string,
   value: unknown,
   ignoredKeys: Set<string>,
   path: string
 ): void {
-  const fields = encoder.types[typeName];
-  // Atomic type or non-object value: nothing to enumerate.
-  if (!Array.isArray(fields) || value === null || typeof value !== "object" || Array.isArray(value)) {
+  const fields = types[typeName];
+  // Atomic type: nothing to enumerate.
+  if (!Array.isArray(fields)) {
     return;
+  }
+  // A declared struct only covers a plain record. A primitive, array or byte value
+  // would be hashed through the struct's members instead of its own value.
+  if (!isPlainRecord(value)) {
+    const where = path ? `"${path.slice(0, -1)}"` : "root";
+    throw new Error(
+      `EIP-712 payload value at ${where} is declared as struct "${typeName}" and must be an object.`
+    );
   }
   const record = value as Record<string, unknown>;
   const declared = new Set(fields.map((f) => f.name));
@@ -91,22 +99,128 @@ function assertNoUnsignedFields(
       );
     }
   }
+  // EIP-712 has no absent value, so every declared field must be set. Objects in one array
+  // share a struct type and therefore must all set the same fields.
+  for (const f of fields) {
+    if (!Object.prototype.hasOwnProperty.call(record, f.name) || record[f.name] === undefined) {
+      throw new Error(
+        `EIP-712 payload field "${path}${f.name}" is declared in the signed type "${typeName}" but ` +
+          "not set. Objects in one array must all set the same fields."
+      );
+    }
+  }
   // Recurse into struct-typed fields so nested injection is caught too.
   for (const f of fields) {
     const base = f.type.replace(/(\[\d*\])+$/, ""); // strip any array suffixes: "quantities[]" -> "quantities"
-    const values = structValues(f.type, record[f.name]);
-    if (!encoder.types[base]) {
+    const values = structValues(f.type, record[f.name], `${path}${f.name}`);
+    if (!types[base]) {
       for (const item of values) {
         if (item !== null && typeof item === "object" && !(item instanceof Uint8Array)) {
           throw new Error(
             `EIP-712 payload field "${path}${f.name}" is declared as type "${f.type}" and must be a primitive value.`
           );
         }
+        assertScalarTypeMatches(base, item, `${path}${f.name}`);
       }
       continue;
     }
     for (const item of values) {
-      assertNoUnsignedFields(encoder, base, item, new Set(), `${path}${f.name}.`);
+      assertNoUnsignedFields(types, base, item, new Set(), `${path}${f.name}.`);
+    }
+  }
+}
+
+/**
+ * Require every scalar value to be declared with the EIP-712 type that matches its JSON
+ * type, so the signed commitment binds the exact DTO value with no lossy re-encoding
+ * (hex letter case, leading zeros, or integer re-parsing of a textual value):
+ *   - a JSON string may only be signed as `string`;
+ *   - a JSON boolean may only be signed as `bool`;
+ *   - a JSON number may only be signed as a `string` or as an integer type (`uintN`/`intN`)
+ *     wide enough to hold it; a fractional number has no integer type (clients sign those
+ *     as strings).
+ * This rejects, for example, a string declared as `address`, `bytes`, `bytes32` or
+ * `uint256`. Non-primitive values (null, undefined, byte arrays) are left to the struct
+ * guard above and the encoder.
+ */
+function assertScalarTypeMatches(declaredType: string, value: unknown, fieldPath: string): void {
+  if (typeof value === "string") {
+    if (declaredType !== "string") {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a string value but is declared as "${declaredType}"; ` +
+          `a string must be signed as "string".`
+      );
+    }
+    return;
+  }
+  if (typeof value === "boolean") {
+    if (declaredType !== "bool") {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a boolean value but is declared as "${declaredType}"; ` +
+          `a boolean must be signed as "bool".`
+      );
+    }
+    return;
+  }
+  if (typeof value === "number") {
+    // A number is signed as a string on the fractional path; otherwise it must fit an
+    // integer type wide enough to hold it.
+    if (declaredType === "string") {
+      return;
+    }
+    const intType = declaredType.match(/^(u?)int(\d+)$/);
+    if (!intType || !Number.isInteger(value)) {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has a number value but is declared as "${declaredType}"; ` +
+          `a number must be signed as an integer type that can hold it, or as "string".`
+      );
+    }
+    const unsigned = intType[1] === "u";
+    const width = Number(intType[2]);
+    const upper = unsigned ? 2 ** width - 1 : 2 ** (width - 1) - 1;
+    const lower = unsigned ? 0 : -(2 ** (width - 1));
+    if (value < lower || value > upper) {
+      throw new Error(
+        `EIP-712 payload field "${fieldPath}" has value ${value}, which does not fit its declared ` +
+          `type "${declaredType}".`
+      );
+    }
+  }
+}
+
+/** Fields whose signed representation is reused verbatim as a literal replay identifier. */
+const replayKeyFields = ["uniqueKey"];
+
+/**
+ * The replay cache indexes the literal `uniqueKey` string, so its signed representation
+ * must match that literal exactly. A numeric EIP-712 declaration would hash different
+ * textual forms of the same number identically (e.g. "5", "05", "0x5"), letting a single
+ * signed commitment stand for several distinct replay keys. Require every replay key to be
+ * signed as a `string` and to carry a string value, so the signed commitment and the replay
+ * cache agree on identifier equality.
+ */
+function assertReplayKeysSignedAsStrings(
+  types: Record<string, Array<TypedDataField>>,
+  primaryType: string,
+  value: EIP712Object
+): void {
+  const fields = types[primaryType];
+  if (!Array.isArray(fields)) {
+    return;
+  }
+  const record = value as unknown as Record<string, unknown>;
+  for (const field of fields) {
+    if (!replayKeyFields.includes(field.name)) {
+      continue;
+    }
+    if (field.type !== "string") {
+      throw new Error(
+        `EIP-712 payload field "${field.name}" must be signed as "string", not "${field.type}", ` +
+          `so the signed replay identifier matches its stored literal key.`
+      );
+    }
+    if (record[field.name] !== undefined && typeof record[field.name] !== "string") {
+      throw new Error(`EIP-712 payload field "${field.name}" must be a string value.`);
     }
   }
 }
@@ -119,24 +233,30 @@ function arrayDepth(type: string): number {
   return suffix[0].split("[").length - 1;
 }
 
-function structValues(type: string, value: unknown): unknown[] {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Uint8Array)
+  );
+}
+
+function structValues(type: string, value: unknown, path: string): unknown[] {
   const depth = arrayDepth(type);
   if (depth === 0) {
     return [value];
   }
-  return flattenArrays(value, depth);
+  return flattenArrays(value, depth, path, type);
 }
 
-function flattenArrays(value: unknown, depth: number): unknown[] {
+function flattenArrays(value: unknown, depth: number, path: string, type: string): unknown[] {
   if (depth === 0) {
     return [value];
   }
   if (!Array.isArray(value)) {
-    return [];
+    throw new Error(`EIP-712 payload field "${path}" is declared as type "${type}" and must be an array.`);
   }
   const leaves: unknown[] = [];
   for (const item of value) {
-    for (const leaf of flattenArrays(item, depth - 1)) {
+    for (const leaf of flattenArrays(item, depth - 1, path, type)) {
       leaves.push(leaf);
     }
   }
@@ -162,20 +282,58 @@ export function ethereumPersonalSignPrefix(message: string): string {
   return "\u0019Ethereum Signed Message:\n" + Buffer.byteLength(message, "utf8");
 }
 
-function getEIP712PayloadToSign(obj: EIP712Object, eipOverride: { chainId?: number | "delete" }): string {
+// The EIP-712 domain chain id is a uint256, so its text form needs at most 78 decimal digits
+// or "0x" followed by 64 hex digits (the same bound as the chain-id prefix of a signature).
+// Check the length before the encoder parses the value as a BigInt.
+const MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH = 78;
+const MAX_DOMAIN_CHAIN_ID_HEX_LENGTH = 2 + 64;
+
+function assertDomainChainIdBounded(chainId: unknown): void {
+  if (typeof chainId !== "string") {
+    return;
+  }
+  const isHex = /^0[xX]/.test(chainId);
+  const max = isHex ? MAX_DOMAIN_CHAIN_ID_HEX_LENGTH : MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH;
+  if (chainId.length > max) {
+    throw new Error(
+      `EIP-712 domain.chainId is too long: ${chainId.length} characters. ` +
+        `Use a chain id of at most ${MAX_DOMAIN_CHAIN_ID_DECIMAL_LENGTH} decimal digits ` +
+        `or "0x" followed by at most 64 hex digits.`
+    );
+  }
+}
+
+// `obj` is the plain copy built by `getPayloadToSign`, never the caller's DTO. Applying
+// the chain-id override from a signature wrapper here therefore changes only the domain
+// used to reconstruct the signed payload; the caller's DTO keeps reporting its original
+// `domain.chainId`. The effective domain that is actually verified can differ from the
+// DTO's visible domain for this reason. See `parseSecp256k1Signature` for the wrapper
+// format and semantics.
+function getEIP712PayloadToSign(
+  obj: EIP712Object,
+  eipOverride: { chainId?: number | string | "delete" }
+): string {
   if (eipOverride.chainId === "delete") {
     delete obj.domain.chainId;
   } else if (eipOverride.chainId !== undefined) {
     obj.domain.chainId = eipOverride.chainId;
   }
+  assertDomainChainIdBounded(obj.domain.chainId);
   // Enforce full-DTO coverage BEFORE trusting the signature. `domain` and `types` are
   // envelope members of the EIP-712 object, not message fields, so they are exempt.
   const encoder = TypedDataEncoder.from(obj.types);
-  assertNoUnsignedFields(encoder, encoder.primaryType, obj, new Set(["domain", "types"]), "");
+  // Read the normalized type map once; the coverage traversal reuses it instead of
+  // reparsing the schema on every struct and field access.
+  const types = encoder.types;
+  assertReplayKeysSignedAsStrings(types, encoder.primaryType, obj);
+  assertNoUnsignedFields(types, encoder.primaryType, obj, new Set(["domain", "types"]), "");
   return TypedDataEncoder.encodeWith(encoder, obj.domain, obj);
 }
 
-export function getPayloadToSign(obj: object, eipOverride: { chainId?: number | "delete" } = {}): Buffer {
+export function getPayloadToSign(
+  obj: object,
+  eipOverride: { chainId?: number | string | "delete" } = {}
+): Buffer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature, multisig, trace, prefix, ...plain } = instanceToPlain(obj);
 

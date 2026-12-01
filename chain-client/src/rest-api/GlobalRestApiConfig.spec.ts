@@ -14,7 +14,7 @@
  */
 import axios from "axios";
 
-import { globalRestApiConfig, requireSecureRestApiUrl } from "./GlobalRestApiConfig";
+import { globalRestApiConfig, requireSecureRestApiUrl, validateContractApi } from "./GlobalRestApiConfig";
 import { RestApiClientBuilder } from "./RestApiClientBuilder";
 
 const contract = { channel: "product", chaincode: "assets", contract: "GalaChainToken" };
@@ -53,20 +53,6 @@ describe("REST cache scope", () => {
     expect(globalRestApiConfig.getContractApi(second, contract).contractPath).toBe("other/assets");
   });
 
-  it("keeps Fablo tokens per credentials and organization", () => {
-    const url = "http://fablo.example";
-    const admin = { adminKey: "admin", adminSecret: "one" };
-    const other = { adminKey: "admin", adminSecret: "two" };
-
-    globalRestApiConfig.setAuthorizedFabloRest(url, admin, "Org1", "token-a");
-    globalRestApiConfig.setAuthorizedFabloRest(`${url}/`, other, "Org1", "token-b");
-    globalRestApiConfig.setAuthorizedFabloRest(url, admin, "Org2", "token-c");
-
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, admin, "Org1")).toBe("token-a");
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, other, "Org1")).toBe("token-b");
-    expect(globalRestApiConfig.getAuthorizedFabloRest(url, admin, "Org2")).toBe("token-c");
-  });
-
   it("loads a later builder's identity and contracts on an initialized endpoint", async () => {
     const url = "https://later-builder.example";
     const firstCredentials = { adminKey: "admin", adminSecret: "one" };
@@ -95,11 +81,47 @@ describe("REST cache scope", () => {
     });
 
     await first.forContract(contract).disconnect();
-    await second.forContract(extra).disconnect();
+    const extraClient = second.forContract(extra);
+    await extraClient.disconnect();
 
     const urls = post.mock.calls.map((call) => String(call[0]));
     expect(urls.some((called) => called.includes("/user/enroll"))).toBe(false);
-    expect(globalRestApiConfig.getContractApi(url, extra).contractPath).toBe("product/extra");
+
+    post.mockClear();
+    await extraClient.evaluateTransaction("Ping");
+    const called = post.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain(`${url}/product/extra/Ping`);
+  });
+
+  it("keeps each builder's route when another scope publishes the same contract", async () => {
+    // Given two builders at one endpoint resolving the same contract via different routes
+    const url = "https://shared-endpoint.example";
+    const credsA = { adminKey: "admin", adminSecret: "a" };
+    const credsB = { adminKey: "admin", adminSecret: "b" };
+    const channelFor = (fragment: string) => ({
+      channelName: "product",
+      pathFragment: fragment,
+      contracts: [{ chaincodeName: "assets", contractName: "GalaChainToken", pathFragment: "tokens" }]
+    });
+    post.mockResolvedValue({
+      data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+    });
+
+    const builderA = new RestApiClientBuilder(url, "Org1", credsA, { channels: [channelFor("route-a")] });
+    const builderB = new RestApiClientBuilder(url, "Org1", credsB, { channels: [channelFor("route-b")] });
+
+    const clientA = builderA.forContract(contract);
+    await clientA.disconnect();
+
+    // When another builder publishes the same contract under a different route
+    await builderB.forContract(contract).disconnect();
+
+    // Then the first builder's client still targets its own route
+    post.mockClear();
+    await clientA.evaluateTransaction("Ping");
+    const called = post.mock.calls.map((call) => String(call[0]));
+    expect(called).toContain(`${url}/route-a/tokens/Ping`);
+    expect(called.some((requested) => requested.includes("route-b"))).toBe(false);
   });
 });
 
@@ -108,8 +130,81 @@ describe("getContractApi", () => {
     const params = { channel: "missing", chaincode: "assets", contract: "Unknown" };
 
     expect(() => globalRestApiConfig.getContractApi("http://missing.example", params)).toThrow(
-      'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown"]'
+      'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown",""]'
     );
+  });
+});
+
+describe("validateContractApi", () => {
+  it("accepts a well-formed methods array", () => {
+    // Given a response with uniquely named, explicitly flagged methods
+    const data = {
+      methods: [
+        { methodName: "Ping", isWrite: false },
+        { methodName: "Save", isWrite: true }
+      ]
+    };
+
+    // When & Then it is returned as-is
+    expect(validateContractApi(data, "product/assets")).toBe(data);
+  });
+
+  it("rejects a response whose methods field is missing or not an array", () => {
+    // Given & When & Then
+    expect(() => validateContractApi({}, "product/assets")).toThrow(/methods must be an array/);
+    expect(() => validateContractApi({ methods: "Ping" }, "product/assets")).toThrow(
+      /methods must be an array/
+    );
+    expect(() => validateContractApi(null, "product/assets")).toThrow(/methods must be an array/);
+  });
+
+  it("rejects a method descriptor missing a non-empty methodName", () => {
+    // Given & When & Then
+    expect(() => validateContractApi({ methods: [{ isWrite: false }] }, "product/assets")).toThrow(
+      /non-empty methodName/
+    );
+    expect(() =>
+      validateContractApi({ methods: [{ methodName: "", isWrite: false }] }, "product/assets")
+    ).toThrow(/non-empty methodName/);
+  });
+
+  it("rejects a method descriptor without an explicit boolean isWrite flag", () => {
+    // Given & When & Then
+    expect(() =>
+      validateContractApi({ methods: [{ methodName: "Ping", isWrite: "false" }] }, "product/assets")
+    ).toThrow(/boolean isWrite/);
+    expect(() => validateContractApi({ methods: [{ methodName: "Ping" }] }, "product/assets")).toThrow(
+      /boolean isWrite/
+    );
+  });
+
+  it("rejects duplicate method names", () => {
+    // Given two descriptors sharing one method name
+    const data = {
+      methods: [
+        { methodName: "Ping", isWrite: false },
+        { methodName: "Ping", isWrite: true }
+      ]
+    };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/duplicate method name Ping/);
+  });
+
+  it("rejects a methodName that is not a single path segment", () => {
+    // Given a methodName carrying route-changing characters
+    const data = { methods: [{ methodName: "Ping/../other", isWrite: false }] };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/single path segment/);
+  });
+
+  it("rejects an apiMethodName that is not a single path segment", () => {
+    // Given an apiMethodName carrying a query string
+    const data = { methods: [{ methodName: "Ping", apiMethodName: "Ping?x=1", isWrite: false }] };
+
+    // When & Then
+    expect(() => validateContractApi(data, "product/assets")).toThrow(/single path segment/);
   });
 });
 
@@ -123,5 +218,16 @@ describe("requireSecureRestApiUrl", () => {
 
   it("rejects a remote http URL", () => {
     expect(() => requireSecureRestApiUrl("http://remote.example")).toThrow(/https/);
+  });
+
+  it("rejects a base URL carrying a query string or fragment", () => {
+    // Given a base URL whose query/fragment would otherwise be appended to as route text
+    // When & Then
+    expect(() => requireSecureRestApiUrl("https://host.example/api?tenant=1")).toThrow(
+      /query string or fragment/
+    );
+    expect(() => requireSecureRestApiUrl("https://host.example/api#tenant")).toThrow(
+      /query string or fragment/
+    );
   });
 });

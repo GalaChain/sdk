@@ -12,8 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { commonContractAPI, publicKeyContractAPI } from "../api";
-import { ChainClient } from "../generic";
+import { buildChainUserAPI, commonContractAPI, publicKeyContractAPI } from "../api";
+import { ChainClient, ChainUser, ContractConfig } from "../generic";
 import { genKeyPair } from "../generic/keys";
 import { GalaChainResponse } from "../wire";
 import { TestClients } from "./TestClients";
@@ -31,6 +31,10 @@ jest.mock("./createChainClient");
 
 beforeAll(() => {
   process.env.DEV_ADMIN_PRIVATE_KEY ??= genKeyPair().privateKey;
+  (createChainClient as jest.Mock).mockImplementation(() => new ChainClientMock());
+});
+
+afterEach(() => {
   (createChainClient as jest.Mock).mockImplementation(() => new ChainClientMock());
 });
 
@@ -96,6 +100,49 @@ it("should include and admin API for admin client", async () => {
   expect(typeof clients.token.GetContractVersion).toEqual("function");
   expect(typeof clients.createRegisteredUser).toEqual("function");
 });
+
+it("should register a new user with a bound operation and a key-possession proof when no alias is given", async () => {
+  // Given
+  const submitTransaction = jest.fn().mockResolvedValue(GalaChainResponse.Success("client|generated"));
+  (createChainClient as jest.Mock).mockImplementation((user: ChainUser, contract: ContractConfig) =>
+    new RegisterUserClientMock(contract, submitTransaction).extendAPI(buildChainUserAPI(user))
+  );
+  const clients = await TestClients.createForAdmin();
+
+  // When
+  await clients.createRegisteredUser();
+
+  // Then
+  const registerUserCall = submitTransaction.mock.calls.find(([method]) => method === "RegisterUser");
+  const dto = registerUserCall?.[1];
+  expect(dto.user).toMatch(/^client\|/);
+  expect(dto.dtoOperation).toEqual("product-channel_basic-product_PublicKeyContract:RegisterUser");
+  expect(dto.publicKeySignature).toBeDefined();
+  expect(dto.signature).toBeDefined();
+});
+
+class RegisterUserClientMock extends ChainClient {
+  constructor(
+    contract: ContractConfig,
+    private readonly submit: jest.Mock
+  ) {
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore
+    super(undefined, undefined, contract, undefined);
+  }
+
+  disconnect(): Promise<void> {
+    return Promise.resolve(undefined);
+  }
+
+  evaluateTransaction(): Promise<GalaChainResponse<unknown>> {
+    return Promise.resolve(GalaChainResponse.Success({}));
+  }
+
+  submitTransaction(method: string, dto?: unknown): Promise<GalaChainResponse<unknown>> {
+    return this.submit(method, dto);
+  }
+}
 
 class ChainClientMock extends ChainClient {
   constructor() {

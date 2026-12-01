@@ -29,4 +29,30 @@ describe("UpdateSignersDto", () => {
     expect(errors.some((error) => error.property === "toAdd")).toBe(true);
     expect(errors.some((error) => error.property === "toRemove")).toBe(true);
   });
+
+  it("accepts toAdd and toRemove at the maximum number of signers", async () => {
+    const signers = Array.from({ length: UpdateSignersDto.MAX_SIGNERS }, (_, i) => `client|signer-${i}`);
+    const dto = plainToInstance(UpdateSignersDto, {
+      toAdd: signers,
+      toRemove: signers,
+      uniqueKey: "signers-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "toAdd")).toBe(false);
+    expect(errors.some((error) => error.property === "toRemove")).toBe(false);
+  });
+
+  it("rejects toAdd and toRemove beyond the maximum number of signers", async () => {
+    const signers = Array.from({ length: UpdateSignersDto.MAX_SIGNERS + 1 }, (_, i) => `client|signer-${i}`);
+    const dto = plainToInstance(UpdateSignersDto, {
+      toAdd: signers,
+      toRemove: signers,
+      uniqueKey: "signers-key"
+    });
+
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === "toAdd")).toBe(true);
+    expect(errors.some((error) => error.property === "toRemove")).toBe(true);
+  });
 });

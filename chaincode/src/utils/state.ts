@@ -30,7 +30,12 @@ import { GalaChainContext } from "../types";
 
 // Fabric default value, we don't want to change it
 // see https://hyperledger-fabric.readthedocs.io/en/latest/performance.html#total-query-limit
-const TOTAL_RESULTS_LIMIT = 100 * 1000;
+export const TOTAL_RESULTS_LIMIT = 100 * 1000;
+
+// Fallback page size for getObjectsByPartialCompositeKeyWithPagination() when the caller
+// omits a limit. DTOs should apply their own default before calling this helper; this is
+// the last-resort bound if one does not.
+const DEFAULT_PAGE_LIMIT = 1000;
 
 /**
  * State helper span. Parents to otel fallback (EVALUATE/SERVER), and binds
@@ -58,9 +63,24 @@ export class NoObjectIdsError extends ValidationFailedError {
   }
 }
 
+export class InvalidObjectHistoryBookmarkError extends ValidationFailedError {
+  constructor(bookmark: string) {
+    super(`Invalid object history bookmark: ${bookmark}`, { bookmark });
+  }
+}
+
 export class InvalidResultsError extends DefaultError {
   constructor(messages: string[]) {
     super("Cannot get all results", { messages });
+  }
+}
+
+export class ObjectKeyMismatchError extends ValidationFailedError {
+  constructor(objectId: string, reconstructedKey: string) {
+    super(`Object read from key ${objectId} does not match the expected record type for that key`, {
+      objectId,
+      reconstructedKey
+    });
   }
 }
 
@@ -177,13 +197,18 @@ export async function deleteChainObject(ctx: GalaChainContext, data: ChainObject
  * @param objectType
  * @param attributes
  * @param constructor
+ * @param limit Maximum number of rows to read before failing. Defaults to TOTAL_RESULTS_LIMIT.
+ * @param keyFilter Optional predicate over the split composite key parts of each row.
+ * Rows that do not match are skipped before deserialization, but still count toward `limit`.
  * @returns Array of Chain Objects deserialized using the provided constructor
  */
 export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
   ctx: GalaChainContext,
   objectType: string,
   attributes: string[],
-  constructor: ClassConstructor<Inferred<T, ChainObject>>
+  constructor: ClassConstructor<Inferred<T, ChainObject>>,
+  limit: number = TOTAL_RESULTS_LIMIT,
+  keyFilter?: (keyParts: string[]) => boolean
 ): Promise<Array<T>> {
   return withStateSpan(
     ctx,
@@ -198,22 +223,34 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
       const iterator = ctx.stub.getCachedStateByPartialCompositeKey(objectType, attributes);
 
       const allResults: Array<T> = [];
+      let scannedCount = 0;
 
       for await (const res of iterator) {
-        const stringResult = Buffer.from(res.value).toString("utf8");
-        allResults.push(ChainObject.deserialize(constructor, stringResult));
+        scannedCount++;
+
+        // Check the cheap, already-parsed key parts before deserializing the
+        // record, so rows the caller does not want don't pay the
+        // deserialization cost. A rejected row still counts toward the limit
+        // below, so a filtered query fails here instead of scanning past a
+        // range Fabric may silently cut off mid-scan.
+        if (!keyFilter || keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
+          const stringResult = Buffer.from(res.value).toString("utf8");
+          allResults.push(ChainObject.deserialize(constructor, stringResult));
+        }
+
+        // Stop as soon as the limit is reached, so we don't keep iterating
+        // and deserializing results that would be rejected anyway.
+        if (scannedCount >= limit) {
+          const message =
+            `Reached total results limit (${limit}). ` +
+            `It means your results would be probably incomplete. ` +
+            `Please narrow your query or use pagination.`;
+
+          throw new ForbiddenError(message, { objectType, attributes });
+        }
       }
 
       span?.setAttribute("gala.state.result_count", allResults.length);
-
-      if (allResults.length >= TOTAL_RESULTS_LIMIT) {
-        const message =
-          `Reached total results limit (${TOTAL_RESULTS_LIMIT}). ` +
-          `It means your results would be probably incomplete. ` +
-          `Please narrow your query or use pagination.`;
-
-        throw new ForbiddenError(message, { objectType, attributes });
-      }
 
       // iterator will be automatically closed on exit from the loop
       // either by reaching the end, or a break or throw terminated the loop
@@ -244,6 +281,8 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
  * @param objectType
  * @param attributes
  * @param constructor
+ * @param keyFilter Optional predicate over the split composite key parts of each row.
+ * Rows that do not match are skipped before deserialization.
  * @returns
  * Promise of an Object containing two properties:
  * results: Array of Chain Objects deserialized using the provided constructor,
@@ -262,7 +301,8 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
   attributes: string[],
   constructor: ClassConstructor<Inferred<T, ChainObject>>,
   bookmark: string | undefined,
-  limit: number = TOTAL_RESULTS_LIMIT
+  limit: number = DEFAULT_PAGE_LIMIT,
+  keyFilter?: (keyParts: string[]) => boolean
 ): Promise<{ results: Array<T>; metadata: QueryResponseMetadata }> {
   const pageLimit = clampQueryPageLimit(limit);
   return withStateSpan(
@@ -288,6 +328,11 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
       const results: Array<T> = [];
 
       for await (const res of response) {
+        // Check the cheap, already-parsed key parts before deserializing the record.
+        if (keyFilter && !keyFilter(ctx.stub.splitCompositeKey(res.key).attributes)) {
+          continue;
+        }
+
         const stringResult = Buffer.from(res.value).toString("utf8");
         results.push(ChainObject.deserialize(constructor, stringResult));
       }
@@ -344,7 +389,7 @@ export async function getObjectByKey<T extends ChainObject>(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return ChainObject.deserialize(constructor, objectBuffer.toString());
+      return ChainObject.deserialize(constructor, Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }
@@ -390,7 +435,7 @@ export async function getRangedObjectByKey<T extends RangedChainObject>(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return RangedChainObject.deserialize(constructor, objectBuffer.toString());
+      return RangedChainObject.deserialize(constructor, Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }
@@ -416,15 +461,34 @@ export async function getPlainObjectByKey(
 
       span?.setAttribute("fabric.state.found", true);
       span?.setAttribute("fabric.state.value_size", objectBuffer.length);
-      return JSON.parse(objectBuffer.toString());
+      return JSON.parse(Buffer.from(objectBuffer).toString("utf8"));
     }
   );
 }
 
+// Parses the position encoded in a page bookmark. The bookmark holds the number
+// of history entries that earlier pages already returned, so the reader can skip
+// them. getHistoryForKey has no paginated variant, so there is nothing else to
+// encode. An empty or missing bookmark starts at the first page.
+function parseObjectHistoryBookmark(bookmark: string | undefined): number {
+  if (bookmark === undefined || bookmark === "") {
+    return 0;
+  }
+
+  if (!/^\d+$/.test(bookmark) || !Number.isSafeInteger(Number(bookmark))) {
+    throw new InvalidObjectHistoryBookmarkError(bookmark);
+  }
+
+  return Number(bookmark);
+}
+
 export async function getObjectHistory(
   ctx: GalaChainContext,
-  objectId: string
-): Promise<{ history: unknown[] }> {
+  objectId: string,
+  limit: number,
+  bookmark?: string
+): Promise<{ results: unknown[]; nextPageBookmark: string }> {
+  const skip = parseObjectHistoryBookmark(bookmark);
   return withStateSpan(
     ctx,
     "state.getObjectHistory",
@@ -434,29 +498,41 @@ export async function getObjectHistory(
     },
     async (span) => {
       const iterator = await ctx.stub.getHistoryForKey(objectId);
-      const history: unknown[] = [];
+      const results: unknown[] = [];
+      let seen = 0;
       let res = await iterator.next();
 
-      while (!res.done) {
+      // Read at most one entry beyond the limit: the extra entry only tells us
+      // whether a further page exists and is dropped before returning.
+      while (!res.done && results.length <= limit) {
         if (res.value) {
-          const { isDelete, value, timestamp, txId } = res.value;
+          if (seen >= skip) {
+            const { isDelete, value, timestamp, txId } = res.value;
 
-          // `value` is a buffer, so we need to convert it to a string.
-          const stringValue = (value as unknown as Buffer).toString("utf8");
+            // `value` is a buffer, so we need to convert it to a string.
+            const stringValue = (value as unknown as Buffer).toString("utf8");
 
-          history.push({
-            isDelete,
-            timestamp,
-            txId,
-            value: stringValue
-          });
+            results.push({
+              isDelete,
+              timestamp,
+              txId,
+              value: stringValue
+            });
+          }
+          seen += 1;
         }
         res = await iterator.next();
       }
       await iterator.close();
 
-      span?.setAttribute("gala.state.result_count", history.length);
-      return { history };
+      let nextPageBookmark = "";
+      if (results.length > limit) {
+        results.pop();
+        nextPageBookmark = String(skip + limit);
+      }
+
+      span?.setAttribute("gala.state.result_count", results.length);
+      return { results, nextPageBookmark };
     }
   );
 }
@@ -507,6 +583,35 @@ export async function getObjectsByKeys<T extends ChainObject>(
       return successes;
     }
   );
+}
+
+/**
+ * @description
+ *
+ * Like `getObjectsByKeys`, but additionally requires that each decoded object's
+ * own composite key equals the key it was read from. Deserializing a stored
+ * value into a given type is not proof that the value is of that type: a record
+ * written under a different namespace can carry compatible fields. Reconstructing
+ * the composite key from the decoded object and comparing it to the requested key
+ * confirms the namespace and key shape before callers act on the result.
+ */
+export async function getObjectsByKeysMatching<T extends ChainObject>(
+  ctx: GalaChainContext,
+  constructor: ClassConstructor<Inferred<T, ChainObject>>,
+  objectIds: Array<string>
+): Promise<Array<T>> {
+  const objects = await getObjectsByKeys(ctx, constructor, objectIds);
+
+  // getObjectsByKeys preserves the order of objectIds, so each result lines up
+  // with the key it was requested by.
+  objects.forEach((object, index) => {
+    const reconstructedKey = object.getCompositeKey();
+    if (reconstructedKey !== objectIds[index]) {
+      throw new ObjectKeyMismatchError(objectIds[index], reconstructedKey);
+    }
+  });
+
+  return objects;
 }
 
 /**

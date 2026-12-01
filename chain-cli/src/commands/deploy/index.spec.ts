@@ -180,6 +180,27 @@ describe("Deploy Command", () => {
     expect(stdOut.join("\n")).not.toContain("Deployment successful!");
   });
 
+  it("fails when the deployed chaincode is not the selected chaincode", async () => {
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      mockedAxios.get = jest.fn().mockResolvedValue({
+        data: {
+          ...axiosGetResponse.data,
+          status: "CC_DEPLOYED",
+          operationId: body.operationId,
+          imageDigest: consts.imageDigest,
+          chaincode: "gc-0000000000000000000000000000000000000000"
+        }
+      });
+      return Promise.resolve(axiosPostResponse);
+    });
+
+    await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
+      "Deployment did not report the signed image digest."
+    );
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    expect(stdOut.join("\n")).not.toContain("Deployment successful!");
+  });
+
   it("fails before sending when the image has no registry digest", async () => {
     const saved = dockerInspectResponse[0].RepoDigests;
     dockerInspectResponse[0].RepoDigests = [];
@@ -209,7 +230,38 @@ describe("Deploy Command", () => {
     expect(stdOut.join("\n")).not.toContain("Deployment successful!");
   });
 
+  it("retries a request error whose message resembles a terminal failure phrase", async () => {
+    // Given
+    let getCalls = 0;
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      const submittedOperationId = body.operationId;
+      mockedAxios.get = jest.fn().mockImplementation(() => {
+        getCalls += 1;
+        if (getCalls === 1) {
+          return Promise.reject(new Error("Deployment status was not verified. (gateway error)"));
+        }
+        return Promise.resolve({
+          data: {
+            ...axiosGetResponse.data,
+            status: "CC_DEPLOYED",
+            operationId: submittedOperationId,
+            imageDigest: consts.imageDigest
+          }
+        });
+      });
+      return Promise.resolve(axiosPostResponse);
+    });
+
+    // When
+    await Deploy.run(["--no-prompt", "some/image-name:1d"]);
+
+    // Then
+    expect(getCalls).toBeGreaterThan(1);
+    expect(stdOut.join("\n")).toContain("Deployment successful!");
+  });
+
   it("aborts a stalled deployment when the command deadline expires", async () => {
+    // Given
     process.env.DEPLOYMENT_DEADLINE_MS = "10";
     mockedAxios.post = jest.fn().mockImplementation((_url, _body, config) => {
       return new Promise((_resolve, reject) => {
@@ -217,9 +269,65 @@ describe("Deploy Command", () => {
       });
     });
 
+    // When & Then
     await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
       "Deployment command deadline exceeded."
     );
     expect(mockedAxios.post.mock.calls[0][2]?.signal?.aborted).toBe(true);
+
+    const submittedOperationId = (mockedAxios.post.mock.calls[0][1] as { operationId: string }).operationId;
+    expect(submittedOperationId).toBeTruthy();
+    expect(stdOut.join("\n")).toContain(`Operation ID: ${submittedOperationId}`);
+  });
+
+  it("counts image inspection time against the deployment deadline", async () => {
+    // Given
+    process.env.DEPLOYMENT_DEADLINE_MS = "200";
+    const dateNowSpy = jest.spyOn(Date, "now");
+    dateNowSpy.mockReturnValueOnce(0); // start of image inspection
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: deadline for docker inspect + docker run
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: remaining time before docker run
+    dateNowSpy.mockReturnValueOnce(150); // image inspection took 150ms
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+
+    mockedAxios.post = jest.fn().mockImplementation((_url, _body, config) => {
+      return new Promise((_resolve, reject) => {
+        config.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+
+    try {
+      // When & Then
+      await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
+        "Deployment command deadline exceeded."
+      );
+
+      const deadlineCall = setTimeoutSpy.mock.calls.find(([, delay]) => delay === 50);
+      expect(deadlineCall).toBeDefined();
+    } finally {
+      dateNowSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
+    }
+  });
+
+  it("reports the operation ID when the deploy request fails", async () => {
+    // Given
+    let submittedOperationId = "";
+    mockedAxios.post = jest.fn().mockImplementation((_url, body) => {
+      submittedOperationId = body.operationId;
+      return Promise.reject({ message: "Network Error" });
+    });
+
+    // When
+    let thrown: Error | undefined;
+    try {
+      await Deploy.run(["--no-prompt", "some/image-name:1d"]);
+    } catch (error) {
+      thrown = error as Error;
+    }
+
+    // Then
+    expect(submittedOperationId).toBeTruthy();
+    expect(thrown?.message).toContain(`(operation ID: ${submittedOperationId})`);
   });
 });

@@ -12,10 +12,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateIf } from "class-validator";
+import {
+  ArrayMaxSize,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateIf,
+  ValidationArguments,
+  registerDecorator
+} from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
-import { IsUserAlias } from "../validators";
+import { signatures } from "../utils";
+import { IsUserAlias, excerptRejectedValue } from "../validators";
 import { ChainObject } from "./ChainObject";
 import { UserAlias } from "./UserAlias";
 
@@ -26,9 +36,34 @@ export enum UserRole {
   EVALUATE = "EVALUATE"
 }
 
+function IsEthAddress() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "isEthAddress",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown) {
+          return (
+            typeof value === "string" && !value.startsWith("0x") && signatures.isChecksumedEthAddress(value)
+          );
+        },
+        defaultMessage(args: ValidationArguments) {
+          return (
+            `${args.property} must be a checksummed Ethereum address without a 0x prefix but is ` +
+            excerptRejectedValue(args.value)
+          );
+        }
+      }
+    });
+  };
+}
+
 export class UserProfile extends ChainObject {
   static ADMIN_ROLES = [UserRole.CURATOR, UserRole.REGISTRAR] as const;
   static DEFAULT_ROLES = [UserRole.EVALUATE, UserRole.SUBMIT] as const;
+  static MAX_SIGNERS = 32;
+  static MAX_ROLES = 64;
 
   @JSONSchema({
     description:
@@ -41,23 +76,28 @@ export class UserProfile extends ChainObject {
   @JSONSchema({
     description: `Eth address of the user.`
   })
-  @IsNotEmpty()
+  @IsOptional()
+  @IsEthAddress()
   ethAddress?: string;
 
   @JSONSchema({
-    description: "Signers of the virtual multisig profile."
+    description: `Signers of the virtual multisig profile. Max size: ${UserProfile.MAX_SIGNERS}.`
   })
   @IsOptional()
   @IsUserAlias({ each: true })
+  @ArrayMaxSize(UserProfile.MAX_SIGNERS)
   signers?: UserAlias[];
 
   @JSONSchema({
-    description: `Roles assigned to the user. Predefined roles are: ${Object.values(UserRole)
-      .sort()
-      .join(", ")}, but you can use arbitrary strings to define your own roles.`
+    description:
+      `Roles assigned to the user. Predefined roles are: ${Object.values(UserRole)
+        .sort()
+        .join(", ")}, but you can use arbitrary strings to define your own roles. ` +
+      `Max size: ${UserProfile.MAX_ROLES}.`
   })
   @IsOptional()
   @IsString({ each: true })
+  @ArrayMaxSize(UserProfile.MAX_ROLES)
   roles?: string[];
 
   @JSONSchema({

@@ -21,14 +21,19 @@ import {
   UserAlias,
   UserProfileStrict,
   UserRef,
+  UserRefValidationResult,
   ValidationFailedError,
-  signatures
+  asValidUserAlias,
+  signatures,
+  validateUserRef
 } from "@gala-chain/api";
 
 import { PkInvalidSignatureError, PublicKeyService, resolveUserAlias } from "../services";
 import { PkMissingError } from "../services/PublicKeyError";
+import { invalidatedUserAlias } from "../services/resolveUserAlias";
 import { GalaChainContext } from "../types";
-import { assertEip712DomainName } from "./eip712DomainName";
+import { getChaincodeId } from "../types/OperationContext";
+import { assertSigningDomainName } from "./signingDomainName";
 
 class MissingSignatureError extends ValidationFailedError {
   constructor() {
@@ -119,6 +124,14 @@ class UserNotRegisteredError extends ValidationFailedError {
 
 export class ChaincodeAuthorizationError extends ForbiddenError {}
 
+class RetiredPublicKeyError extends UnauthorizedError {
+  constructor() {
+    super(
+      "The signing key was replaced by a key rotation and can no longer sign. Sign with the current key."
+    );
+  }
+}
+
 export interface AuthenticateResult {
   alias: UserAlias;
   ethAddress?: string;
@@ -182,7 +195,7 @@ export async function authenticateSingleSignature(
   ctx: GalaChainContext,
   dto: ChainCallDTO & { signature: string }
 ): Promise<AuthenticateResult> {
-  assertEip712DomainName(dto);
+  assertSigningDomainName(dto);
   const recoveredEth = tryRecoverEthPublicKey(dto.signature, dto);
 
   if (recoveredEth !== undefined) {
@@ -196,9 +209,12 @@ export async function authenticateSingleSignature(
     }
     if (dto.signerAddress !== undefined) {
       if (dto.signerAddress !== recoveredEth.address) {
-        // potentially a multisig profile
+        // potentially a multisig profile. The signer is identified by the key that signed,
+        // the same way as for multisig arrays, so a key retired by rotation matches no roster.
         const p = await PublicKeyService.getUserProfile(ctx, dto.signerAddress);
-        const alias = await resolveUserAlias(ctx, recoveredEth.address);
+        const signerProfile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
+        ensureKeyIsNotRetired(signerProfile);
+        const alias = signerProfile.alias;
         if (p && (p.signers ?? []).includes(alias)) {
           return multisigAuthResult(p, [alias]);
         } else {
@@ -260,28 +276,29 @@ async function authenticateMultipleSignatures(
     throw new UnauthorizedError("Multisig profile does not have signers.");
   }
 
-  const signerProfiles: UserProfileStrict[] = [];
+  const signedBy: UserAlias[] = [];
+  const signedBySet = new Set<UserAlias>();
 
-  assertEip712DomainName(dto);
+  assertSigningDomainName(dto);
   for (const [index, signature] of dto.multisig.entries()) {
     const recoveredEth = tryRecoverEthPublicKey(signature, dto);
     if (recoveredEth === undefined) {
       throw new CannotRecoverPublicKeyError(index, signature);
     }
     const profile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
+    ensureKeyIsNotRetired(profile);
 
     if (!multisigProfile.signers.includes(profile.alias)) {
       const msg = `Signer ${profile.alias} is not allowed to sign ${dto.signerAddress}.`;
       throw new UnauthorizedError(msg, { signer: profile.alias, signerAddress: dto.signerAddress });
     }
 
-    signerProfiles.push(profile);
-  }
+    if (signedBySet.has(profile.alias)) {
+      throw new DuplicateSignerError([...signedBy, profile.alias]);
+    }
 
-  const signedBy = signerProfiles.map((p) => p.alias);
-  const signedBySet = new Set(signedBy);
-  if (signedBySet.size !== signedBy.length) {
-    throw new DuplicateSignerError(signedBy);
+    signedBySet.add(profile.alias);
+    signedBy.push(profile.alias);
   }
 
   return multisigAuthResult(multisigProfile, signedBy);
@@ -302,13 +319,32 @@ async function getUserProfileAndPublicKey(
   ctx: GalaChainContext,
   signerAddress: string
 ): Promise<{ profile: UserProfileStrict; publicKey: PublicKey }> {
-  // it is allowed to use prefixed address
-  let addr = signerAddress;
-  if (addr.startsWith("eth|")) {
-    addr = addr.slice(4);
-  }
+  const result = validateUserRef(signerAddress);
+  const isClientAlias =
+    result === UserRefValidationResult.VALID_USER_ALIAS && !signerAddress.startsWith("eth|");
 
-  const profile = await PublicKeyService.getUserProfile(ctx, addr);
+  // it is allowed to use a prefixed or noncanonical eth address spelling
+  const addr =
+    result === UserRefValidationResult.VALID_ETH_ADDRESS
+      ? signatures.normalizeEthAddress(signerAddress)
+      : result === UserRefValidationResult.VALID_USER_ALIAS && signerAddress.startsWith("eth|")
+        ? signatures.normalizeEthAddress(signerAddress.slice(4))
+        : signerAddress;
+
+  let profile = await PublicKeyService.getUserProfile(ctx, addr);
+
+  if (profile === undefined && isClientAlias) {
+    // A client alias registered with its own public key (not a multisig roster)
+    // is keyed on chain by its derived eth address, not by the alias itself.
+    // Resolve it through the registered public key before giving up.
+    const aliasPublicKey = await PublicKeyService.getPublicKey(ctx, asValidUserAlias(signerAddress));
+    if (aliasPublicKey !== undefined) {
+      profile = await PublicKeyService.getUserProfile(
+        ctx,
+        PublicKeyService.getUserAddress(aliasPublicKey.publicKey)
+      );
+    }
+  }
 
   if (profile === undefined) {
     throw new UserNotRegisteredError(addr);
@@ -368,7 +404,7 @@ export async function authenticateAsOriginChaincode(
   dto: ChainCallDTO,
   chaincode: string
 ): Promise<AuthenticateResult> {
-  const chaincodeId = ctx.operationCtx.chaincodeId;
+  const chaincodeId = getChaincodeId(ctx);
 
   if (chaincodeId !== chaincode) {
     const message = `Chaincode authorization failed. Got DTO with signerAddress: ${dto.signerAddress}, but signed proposal has chaincodeId: ${chaincodeId}.`;
@@ -402,6 +438,7 @@ function multipleSignatures(
 }
 
 function singleSignAuthResult(profile: UserProfileStrict): AuthenticateResult {
+  ensureKeyIsNotRetired(profile);
   return {
     alias: profile.alias,
     ethAddress: profile.ethAddress,
@@ -411,6 +448,16 @@ function singleSignAuthResult(profile: UserProfileStrict): AuthenticateResult {
     allowedSigners: [profile.alias],
     isMultisig: false
   };
+}
+
+/**
+ * Key rotation replaces the profile at the old key's address with the shared invalidated
+ * profile. A signature made with that retired key must not authenticate at all.
+ */
+function ensureKeyIsNotRetired(profile: UserProfileStrict): void {
+  if (profile.alias === invalidatedUserAlias) {
+    throw new RetiredPublicKeyError();
+  }
 }
 
 function multisigAuthResult(profile: UserProfileStrict, signedBy: UserAlias[]): AuthenticateResult {

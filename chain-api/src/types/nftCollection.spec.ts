@@ -72,6 +72,68 @@ describe("NFT Collection DTOs", () => {
       expect(errors.length).toBeGreaterThan(0);
       expect(errors.some((e) => e.property === "authorizedUser")).toBe(true);
     });
+
+    it("should fail validation when collection contains $ after the first character", async () => {
+      // Given
+      const invalid = {
+        collection: "Mi$randus",
+        authorizedUser: "client|testuser"
+      };
+
+      // When
+      const dto = plainToInstance(GrantNftCollectionAuthorizationDto, invalid);
+      const errors = await dto.validate();
+
+      // Then
+      expect(errors.some((e) => e.property === "collection")).toBe(true);
+    });
+
+    it("should fail validation when collection is longer than 200 characters", async () => {
+      // Given
+      const invalid = {
+        collection: "a".repeat(201),
+        authorizedUser: "client|testuser"
+      };
+
+      // When
+      const dto = plainToInstance(GrantNftCollectionAuthorizationDto, invalid);
+      const errors = await dto.validate();
+
+      // Then
+      expect(errors.some((e) => e.property === "collection")).toBe(true);
+    });
+
+    it("should fail validation when collection contains a non-ASCII character", async () => {
+      // Given
+      const invalid = {
+        collection: "Straße",
+        authorizedUser: "client|testuser"
+      };
+
+      // When
+      const dto = plainToInstance(GrantNftCollectionAuthorizationDto, invalid);
+      const errors = await dto.validate();
+
+      // Then
+      expect(errors.some((e) => e.property === "collection")).toBe(true);
+    });
+
+    it("should allow a leading $ in collection", async () => {
+      // Given
+      const valid = {
+        collection: "$TestCollection",
+        authorizedUser: "client|testuser"
+      };
+
+      // When
+      const dto = await createValidDTO<GrantNftCollectionAuthorizationDto>(
+        GrantNftCollectionAuthorizationDto,
+        valid as any
+      );
+
+      // Then
+      expect(dto.collection).toEqual("$TestCollection");
+    });
   });
 
   describe("RevokeNftCollectionAuthorizationDto", () => {

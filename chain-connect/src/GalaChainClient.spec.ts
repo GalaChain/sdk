@@ -86,7 +86,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -134,7 +138,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -181,7 +189,11 @@ describe("BrowserConnectClient", () => {
     });
 
     // call connect
-    const client = new BrowserConnectClient();
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -208,7 +220,8 @@ describe("BrowserConnectClient", () => {
         ErrorKey: "TOKEN_CLASS_NOT_FOUND"
       }
     };
-    mockFetch(mockResponse);
+    const mockHash = createRandomHash();
+    mockFetch(mockResponse, { "x-transaction-id": mockHash });
 
     // send dto payload in send function
     await expect(
@@ -222,7 +235,8 @@ describe("BrowserConnectClient", () => {
       Error: mockResponse.error.ErrorKey,
       Message: mockResponse.message,
       ErrorCode: mockResponse.error.ErrorCode,
-      ErrorPayload: mockResponse.error.ErrorPayload
+      ErrorPayload: mockResponse.error.ErrorPayload,
+      Hash: mockHash
     });
   });
 
@@ -416,7 +430,12 @@ describe("BrowserConnectClient", () => {
   });
 
   it("uses the configured signing type when sign is called without one", async () => {
-    const client = new BrowserConnectClient(undefined, { signingType: SigningType.PERSONAL_SIGN });
+    const client = new BrowserConnectClient(undefined, {
+      signingType: SigningType.PERSONAL_SIGN,
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
     const request = jest.spyOn(window.ethereum as EthereumMock, "request");
 
@@ -481,7 +500,11 @@ describe("TrustConnectClient", () => {
     });
 
     // call connect
-    const client = new TrustWalletConnectClient();
+    const client = new TrustWalletConnectClient({
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
     await client.connect();
 
     const mockResponse = {
@@ -528,6 +551,93 @@ describe("TrustConnectClient", () => {
     await expect(pending).resolves.toBeDefined();
     window.ethereum = previous;
   });
+
+  it("constructs before wallet injection without throwing", () => {
+    // Given
+    const previous = window.ethereum;
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+
+    // When & Then
+    expect(
+      () =>
+        new TrustWalletConnectClient({
+          channel: "asset-channel",
+          chaincode: "basic-asset",
+          contract: "GalaChainToken"
+        })
+    ).not.toThrow();
+
+    window.ethereum = previous;
+  });
+
+  it("resolves the global Trust Wallet object when window.ethereum is absent", async () => {
+    // Given
+    const previous = window.ethereum;
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+    const globalTrust = new EthereumMock();
+    globalTrust.isTrust = true;
+    (window as unknown as { trustwallet?: EthereumMock }).trustwallet = globalTrust;
+
+    // When
+    const provider = await getTrustWalletInjectedProvider({ timeout: 100 });
+
+    // Then
+    expect(provider).toBeDefined();
+
+    delete (window as unknown as { trustwallet?: EthereumMock }).trustwallet;
+    window.ethereum = previous;
+  });
+
+  it("resolves the global Trust Wallet object when a providers array holds no Trust Wallet", async () => {
+    // Given
+    const previous = window.ethereum;
+    const other = new EthereumMock();
+    (other as unknown as { providers?: unknown[] }).providers = [];
+    window.ethereum = other;
+    const globalTrust = new EthereumMock();
+    globalTrust.isTrust = true;
+    (window as unknown as { trustwallet?: EthereumMock }).trustwallet = globalTrust;
+
+    // When
+    const provider = await getTrustWalletInjectedProvider({ timeout: 100 });
+
+    // Then
+    expect(provider).toBeDefined();
+
+    delete (window as unknown as { trustwallet?: EthereumMock }).trustwallet;
+    window.ethereum = previous;
+  });
+
+  it("leaves a clearly disconnected state when a reconnect finds no Trust Wallet", async () => {
+    // Given
+    const previous = window.ethereum;
+    const wallet = new EthereumMock();
+    wallet.isTrust = true;
+    window.ethereum = wallet;
+    const client = new TrustWalletConnectClient({
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    await client.connect();
+    expect(client.ethereumAddress).not.toBe("");
+
+    // When
+    delete (window as { ethereum?: EthereumMock }).ethereum;
+    jest.useFakeTimers();
+    const reconnecting = client.connect();
+    const assertion = expect(reconnecting).rejects.toThrow("Ethereum provider not found");
+    await jest.advanceTimersByTimeAsync(3000);
+    jest.useRealTimers();
+    await assertion;
+
+    // Then
+    expect(client.ethereumAddress).toBe("");
+    wallet.emit("accountsChanged", [sampleAddr]);
+    expect(client.ethereumAddress).toBe("");
+
+    window.ethereum = previous;
+  });
 });
 
 describe("submit response envelope", () => {
@@ -547,6 +657,34 @@ describe("submit response envelope", () => {
     await expect(
       client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
     ).rejects.toThrow("Chain response is missing a status");
+  });
+
+  it("keeps the transaction id when the status is missing", async () => {
+    const mockHash = createRandomHash();
+    mockFetch({}, { "x-transaction-id": mockHash });
+    const client = new BrowserConnectClient();
+
+    await expect(
+      client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
+    ).rejects.toMatchObject({ Hash: mockHash });
+  });
+
+  it("keeps the transaction id when the body is not valid JSON", async () => {
+    const mockHash = createRandomHash();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        text: () => Promise.resolve("not json"),
+        headers: {
+          get: (key: string) => (key === "x-transaction-id" ? mockHash : null)
+        }
+      })
+    ) as jest.Mock;
+    const client = new BrowserConnectClient();
+
+    await expect(
+      client.submit({ method: "Ping", payload: {}, sign: false, url: "https://example.com" })
+    ).rejects.toMatchObject({ message: "Invalid JSON response", Hash: mockHash });
   });
 });
 
@@ -646,5 +784,41 @@ describe("validated submission", () => {
     expect(provider.signCount).toBe(0);
     expect(sentBody().signature).toBe("0xalready");
     expect(sentBody().quantity).toBe("1");
+  });
+
+  it("keeps a completed multisig list without re-signing", async () => {
+    const provider = new RecordingProvider();
+    mockOk();
+
+    await provider.submit({
+      url: "https://example.com",
+      method: "TransferToken",
+      payload: { quantity: "1", multisig: ["0xaaa", "0xbbb"] },
+      sign: true
+    });
+
+    expect(provider.signCount).toBe(0);
+    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.multisig).toEqual(["0xaaa", "0xbbb"]);
+    expect(body.signature).toBeUndefined();
+  });
+
+  it("signs a payload that carries only a public key proof", async () => {
+    // Given
+    const provider = new RecordingProvider();
+    mockOk();
+
+    // When
+    await provider.submit({
+      url: "https://example.com",
+      method: "UpdatePublicKey",
+      payload: { quantity: "1", publicKeySignature: "0xproof" },
+      sign: true
+    });
+
+    // Then
+    expect(provider.signCount).toBe(1);
+    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.publicKeySignature).toBe("0xproof");
   });
 });

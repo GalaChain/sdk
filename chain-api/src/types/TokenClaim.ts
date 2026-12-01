@@ -90,6 +90,9 @@ export class TokenClaim extends ChainObject {
   @IsInt()
   public allowanceCreated: number;
 
+  // A non-repeating ordinal for claims made under the same owner/issuer/allowanceCreated key.
+  // A new grant landing on a spent allowance at that key is merged into it, keeping its spent
+  // use counter, so this keeps counting up instead of restarting at 1 and reusing an earlier key.
   @ChainKey({ position: 9 })
   @BigNumberIsNotNegative()
   @BigNumberIsInteger()

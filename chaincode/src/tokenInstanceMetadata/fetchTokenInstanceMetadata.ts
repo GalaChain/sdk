@@ -96,6 +96,9 @@ export async function fetchTokenInstanceMetadataWithPagination(
     params.project
   );
 
+  // Each row's size is already bounded by TokenInstanceMetadata's own field validators
+  // (attribute/custom field count and length limits), and the page size limit bounds how
+  // many rows a single response can carry.
   const getObjectsResponse = await getObjectsByPartialCompositeKeyWithPagination(
     ctx,
     TokenInstanceMetadata.INDEX_KEY,

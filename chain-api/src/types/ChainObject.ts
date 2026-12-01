@@ -21,7 +21,9 @@ import {
   ChainKeyMetadata,
   ValidationFailedError,
   deserialize,
+  getOwnChainKeys,
   getValidationErrorMessages,
+  joinValidationErrorMessages,
   serialize,
   stripUnknownProperties
 } from "../utils";
@@ -30,7 +32,7 @@ import { ClassConstructor, Inferred } from "./dtos";
 export class ObjectValidationFailedError extends ValidationFailedError {
   constructor(errors: ValidationError[]) {
     const messages = getValidationErrorMessages(errors);
-    const messagesString = messages.map((s, i) => `(${i + 1}) ${s}`).join(", ");
+    const messagesString = joinValidationErrorMessages(messages);
     super(`Object validation failed: ${messagesString}`, messages);
   }
 }
@@ -56,6 +58,8 @@ export class NestedCompositeKeyPart {
 
 export abstract class ChainObject {
   public static MIN_UNICODE_RUNE_VALUE = "\u0000";
+
+  public static MAX_UNICODE_RUNE_VALUE = "\u{10FFFF}";
 
   public static COMPOSITEKEY_NS = "\x00";
 
@@ -89,6 +93,13 @@ export abstract class ChainObject {
     return ChainObject.deserialize<typeof this>(this.constructor, this.toPlainObject());
   }
 
+  /**
+   * Deserializes a stored value into a class instance, removing properties that are
+   * not declared on the class. A persisted field is kept only when it has validator
+   * metadata (for example an `@Allow` or `@IsOptional` decorator), `@ChainKey`
+   * metadata, or is assigned by the zero-argument constructor; a bare TypeScript
+   * field declaration alone may not retain its value.
+   */
   public static deserialize<T>(
     constructor: ClassConstructor<Inferred<T, ChainObject>>,
     object: string | Record<string, unknown> | Record<string, unknown>[]
@@ -110,7 +121,7 @@ export abstract class ChainObject {
     }
 
     const target = Object.getPrototypeOf(this);
-    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
+    const fields: ChainKeyMetadata[] = getOwnChainKeys(target);
 
     const plain = instanceToPlain(this);
     const keyParts = fields
@@ -125,6 +136,9 @@ export abstract class ChainObject {
   }
 
   public static getCompositeKeyFromParts(indexKey: string, parts: unknown[]): string {
+    if (indexKey.length === 0) {
+      throw new InvalidCompositeKeyError("index key must not be empty");
+    }
     const index = ChainObject.rejectEmbeddedNul(indexKey, "index key");
     let compositeKey = ChainObject.COMPOSITEKEY_NS + index + ChainObject.MIN_UNICODE_RUNE_VALUE;
 
@@ -162,16 +176,31 @@ export abstract class ChainObject {
       .join(ChainObject.MIN_UNICODE_RUNE_VALUE);
   }
 
+  public static LONE_SURROGATE_PATTERN =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
   public static rejectEmbeddedNul(text: string, label: string): string {
     if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
       throw new InvalidCompositeKeyError(`${label} contains a NUL character`);
     }
+    if (text.includes(ChainObject.MAX_UNICODE_RUNE_VALUE)) {
+      throw new InvalidCompositeKeyError(`${label} contains a reserved Fabric range sentinel character`);
+    }
+    if (ChainObject.LONE_SURROGATE_PATTERN.test(text)) {
+      throw new InvalidCompositeKeyError(`${label} is not well-formed UTF-16: it contains a lone surrogate`);
+    }
     return text;
+  }
+
+  /** True when a string key part has "$" anywhere after its first character. */
+  public static hasSplitCharAfterFirst(text: string): boolean {
+    return text.indexOf(ChainObject.ID_SPLIT_CHAR, 1) !== -1;
   }
 
   public static getStringKeyFromParts(parts: string[]): string {
     // "$" may be the first character of a part. "aaa" + "$bb" is "aaa$$bb".
-    // A "$" later in the part is rejected, so "aaa$" + "bb" cannot produce the same string.
+    // Any later "$" in the part is rejected, including in a part that starts with "$", so
+    // "aaa$" + "bb" and "$a$$b" + "$c" cannot produce the same string as other parts.
     // An empty part is rejected, so "aaa" + "" + "bb" cannot produce "aaa$$bb" either.
     const texts = parts.map((part, index) => {
       const text = part === null || part === undefined ? "" : String(part);
@@ -181,7 +210,7 @@ export abstract class ChainObject {
       if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
         throw new InvalidCompositeKeyError(`string key part at index ${index} contains a NUL character`);
       }
-      if (text.indexOf(ChainObject.ID_SPLIT_CHAR) > 0) {
+      if (ChainObject.hasSplitCharAfterFirst(text)) {
         throw new InvalidCompositeKeyError(
           `string key part at index ${index} contains $ after its first character`
         );
@@ -225,12 +254,26 @@ export abstract class ChainObject {
   }
 
   public static encodeToBase58(stringKey: string): string {
+    try {
+      encodeURIComponent(stringKey);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid key to encode to Base58: ${(e as Error).message}`);
+    }
     const buffer = Buffer.from(stringKey);
     return bs58.encode(buffer);
   }
 
   public static decodeFromBase58(base58String: string): string {
-    const decoded = bs58.decode(base58String);
-    return Buffer.from(decoded).toString("utf8");
+    let decoded: Uint8Array;
+    try {
+      decoded = bs58.decode(base58String);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
+    }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+    } catch (e) {
+      throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
+    }
   }
 }

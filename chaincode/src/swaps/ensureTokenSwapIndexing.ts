@@ -49,13 +49,33 @@ export async function ensureTokenSwapIndexing(
   let noOp = true;
   const writes: ChainObject[] = [];
 
-  for (const swap of results) {
+  // getObjectsByKeys preserves the order of swapRequestIds, so each result lines
+  // up with the key it was read from.
+  for (let i = 0; i < results.length; i += 1) {
+    const swap = results[i];
+
+    // The key the record was fetched under is its stable identifier: the primary
+    // record lives there, and any original reservation hold was named with it.
+    const storedKey = params.swapRequestIds[i];
+
     let swapRequestId = swap.swapRequestId;
 
     if (!swapRequestId) {
-      swapRequestId = swap.getCompositeKey();
-      swap.swapRequestId = swap.getCompositeKey();
-      await putChainObject(ctx, swap);
+      // Backfill from the stored key rather than a recomputed composite key.
+      // For a legacy record whose current key derivation differs from the stored
+      // key, recomputing would point indexes and hold names at an identifier that
+      // no longer matches the primary record or its reservation.
+      swapRequestId = storedKey;
+      swap.swapRequestId = storedKey;
+
+      // Only persist in place. Writing when the recomputed key diverges would
+      // leave a duplicate primary record at the wrong key.
+      if (swap.getCompositeKey() === storedKey) {
+        await putChainObject(ctx, swap);
+
+        noOp = false;
+        writes.push(swap);
+      }
     }
 
     for (const offered of swap.offered) {

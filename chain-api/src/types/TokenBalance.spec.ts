@@ -187,7 +187,7 @@ describe("fungible", () => {
     balance.lockQuantity(hold);
 
     // When
-    balance.unlockQuantity(lockedTotal, Date.now());
+    balance.unlockQuantity(lockedTotal, Date.now(), undefined, balance.owner);
     balance.subtractQuantity(subtractTotal, Date.now(), undefined, to);
 
     // Then
@@ -259,7 +259,7 @@ describe("fungible", () => {
 
     const lockedTotal = quantityLockedPerHold.times(holds.length);
     // When
-    balance.unlockQuantity(quantityLockedPerHold, Date.now());
+    balance.unlockQuantity(quantityLockedPerHold, Date.now(), undefined, balance.owner);
     const unexpiredLockedHolds = balance.getUnexpiredLockedHolds(Date.now());
 
     // Then
@@ -293,7 +293,7 @@ describe("fungible", () => {
     const expectedHoldsRemainingOnBalance = quantityToUnlock.dividedToIntegerBy(quantityLockedPerHold);
 
     // When
-    balance.unlockQuantity(quantityToUnlock, Date.now());
+    balance.unlockQuantity(quantityToUnlock, Date.now(), undefined, balance.owner);
     const remainingLockedQuantity = balance.getLockedQuantityTotal(Date.now());
     const unexpiredLockedHolds = balance.getUnexpiredLockedHolds(Date.now());
 
@@ -342,6 +342,26 @@ describe("fungible", () => {
 
     // When
     const error = () => balance.unlockQuantity(new BigNumber(10), Date.now(), undefined, balance.owner);
+
+    const tokenClassKey = TokenClassKey.toStringKey({ ...balance });
+
+    // Then
+    expect(error).toThrow(
+      `Failed to unlock quantity 10 of Fungible token ${tokenClassKey} ` + `for TokenHold.name = undefined.`
+    );
+  });
+
+  it("should require a defined calling user to unlock a hold with no lockAuthority", () => {
+    // Given
+    const balance = emptyBalance();
+    const testQuantity = new BigNumber(10);
+    const hold = createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, testQuantity);
+
+    balance.addQuantity(testQuantity);
+    balance.lockQuantity(hold);
+
+    // When
+    const error = () => balance.unlockQuantity(testQuantity, Date.now(), undefined, undefined);
 
     const tokenClassKey = TokenClassKey.toStringKey({ ...balance });
 
@@ -495,6 +515,28 @@ describe("non-fungible", () => {
     expect(balance.getNftInstanceIds()).toEqual([]);
   });
 
+  it("should drop an unexpired vesting hold once its instance is removed from the balance", () => {
+    // Given
+    const vestingStart = 1_000_000;
+    const vestingHold = new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(1),
+      quantity: new BigNumber(1),
+      created: 1,
+      expires: vestingStart + 1_000,
+      vestingPeriodStart: vestingStart
+    });
+    const balance = emptyBalance();
+    balance.addInstance(new BigNumber(1));
+    balance.lockInstance(vestingHold, 1);
+
+    // When
+    balance.removeInstance(new BigNumber(1), vestingStart, to);
+
+    // Then
+    expect(balance.getUnexpiredLockedHolds(vestingStart)).toEqual([]);
+  });
+
   it("should lock instance", () => {
     // Given
     const unexpiredHold = createHold(new BigNumber(1), 0);
@@ -579,6 +621,17 @@ describe("non-fungible", () => {
 
     // Then
     expect(error).toThrow("is not locked");
+  });
+
+  it("should fail to unlock instance for non-nft instanceId", () => {
+    // Given
+    const balance = emptyBalance();
+
+    // When
+    const error = () => balance.unlockInstance(new BigNumber(0), undefined, Date.now());
+
+    // Then
+    expect(error).toThrow("Instance ID must be positive integer");
   });
 
   it("should find locked hold", () => {
@@ -684,6 +737,129 @@ describe("non-fungible", () => {
         lockedHolds: []
       })
     );
+  });
+});
+
+describe("locked holds bound", () => {
+  it("should reject locking fungible quantity once the active hold count reaches the max", () => {
+    // Given
+    const balance = emptyBalance();
+    balance.addQuantity(new BigNumber(TokenBalance.MAX_LOCKED_HOLDS));
+
+    for (let i = 0; i < TokenBalance.MAX_LOCKED_HOLDS; i++) {
+      balance.lockQuantity(createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, new BigNumber(1)));
+    }
+
+    // When
+    const error = () =>
+      balance.lockQuantity(createHold(TokenInstance.FUNGIBLE_TOKEN_INSTANCE, 0, new BigNumber(0)));
+
+    // Then
+    expect(error).toThrow(`already has the maximum of ${TokenBalance.MAX_LOCKED_HOLDS} active locked holds`);
+  });
+
+  it("should reject locking an NFT instance once the active hold count reaches the max", () => {
+    // Given
+    const balance = emptyBalance();
+
+    for (let i = 1; i <= TokenBalance.MAX_LOCKED_HOLDS + 1; i++) {
+      balance.addInstance(new BigNumber(i));
+    }
+    for (let i = 1; i <= TokenBalance.MAX_LOCKED_HOLDS; i++) {
+      balance.lockInstance(createHold(new BigNumber(i), 0), Date.now());
+    }
+
+    // When
+    const error = () =>
+      balance.lockInstance(createHold(new BigNumber(TokenBalance.MAX_LOCKED_HOLDS + 1), 0), Date.now());
+
+    // Then
+    expect(error).toThrow(`already has the maximum of ${TokenBalance.MAX_LOCKED_HOLDS} active locked holds`);
+  });
+});
+
+describe("vesting hold locked quantity", () => {
+  function vestingHold(quantity: BigNumber, vestingPeriodStart: number, expires: number): TokenHold {
+    return new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(0),
+      quantity,
+      created: 1,
+      expires,
+      vestingPeriodStart
+    });
+  }
+
+  it("should not round the locked quantity below its exact value", () => {
+    // Given
+    // Elapsed 2 of a 3ms vesting period leaves exactly one third of the quantity locked.
+    const hold = vestingHold(new BigNumber(1), 0, 3);
+
+    // When
+    const locked = hold.getLockedVestingQuantity(2);
+
+    // Then
+    expect(locked.times(3).isGreaterThanOrEqualTo(1)).toBe(true);
+  });
+
+  it("should not return a negative locked quantity for small high-precision allocations", () => {
+    // Given
+    // Elapsed 6 of a 7ms vesting period on a tiny allocation rounds the vested share above
+    // the full quantity under naive 20-place division, which would make locked negative.
+    const hold = vestingHold(new BigNumber("0.000000000000000000007"), 0, 7);
+
+    // When
+    const locked = hold.getLockedVestingQuantity(6);
+
+    // Then
+    expect(locked.isNegative()).toBe(false);
+    expect(locked.isEqualTo("0.000000000000000000001")).toBe(true);
+  });
+});
+
+describe("TokenHold vesting endpoint validation", () => {
+  function vestingHold(expires: number, vestingPeriodStart: number): TokenHold {
+    return new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: new BigNumber(0),
+      quantity: new BigNumber(1),
+      created: 1,
+      expires,
+      vestingPeriodStart
+    });
+  }
+
+  it("should reject an expires earlier than vestingPeriodStart", async () => {
+    // Given
+    const hold = vestingHold(999, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).not.toEqual([]);
+  });
+
+  it("should allow an expires at or after vestingPeriodStart", async () => {
+    // Given
+    const hold = vestingHold(1_000, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).toEqual([]);
+  });
+
+  it("should allow a zero expires as the never-expiring sentinel on a vesting hold", async () => {
+    // Given
+    const hold = vestingHold(0, 1_000);
+
+    // When
+    const errors = await validate(hold);
+
+    // Then
+    expect(errors).toEqual([]);
   });
 });
 

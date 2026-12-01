@@ -27,6 +27,8 @@ export enum FeeAccelerationRateType {
   Multiplicative = 2,
   Exponential = 3,
   Logarithmic = 4,
+  // Not calculated by the generic fee gate. Only usable with a fee gate implementation that
+  // calculates this tier itself (for example the bridge fee gate); other gates reject it.
   Custom = 5
 }
 

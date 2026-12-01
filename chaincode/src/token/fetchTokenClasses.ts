@@ -21,19 +21,23 @@ import {
 } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
+import {
+  getObjectByKey,
+  getObjectsByPartialCompositeKeyWithPagination,
+  readInChunks,
+  takeUntilUndefined
+} from "../utils";
 import { TokenClassNotFoundError } from "./TokenError";
 
 export async function fetchTokenClasses(
   ctx: GalaChainContext,
   tokenClasses: TokenClassKey[]
 ): Promise<TokenClass[]> {
-  const fetchOps = tokenClasses.map((c) =>
+  return readInChunks(tokenClasses, (c) =>
     getObjectByKey(ctx, TokenClass, TokenClass.buildTokenClassCompositeKey(c)).catch(() => {
       throw new TokenClassNotFoundError(c.toStringKey());
     })
   );
-  return await Promise.all(fetchOps);
 }
 
 export async function fetchTokenClass(

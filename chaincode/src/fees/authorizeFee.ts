@@ -15,6 +15,7 @@
 import {
   BurnTokenQuantity,
   ChainError,
+  ConflictError,
   ErrorCode,
   FeeAuthorization,
   FeeAuthorizationDto,
@@ -27,8 +28,9 @@ import {
 import { plainToClass as plainToInstance } from "class-transformer";
 
 import { burnTokens } from "../burns";
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
-import { putChainObject } from "../utils";
+import { getObjectByKey, putChainObject } from "../utils";
 import { txUnixTimeToDateIndexKeys } from "../utils";
 import { fetchGalaFeeProperties } from "./galaFeeProperties";
 
@@ -56,8 +58,9 @@ export async function authorizeFee(
   dto: FeeAuthorizationDto
 ): Promise<FeeAuthorizationResDto> {
   const authorizingUser = ctx.callingUser;
+  const requestedAuthority = await resolveUserAlias(ctx, dto.authority);
 
-  if (authorizingUser !== dto.authority) {
+  if (authorizingUser !== requestedAuthority) {
     throw new UnauthorizedError(
       `ctx.callingUser (${authorizingUser} !== FeeAuthorizationDto.authority (${dto.authority}))`
     );
@@ -84,11 +87,6 @@ export async function authorizeFee(
     tokenInstanceKey: galaCurrencyKey
   };
 
-  await burnTokens(ctx, {
-    owner: authorizingUser,
-    toBurn: [burnQuantity]
-  });
-
   const authority = authorizingUser;
   const { quantity } = dto;
   const created = ctx.txUnixTime;
@@ -96,18 +94,52 @@ export async function authorizeFee(
 
   const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
 
+  const feeAuthorizationKey = FeeAuthorization.getStringKeyFromParts([authority, year, month, day, txId]);
+
+  const authorizationCompositeKey = FeeAuthorization.getCompositeKeyFromParts(FeeAuthorization.INDEX_KEY, [
+    authority,
+    year,
+    month,
+    day,
+    txId
+  ]);
+
+  // Only a missing record means no prior authorization was recorded in this transaction. A
+  // read or parse failure is not proof of absence, so propagate it instead of treating the
+  // slot as free and recording a second authorization over it.
+  const existingAuthorization: FeeAuthorization | ChainError = await getObjectByKey(
+    ctx,
+    FeeAuthorization,
+    authorizationCompositeKey
+  ).catch((e) => ChainError.from(e));
+
+  if (existingAuthorization instanceof ChainError && existingAuthorization.code !== ErrorCode.NOT_FOUND) {
+    throw existingAuthorization;
+  }
+
+  if (existingAuthorization instanceof FeeAuthorization) {
+    throw new ConflictError(
+      `FeeAuthorization already recorded for authority ${authority} in transaction ${txId}. ` +
+        `Repeated fee authorizations within the same transaction are not permitted.`
+    );
+  }
+
+  await burnTokens(ctx, {
+    owner: authorizingUser,
+    toBurn: [burnQuantity]
+  });
+
   const authorizationRecord: FeeAuthorization = plainToInstance(FeeAuthorization, {
     authority,
     year,
     month,
     day,
     txId,
-    quantity
+    quantity,
+    destinationChannel: dto.destinationChannel
   });
 
   await putChainObject(ctx, authorizationRecord);
-
-  const feeAuthorizationKey = FeeAuthorization.getStringKeyFromParts([authority, year, month, day, txId]);
 
   const authorization = dto.serialize();
 

@@ -15,7 +15,9 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -32,6 +34,33 @@ import { TokenInstance, TokenInstanceKey } from "./TokenInstance";
 import { UserRef } from "./UserRef";
 import { SubmitCallDTO } from "./dtos";
 
+function lockTokenQuantityIdentity(entry: LockTokenQuantity): string {
+  const tokenInstanceKey = entry?.tokenInstanceKey;
+  if (!tokenInstanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(tokenInstanceKey.instance)
+    ? tokenInstanceKey.instance.toString()
+    : `${tokenInstanceKey.instance ?? ""}`;
+
+  const parts = [
+    tokenInstanceKey.collection,
+    tokenInstanceKey.category,
+    tokenInstanceKey.type,
+    tokenInstanceKey.additionalKey,
+    instance,
+    entry.owner ?? ""
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
+}
+
 @JSONSchema({
   description: "Describes an action to lock a token."
 })
@@ -47,7 +76,10 @@ export class LockTokenDto extends SubmitCallDTO {
     description:
       "User who will be able to unlock token. " +
       "If the value is missing, then token owner and lock creator can unlock " +
-      "in all cases token authority can unlock token."
+      "in all cases token authority can unlock token. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit lockAuthority."
   })
   @IsOptional()
   @IsUserRef()
@@ -71,7 +103,12 @@ export class LockTokenDto extends SubmitCallDTO {
   quantity: BigNumber;
 
   @JSONSchema({
-    description: "When set, the locked quantity becomes spendable at this time."
+    description:
+      "When set, the locked quantity becomes spendable at this time. " +
+      "Cancellation of a vesting hold before this time differs by token kind: on an NFT, the " +
+      "owner, lock creator, lockAuthority, or token authority can still unlock it early through " +
+      "the normal unlock operation; on a fungible token, the normal unlock operation always " +
+      "skips vesting holds, so none of those parties can unlock or reduce it before this time."
   })
   @Min(0)
   @IsInt()
@@ -83,11 +120,16 @@ export class LockTokenDto extends SubmitCallDTO {
   description: "Describes an action to lock multiple tokens."
 })
 export class LockTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "User who will be able to unlock token. " +
       "If the value is missing, then token owner and lock creator can unlock " +
-      "in all cases token authority can unlock token."
+      "in all cases token authority can unlock token. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit lockAuthority."
   })
   @IsOptional()
   @IsUserRef()
@@ -96,9 +138,12 @@ export class LockTokensDto extends SubmitCallDTO {
   @JSONSchema({
     description:
       "Array of token instances of token to be locked. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}. ` +
+      `Max size: ${LockTokensDto.MAX_ARR_SIZE}.`
   })
   @ArrayNotEmpty()
+  @ArrayMaxSize(LockTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(lockTokenQuantityIdentity)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;
@@ -115,7 +160,10 @@ export class LockTokensDto extends SubmitCallDTO {
   @JSONSchema({
     description:
       "Unix epoch timestamp in milliseconds (ms) when token holds created by this lock expire. " +
-      "0 means no expiration. The optional name applies to all holds from this lock."
+      "0 means no expiration. The optional name applies to all holds from this lock. " +
+      "When locking on behalf of another owner through a Lock allowance, the calling user " +
+      "chooses this value; the allowance only authorizes the locked quantity and does not " +
+      "bind or limit the expiration."
   })
   @Min(0)
   @IsInt()
@@ -167,12 +215,17 @@ export class UnlockTokenDto extends SubmitCallDTO {
   description: "Describes an action to unlock multiple tokens."
 })
 export class UnlockTokensDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
   @JSONSchema({
     description:
       "Array of token instances of token to be locked. In case of fungible tokens, tokenInstance.instance field " +
-      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}.`
+      `should be set to ${TokenInstance.FUNGIBLE_TOKEN_INSTANCE}. ` +
+      `Max size: ${UnlockTokensDto.MAX_ARR_SIZE}.`
   })
   @ArrayNotEmpty()
+  @ArrayMaxSize(UnlockTokensDto.MAX_ARR_SIZE)
+  @ArrayUnique(lockTokenQuantityIdentity)
   @Type(() => LockTokenQuantity)
   @ValidateNested({ each: true })
   tokenInstances: Array<LockTokenQuantity>;

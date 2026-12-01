@@ -40,6 +40,7 @@ function getTxUnixTime(ctx: Context): number {
 
 export interface GalaChainContextConfig {
   readonly adminPublicKey?: string;
+  readonly adminUserId?: string;
 }
 
 class GalaChainContextConfigImpl implements GalaChainContextConfig {
@@ -47,6 +48,10 @@ class GalaChainContextConfigImpl implements GalaChainContextConfig {
 
   get adminPublicKey(): string | undefined {
     return this.config.adminPublicKey ?? process.env.DEV_ADMIN_PUBLIC_KEY;
+  }
+
+  get adminUserId(): string | undefined {
+    return this.config.adminUserId ?? process.env.DEV_ADMIN_USER_ID;
   }
 }
 
@@ -86,6 +91,12 @@ export class GalaChainOtel {
 
   /** Record an error on the SERVER span. */
   recordError(err: unknown): void {
+    // A dry run simulates a method and reports its failure in the dry run result,
+    // not as a failure of this invoke. Do not mark the SERVER span failed for it,
+    // so a successful dry run of a failing method does not end with an error status.
+    if (this.ctx.isDryRun) {
+      return;
+    }
     recordTransactionSpanError(this.server, err);
   }
 
@@ -328,15 +339,30 @@ export class GalaChainContext extends Context {
     };
   }
 
-  public setDryRunOnBehalfOf(d: { alias: UserAlias; ethAddress?: string; roles: string[] }): void {
+  public setDryRunOnBehalfOf(d: {
+    alias: UserAlias;
+    ethAddress?: string;
+    roles: string[];
+    signers?: UserAlias[];
+    signatureQuorum?: number;
+  }): void {
     this.callingUserValue = d.alias;
     this.callingUserRolesValue = d.roles ?? [];
     this.callingUserEthAddressValue = d.ethAddress;
-    this.callingUserSignedByValue = [];
-    this.callingUserSignatureQuorumValue = 0;
-    this.callingUserAllowedSignersValue = [];
-    this.isMultisigValue = false;
+    // A preview carries no signatures, so the actual signer set is unknown. Keep the
+    // known profile metadata (signers and quorum) and present the allowed signers as
+    // the simulated signers so a handler inspecting multisig, quorum or allowed signers
+    // takes the same branch it would for a real authenticated call. A profile with
+    // defined signers is multisig; otherwise the single caller stands in as the signer.
+    const allowedSigners = d.signers ?? [d.alias];
+    this.callingUserSignedByValue = allowedSigners;
+    this.callingUserSignatureQuorumValue = d.signatureQuorum ?? 0;
+    this.callingUserAllowedSignersValue = allowedSigners;
+    this.isMultisigValue = d.signers !== undefined;
     this.isDryRun = true;
+    // The stub was created before dry run was known. Mark it as a simulation now so a
+    // simulated handler cannot join same-channel external writes to the transaction.
+    this.stub.setSimulation(true);
   }
 
   get txUnixTime(): number {
@@ -355,6 +381,24 @@ export class GalaChainContext extends Context {
     ctx.clientIdentity = this.clientIdentity;
     ctx.setChaincodeStub(createGalaChainStub(this.stub, true, index));
     ctx.otel.attachFrom(this.otel);
+
+    // A dry run simulates the whole call tree. Keep the simulation flag and the
+    // simulated caller so nested operations (for example a batch dispatched by a
+    // dry run) skip authentication and run as that caller, matching a direct dry
+    // run of the same method. Ordinary live batch items keep authenticating
+    // independently because their parent context is not a dry run.
+    if (this.isDryRun) {
+      ctx.isDryRun = true;
+      ctx.stub.setSimulation(true);
+      ctx.callingUserValue = this.callingUserValue;
+      ctx.callingUserRolesValue = this.callingUserRolesValue;
+      ctx.callingUserEthAddressValue = this.callingUserEthAddressValue;
+      ctx.callingUserSignedByValue = this.callingUserSignedByValue;
+      ctx.callingUserSignatureQuorumValue = this.callingUserSignatureQuorumValue;
+      ctx.callingUserAllowedSignersValue = this.callingUserAllowedSignersValue;
+      ctx.isMultisigValue = this.isMultisigValue;
+    }
+
     return ctx;
   }
 

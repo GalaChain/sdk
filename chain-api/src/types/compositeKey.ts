@@ -14,27 +14,56 @@
  */
 import { classToPlain as instanceToPlain } from "class-transformer";
 
-import { ChainKeyMetadata } from "../utils";
+import { ChainKeyMetadata, ValidationFailedError, getOwnChainKeys } from "../utils";
 import { ChainObject, NestedCompositeKeyPart } from "./ChainObject";
 
+/**
+ * Builds the composite key of `instance` under `indexKey` from its chain key fields in
+ * position order, leaving out each field named in `omitUnsetKeys` whose value is unset
+ * (undefined, null or an empty string).
+ *
+ * Only a trailing suffix of the key fields may be omitted: once a field is left out,
+ * every later key field must be left out too. A set field (optional or required) after
+ * an omitted one throws a ValidationFailedError. Omitted fields carry no position
+ * marker in the key, so this rule keeps two records that leave out different fields
+ * from getting the same key.
+ */
 export function compositeKeyOmittingUnset(
   instance: ChainObject,
   indexKey: string,
   omitUnsetKeys: string[]
 ): string {
-  const fields: ChainKeyMetadata[] =
-    Reflect.getOwnMetadata("galachain:chainkey", Object.getPrototypeOf(instance)) || [];
+  const fields: ChainKeyMetadata[] = getOwnChainKeys(Object.getPrototypeOf(instance)).sort(
+    (a: ChainKeyMetadata, b: ChainKeyMetadata) => a.position - b.position
+  );
   const plain = instanceToPlain(instance);
+
+  const isUnset = (name: string): boolean => {
+    const live = instance[name];
+    const value = live !== undefined ? live : plain[name];
+    return value === undefined || value === null || `${value}` === "";
+  };
+
+  let sawOmittedField = false;
+  for (const field of fields) {
+    const name = field.key.toString();
+    const omitted = omitUnsetKeys.includes(name) && isUnset(name);
+    if (sawOmittedField && !omitted) {
+      throw new ValidationFailedError(
+        `compositeKeyOmittingUnset: key field '${name}' is set after an earlier omitted key field. ` +
+          `Omitted optional key fields must be a trailing suffix of the key.`
+      );
+    }
+    sawOmittedField = sawOmittedField || omitted;
+  }
+
   const keyParts = fields
-    .sort((a, b) => a.position - b.position)
     .filter((field) => {
       const name = field.key.toString();
       if (!omitUnsetKeys.includes(name)) {
         return true;
       }
-      const live = instance[name];
-      const value = live !== undefined ? live : plain[name];
-      return value !== undefined && value !== null && `${value}` !== "";
+      return !isUnset(name);
     })
     .map((field) => {
       const key = field.key.toString();

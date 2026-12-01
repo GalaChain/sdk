@@ -20,7 +20,9 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
+  MaxLength,
   Min,
   ValidateNested
 } from "class-validator";
@@ -29,6 +31,15 @@ import { JSONSchema } from "class-validator-jsonschema";
 import { BigNumberIsNotNegative, BigNumberProperty, IsUserRef } from "../validators";
 import { UserRef } from "./UserRef";
 import { ChainCallDTO, SubmitCallDTO } from "./dtos";
+
+// Reserving a collection name creates a permanent claim, so it must already satisfy the
+// constraints enforced when the name is later used: composite keys accept "$" only as the
+// first character, and name-like fields are limited to 200 characters. The reservation is
+// also keyed by a lower-cased name, so the alphabet is limited to printable ASCII, where
+// lower-casing is a stable one-to-one mapping and cannot produce two different reservation
+// keys for what is meant to be one case-insensitive claim.
+export const NFT_COLLECTION_NAME_MAX_LENGTH = 200;
+export const NFT_COLLECTION_NAME_REGEX = /^\$?[\x20-\x23\x25-\x7E]*$/;
 
 @JSONSchema({
   description:
@@ -40,6 +51,10 @@ export class GrantNftCollectionAuthorizationDto extends SubmitCallDTO {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(NFT_COLLECTION_NAME_MAX_LENGTH)
+  @Matches(NFT_COLLECTION_NAME_REGEX, {
+    message: "collection must be printable ASCII and may contain $ only as its first character"
+  })
   public collection: string;
 
   @JSONSchema({
@@ -86,6 +101,9 @@ export class FetchNftCollectionAuthorizationDto extends ChainCallDTO {
   description: "DTO for fetching all NFT collection authorizations with pagination support."
 })
 export class FetchNftCollectionAuthorizationsWithPaginationDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 100;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Optional bookmark for pagination. Use the bookmark from the previous response to fetch the next page."
@@ -95,15 +113,15 @@ export class FetchNftCollectionAuthorizationsWithPaginationDto extends ChainCall
   public bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchNftCollectionAuthorizationsWithPaginationDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchNftCollectionAuthorizationsWithPaginationDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchNftCollectionAuthorizationsWithPaginationDto.MAX_LIMIT)
   @IsInt()
   public limit?: number;
-
-  public static readonly DEFAULT_LIMIT = 100;
 }
 
 @JSONSchema({

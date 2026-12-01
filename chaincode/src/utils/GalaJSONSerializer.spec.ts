@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import * as Logger from "fabric-contract-api/lib/logger";
+
 import GalaJSONSerializer from "./GalaJSONSerializer";
 
 function schemaFor(items: Record<string, unknown>) {
@@ -49,5 +51,64 @@ describe("GalaJSONSerializer arrays", () => {
         items: { type: "string" }
       }).value
     ).toEqual([["alice"]]);
+  });
+});
+
+describe("GalaJSONSerializer unparsable input", () => {
+  const serializer = new GalaJSONSerializer();
+  // Schema without a declared type reaches the JSON.parse fallback.
+  const untypedSchema = { properties: { prop: {} } };
+
+  it("does not log the unparsable input content", () => {
+    // Given
+    const secret = "not-json secret-value-123";
+    const errorSpy = jest.spyOn(Logger.getLogger("GalaJSONSerializer"), "error").mockImplementation();
+
+    // When
+    serializer.fromBuffer(Buffer.from(secret), untypedSchema, "test");
+
+    // Then
+    const loggedArgs = errorSpy.mock.calls.flat();
+    expect(loggedArgs).not.toContain(secret);
+    expect(loggedArgs).toContain(`input length: ${secret.length}`);
+
+    errorSpy.mockRestore();
+  });
+});
+
+describe("GalaJSONSerializer numbers", () => {
+  const serializer = new GalaJSONSerializer();
+  const numberSchema = { properties: { prop: { type: "number" } } };
+
+  function read(payload: string) {
+    return serializer.fromBuffer(Buffer.from(payload), numberSchema, "test");
+  }
+
+  it("converts ordinary finite numbers", () => {
+    // Given
+    const payload = "42.5";
+
+    // When
+    const result = read(payload);
+
+    // Then
+    expect(result.value).toBe(42.5);
+    expect(result.jsonForValidation).toBe(42.5);
+  });
+
+  it("rejects values that overflow to infinity", () => {
+    // Given
+    const payload = "1e400";
+
+    // When & Then
+    expect(() => read(payload)).toThrow("fromBuffer could not convert data to a finite number: 1e400");
+  });
+
+  it("rejects values that are not a number", () => {
+    // Given
+    const payload = "not-a-number";
+
+    // When & Then
+    expect(() => read(payload)).toThrow("fromBuffer could not convert data to a finite number: not-a-number");
   });
 });

@@ -32,9 +32,17 @@ export function IsWholeNumber(property: string, validationOptions?: ValidationOp
         validate(value: Record<string, unknown>, args: ValidationArguments) {
           const [relatedPropertyName] = args.constraints;
           const relatedValue = args.object[relatedPropertyName];
+
+          if (
+            typeof relatedValue !== "number" &&
+            (typeof relatedValue !== "string" || relatedValue.trim() === "")
+          ) {
+            return false;
+          }
+
           const num = Number(relatedValue);
 
-          return num - Math.floor(num) === 0;
+          return Number.isFinite(num) && num - Math.floor(num) === 0;
         }
       }
     });
@@ -113,18 +121,38 @@ export function ArrayUniqueObjects(property: string, validationOptions?: Validat
   };
 }
 
+// Longest decimal string accepted on the wire. Kept in sync with the in-memory
+// bound below so a finite BigNumber can always round-trip back from its serialized form.
+export const BIG_NUMBER_STRING_MAX_LENGTH = 256;
+
+// Length of a finite BigNumber's fixed notation, computed from its exponent and
+// decimal places without materializing the string. Calling toFixed() on a value
+// such as 1e1000000 would expand it to a million-character string first, so we
+// measure the magnitude and precision directly.
+export function fixedNotationLength(b: BigNumber): number {
+  const exponent = b.e ?? 0;
+  const decimals = b.decimalPlaces() ?? 0;
+  const integerDigits = exponent >= 0 ? exponent + 1 : 1;
+  const sign = b.isNegative() ? 1 : 0;
+  const decimalPart = decimals > 0 ? decimals + 1 : 0;
+  return sign + integerDigits + decimalPart;
+}
+
 function fixedNotationSuggestion(value: unknown): string {
   if (typeof value !== "string" && typeof value !== "number") {
     return "";
   }
   if (typeof value === "string") {
+    if (value.length > BIG_NUMBER_STRING_MAX_LENGTH) {
+      return "";
+    }
     const exponent = /e([+-]?\d+)\s*$/i.exec(value);
     if (exponent !== null && Math.abs(Number(exponent[1])) > 20) {
       return "";
     }
   }
   const bn = new BigNumber(value);
-  if (!bn.isFinite()) {
+  if (!bn.isFinite() || bn.toFixed().length > BIG_NUMBER_STRING_MAX_LENGTH) {
     return "";
   }
   return ` (valid value: ${bn.toFixed()})`;
@@ -226,6 +254,31 @@ export function BigNumberIsNotNaN(validationOptions?: ValidationOptions) {
   };
 }
 
+export function BigNumberIsNotTooLong(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "BigNumberIsNotTooLong",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate(value: unknown) {
+          return validateBigNumberOrIgnore(
+            value,
+            (b) => fixedNotationLength(b) <= BIG_NUMBER_STRING_MAX_LENGTH
+          );
+        },
+        defaultMessage(args: ValidationArguments) {
+          return (
+            `${args.property} must serialize to no more than ${BIG_NUMBER_STRING_MAX_LENGTH} characters ` +
+            `in fixed notation`
+          );
+        }
+      }
+    });
+  };
+}
+
 export function BigNumberIsPositiveInfinityOrFinite(validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string) {
     registerDecorator({
@@ -291,6 +344,28 @@ export function BigNumberIsInteger(validationOptions?: ValidationOptions) {
   };
 }
 
+export function BigNumberIsIntegerOrInfinity(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    IsBigNumber(validationOptions)(object, propertyName);
+    registerDecorator({
+      name: "BigNumberIsIntegerOrInfinity",
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate(value: unknown) {
+          return validateBigNumberOrIgnore(value, (b) => b.isInteger() || !b.isFinite());
+        },
+        defaultMessage(args: ValidationArguments) {
+          return `${args.property} must be an integer BigNumber or Infinity but is ${
+            args.value?.toString() ?? args.value
+          }`;
+        }
+      }
+    });
+  };
+}
+
 export function IsStringOrNumber(maxStringLength?: number, validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string) {
     registerDecorator({
@@ -324,6 +399,11 @@ export function IsStringOrNumber(maxStringLength?: number, validationOptions?: V
  */
 export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string): void {
+    // Set by validate() right before class-validator calls defaultMessage() for the same value,
+    // so the failure message can reuse the nested errors instead of validating the subtree again.
+    let lastValidatedValue: unknown;
+    let lastErrors: ReturnType<typeof validateSync> | undefined;
+
     registerDecorator({
       name: "validateNestedAllowUnknown",
       target: object.constructor,
@@ -334,15 +414,85 @@ export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions
           if (value == null || typeof value !== "object") {
             return false;
           }
-          return validateSync(value, PERMISSIVE_VALIDATION_OPTIONS).length === 0;
+          const errors = validateSync(value, PERMISSIVE_VALIDATION_OPTIONS);
+          lastValidatedValue = value;
+          lastErrors = errors;
+          return errors.length === 0;
         },
         defaultMessage(args: ValidationArguments) {
+          const cachedErrors = args.value === lastValidatedValue ? lastErrors : undefined;
           const errors =
-            args.value != null && typeof args.value === "object"
+            cachedErrors ??
+            (args.value != null && typeof args.value === "object"
               ? validateSync(args.value, PERMISSIVE_VALIDATION_OPTIONS)
-              : [];
+              : []);
           const messages = getValidationErrorMessages(errors);
           return messages.length ? messages.join(", ") : `${args.property} nested validation failed`;
+        }
+      }
+    });
+  };
+}
+
+/**
+ * Counts nested object keys and array elements, stopping as soon as either the
+ * depth or the running node count exceeds its budget, so an oversized or
+ * deeply nested value is rejected without first walking all of it.
+ */
+function isWithinStructuralBudget(
+  value: unknown,
+  maxDepth: number,
+  maxNodes: number,
+  depth: number,
+  counter: { nodes: number }
+): boolean {
+  if (value === null || typeof value !== "object") {
+    return true;
+  }
+  if (depth > maxDepth) {
+    return false;
+  }
+  const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  for (const entry of entries) {
+    counter.nodes += 1;
+    if (
+      counter.nodes > maxNodes ||
+      !isWithinStructuralBudget(entry, maxDepth, maxNodes, depth + 1, counter)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Bounds the nesting depth and total field/element count of an object property.
+ * Use on recursively-processed, caller-supplied records (e.g. EIP-712 `domain`/`types`)
+ * so an oversized or deeply nested value is rejected before downstream processing
+ * walks it.
+ */
+export function IsBoundedObject(maxDepth: number, maxNodes: number, validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string): void {
+    registerDecorator({
+      name: "isBoundedObject",
+      target: object.constructor,
+      propertyName,
+      constraints: [maxDepth, maxNodes],
+      options: validationOptions,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (value === undefined) {
+            return true;
+          }
+          const [depthLimit, nodeLimit] = args.constraints;
+          return isWithinStructuralBudget(value, depthLimit, nodeLimit, 0, { nodes: 0 });
+        },
+        defaultMessage(args: ValidationArguments) {
+          const [depthLimit, nodeLimit] = args.constraints;
+          return (
+            `${args.property} must not be nested deeper than ${depthLimit} levels ` +
+            `or contain more than ${nodeLimit} fields or elements in total`
+          );
         }
       }
     });

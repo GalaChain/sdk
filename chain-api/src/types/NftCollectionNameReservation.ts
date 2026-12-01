@@ -20,7 +20,9 @@ import { ChainObject } from "./ChainObject";
 /**
  * Claims a collection name across all letter cases. Keyed by the normalized (lower-cased)
  * name, so "Mirandus", "mirandus" and "MIRANDUS" all resolve to a single reservation, while
- * `collection` preserves the exact casing the name was first claimed with.
+ * `collection` preserves the exact casing the name was first claimed with. Collection names
+ * are restricted to printable ASCII (see NFT_COLLECTION_NAME_REGEX) so lower-casing is a
+ * stable one-to-one mapping and every letter case resolves to the same reservation key.
  */
 export class NftCollectionNameReservation extends ChainObject {
   public static INDEX_KEY = "GCNFTR";

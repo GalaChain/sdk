@@ -17,11 +17,13 @@ import {
   ErrorCode,
   FeeBalanceCreditReceipt,
   FeeCreditReceiptKeyValueResult,
+  FetchFeeCreditReceiptsDto,
   FetchFeeCreditReceiptsResponse,
   NotFoundError
 } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
 
@@ -70,6 +72,9 @@ export async function fetchFeeCreditReceipts(
   ctx: GalaChainContext,
   data: FetchFeeCreditReceiptsParams
 ): Promise<FetchFeeCreditReceiptsResponse> {
+  const creditToUser =
+    data.creditToUser !== undefined ? await resolveUserAlias(ctx, data.creditToUser) : undefined;
+
   const queryParams: Array<string> = takeUntilUndefined(
     data.year,
     data.month,
@@ -77,7 +82,7 @@ export async function fetchFeeCreditReceipts(
     data.hours,
     data.minutes,
     data.seconds,
-    data.creditToUser,
+    creditToUser,
     data.txId
   );
 
@@ -87,7 +92,7 @@ export async function fetchFeeCreditReceipts(
     queryParams,
     FeeBalanceCreditReceipt,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeCreditReceiptsDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeCreditReceiptsResponse();

@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { TypedDataEncoder } from "../../ethers/hash/typed-data";
 import { ethereumPersonalSignPrefix, getPayloadToSign, personalSignMessage } from "./getPayloadToSign";
 
 describe("getPayloadToSign", () => {
@@ -164,6 +165,27 @@ describe("getPayloadToSign", () => {
       expect(() => getPayloadToSign(obj)).toThrow(/"rows\.extra" is not declared/);
     });
 
+    it("rejects an array object that does not set a field declared for the array", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Lock: [{ name: "tokenInstances", type: "Item[]" }],
+          Item: [
+            { name: "quantity", type: "string" },
+            { name: "owner", type: "string" }
+          ]
+        },
+        tokenInstances: [{ quantity: "1" }, { quantity: "2", owner: "eth|abc" }]
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        'EIP-712 payload field "tokenInstances.owner" is declared in the signed type "Item" but not set. ' +
+          "Objects in one array must all set the same fields."
+      );
+    });
+
     it("produces a payload for a fully declared multidimensional struct array", () => {
       const obj = {
         domain,
@@ -209,6 +231,373 @@ describe("getPayloadToSign", () => {
       };
 
       expect(getPayloadToSign(obj).toString("hex")).toHaveLength(132);
+    });
+
+    it("rejects a primitive value for a field declared as a struct", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "to", type: "Boxed" },
+            { name: "uniqueKey", type: "string" }
+          ],
+          Boxed: [{ name: "length", type: "uint256" }]
+        },
+        to: "client|recipient",
+        uniqueKey: "boxed-1"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /value at "to" is declared as struct "Boxed" and must be an object/
+      );
+    });
+
+    it("rejects a primitive value for a field declared as an empty struct", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "Empty" },
+            { name: "uniqueKey", type: "string" }
+          ],
+          Empty: []
+        },
+        quantity: "1000",
+        uniqueKey: "empty-1"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/value at "quantity" is declared as struct "Empty"/);
+    });
+
+    it("rejects primitive elements in a struct array", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Batch: [{ name: "rows", type: "Row[]" }],
+          Row: [{ name: "id", type: "string" }]
+        },
+        rows: ["1", "2"]
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/value at "rows" is declared as struct "Row"/);
+    });
+
+    it("rejects a uniqueKey declared as a numeric type", () => {
+      // Given a DTO that declares the replay key as a number, so different textual forms
+      // of the same value ("5", "05", "0x5") would collapse to one signed representation.
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "string" },
+            { name: "uniqueKey", type: "uint256" }
+          ]
+        },
+        quantity: "1",
+        uniqueKey: "5"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be signed as "string", not "uint256"/);
+    });
+
+    it("rejects a non-string uniqueKey value", () => {
+      // Given a DTO that declares the replay key as a string but carries a numeric value
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        quantity: "1",
+        uniqueKey: 5
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"uniqueKey" must be a string value/);
+    });
+
+    it("rejects a string value declared as a numeric type", () => {
+      // Given a quantity string declared as uint256, which would re-parse "05", "5" and
+      // "0x5" to the same signed integer and so not bind the literal string.
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "quantity", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        quantity: "5",
+        uniqueKey: "scalar-1"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"quantity" has a string value but is declared as "uint256"/
+      );
+    });
+
+    it("rejects a string value declared as address", () => {
+      // Given an address string declared as `address`, whose hex case is not preserved
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "to", type: "address" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        to: "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
+        uniqueKey: "scalar-2"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"to" has a string value but is declared as "address"/);
+    });
+
+    it("rejects a string value declared as bytes32", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Transfer: [
+            { name: "hash", type: "bytes32" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        hash: "0x0000000000000000000000000000000000000000000000000000000000000001",
+        uniqueKey: "scalar-3"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"hash" has a string value but is declared as "bytes32"/);
+    });
+
+    it("rejects a boolean value declared as a string", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Flag: [
+            { name: "enabled", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        enabled: true,
+        uniqueKey: "scalar-4"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"enabled" has a boolean value but is declared as "string"/
+      );
+    });
+
+    it("rejects a numeric value declared as bool", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Flag: [
+            { name: "count", type: "bool" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        count: 1,
+        uniqueKey: "scalar-5"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"count" has a number value but is declared as "bool"/);
+    });
+
+    it("rejects a fractional number declared as an integer type", () => {
+      // Given a non-integer number declared as uint256; clients sign fractions as strings
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: 0.5,
+        uniqueKey: "scalar-6"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(/"value" has a number value but is declared as "uint256"/);
+    });
+
+    it("rejects an integer that does not fit its declared width", () => {
+      // Given a value beyond the uint8 range
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint8" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: 256,
+        uniqueKey: "scalar-7"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"value" has value 256, which does not fit its declared type "uint8"/
+      );
+    });
+
+    it("rejects a negative value declared as an unsigned type", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "value", type: "uint256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        value: -1,
+        uniqueKey: "scalar-8"
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"value" has value -1, which does not fit its declared type "uint256"/
+      );
+    });
+
+    it("produces a payload for an integer declared as a matching integer type", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "count", type: "uint256" },
+            { name: "delta", type: "int256" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        count: 7,
+        delta: -3,
+        uniqueKey: "scalar-ok-1"
+      };
+
+      // When & Then
+      expect(getPayloadToSign(obj).toString("hex")).toHaveLength(132);
+    });
+
+    it("produces a payload for a fractional number declared as a string", () => {
+      // Given a number value declared as string (the fractional signing path)
+      const obj = {
+        domain,
+        types: {
+          Amount: [
+            { name: "percentage", type: "string" },
+            { name: "uniqueKey", type: "string" }
+          ]
+        },
+        percentage: 0.9,
+        uniqueKey: "scalar-ok-2"
+      };
+
+      // When & Then
+      expect(getPayloadToSign(obj).toString("hex")).toHaveLength(132);
+    });
+
+    it("rejects an undeclared scalar type nested inside a struct array", () => {
+      // Given a string element declared as uint256 within an array of structs
+      const obj = {
+        domain,
+        types: {
+          Batch: [{ name: "rows", type: "Row[]" }],
+          Row: [{ name: "amount", type: "uint256" }]
+        },
+        rows: [{ amount: "5" }]
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"rows\.amount" has a string value but is declared as "uint256"/
+      );
+    });
+
+    it("reads the normalized type map a bounded number of times, not once per field", () => {
+      // Given a DTO with many declared fields, each visited by the coverage check
+      const fieldCount = 30;
+      const typeFields = [{ name: "uniqueKey", type: "string" }];
+      const obj: Record<string, unknown> = { domain, uniqueKey: "bounded-1" };
+      for (let i = 0; i < fieldCount; i++) {
+        typeFields.push({ name: `f${i}`, type: "string" });
+        obj[`f${i}`] = String(i);
+      }
+      obj.types = { Many: typeFields };
+      const typesGetter = jest.spyOn(TypedDataEncoder.prototype, "types", "get");
+
+      // When
+      getPayloadToSign(obj);
+
+      // Then the schema is parsed a small bounded number of times rather than per field
+      // (without reuse, the coverage traversal re-reads it once per declared field).
+      expect(typesGetter.mock.calls.length).toBeLessThanOrEqual(5);
+
+      typesGetter.mockRestore();
+    });
+
+    it("rejects a non-array value for a field declared as an array", () => {
+      // Given
+      const obj = {
+        domain,
+        types: {
+          Batch: [{ name: "rows", type: "Row[]" }],
+          Row: [{ name: "id", type: "string" }]
+        },
+        rows: { id: "1" }
+      };
+
+      // When & Then
+      expect(() => getPayloadToSign(obj)).toThrow(
+        /"rows" is declared as type "Row\[\]" and must be an array/
+      );
+    });
+  });
+
+  describe("EIP-712 domain chain id length", () => {
+    const withChainId = (chainId: string) => ({
+      domain: { name: "GalaChain", chainId },
+      types: { Ping: [{ name: "uniqueKey", type: "string" }] },
+      uniqueKey: "ping-1"
+    });
+
+    it.each([
+      ["78 decimal digits", "1" + "0".repeat(77)],
+      ["0x and 64 hex digits", "0x" + "f".repeat(64)]
+    ])("accepts a chain id of %s", (_case, chainId) => {
+      // When
+      const toSign = getPayloadToSign(withChainId(chainId)).toString("hex");
+
+      // Then
+      expect(toSign).toHaveLength(132);
+    });
+
+    it.each([
+      ["79 decimal digits", "1".repeat(79)],
+      ["0x and 65 hex digits", "0x" + "1".repeat(65)],
+      ["a very long decimal string", "1".repeat(100_000)]
+    ])("rejects a chain id of %s before parsing it", (_case, chainId) => {
+      // When & Then
+      expect(() => getPayloadToSign(withChainId(chainId))).toThrow(/EIP-712 domain.chainId is too long/);
     });
   });
 

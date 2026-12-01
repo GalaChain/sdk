@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { NftCollectionAuthorization, NftCollectionNameReservation } from "@gala-chain/api";
+import { NftCollectionAuthorization, NftCollectionNameReservation, UserRef } from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
 import { plainToInstance } from "class-transformer";
 
@@ -21,9 +21,14 @@ import { GalaChainContext } from "../types";
 import {
   CannotRevokeLastCollectionUserError,
   CollectionNameAlreadyClaimedError,
+  TooManyCollectionUsersError,
   UserNotAuthorizedForCollectionError
 } from "./NftCollectionError";
-import { grantNftCollectionAuthorization, revokeNftCollectionAuthorization } from "./authorization";
+import {
+  MAX_AUTHORIZED_USERS_PER_COLLECTION,
+  grantNftCollectionAuthorization,
+  revokeNftCollectionAuthorization
+} from "./authorization";
 
 const collection = "TestCollection";
 
@@ -64,7 +69,7 @@ describe("grantNftCollectionAuthorization", () => {
 
     const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
       .callingUser(users.testUser1)
-      .savedState(saved);
+      .savedState(saved, existingReservation(collection));
 
     const expectedAuthorization = existingAuthorization(
       [users.testUser1.identityKey, users.testUser2.identityKey].sort()
@@ -98,13 +103,38 @@ describe("grantNftCollectionAuthorization", () => {
     expect(getWrites()).toEqual({});
   });
 
+  it("should resolve a user reference to the registered alias before storing it", async () => {
+    // Given: testUser2 is registered, so its eth-address reference resolves to its client alias
+    const saved = existingAuthorization([users.testUser1.identityKey]);
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved, existingReservation(collection));
+
+    const expectedAuthorization = existingAuthorization(
+      [users.testUser1.identityKey, users.testUser2.identityKey].sort()
+    );
+
+    // When: a direct caller grants the eth-address form of the same user
+    const result = await grantNftCollectionAuthorization(
+      ctx,
+      collection,
+      `eth|${users.testUser2.ethAddress}` as UserRef
+    ).then((res) => ctx.stub.flushWrites().then(() => res));
+
+    // Then: the canonical alias is stored, not the unresolved reference
+    expect(result.authorizedUsers).toEqual(expectedAuthorization.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expectedAuthorization));
+  });
+
   it("should not duplicate a user already in the list (idempotent) for an authorized caller", async () => {
     // Given
     const saved = existingAuthorization([users.testUser1.identityKey, users.testUser2.identityKey].sort());
 
     const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
       .callingUser(users.testUser1)
-      .savedState(saved);
+      .savedState(saved, existingReservation(collection));
 
     // When
     const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser2.identityKey).then(
@@ -114,6 +144,53 @@ describe("grantNftCollectionAuthorization", () => {
     // Then
     expect(result.authorizedUsers).toEqual(saved.authorizedUsers);
     expect(getWrites()).toEqual(writesMap(saved));
+  });
+});
+
+describe("grantNftCollectionAuthorization membership cap", () => {
+  // A full member list: the calling user plus filler aliases, up to the cap.
+  function fullMemberList(): string[] {
+    const fillers = Array.from(
+      { length: MAX_AUTHORIZED_USERS_PER_COLLECTION - 1 },
+      (_unused, i) => `client|filler${i}`
+    );
+    return [users.testUser1.identityKey, ...fillers].sort();
+  }
+
+  it("should reject adding a new user once the membership limit is reached", async () => {
+    // Given
+    const saved = existingAuthorization(fullMemberList());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved, existingReservation(collection));
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser2.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new TooManyCollectionUsersError(collection, MAX_AUTHORIZED_USERS_PER_COLLECTION));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should still allow an idempotent re-grant of an existing user at the limit", async () => {
+    // Given
+    const members = fullMemberList();
+    const saved = existingAuthorization(members);
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved, existingReservation(collection));
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.authorizedUsers).toEqual(members);
   });
 });
 
@@ -178,6 +255,96 @@ describe("grantNftCollectionAuthorization case-variant squatting", () => {
 
     // Then
     expect(result.collection).toEqual("Legacy");
+    expect(result.authorizedUsers).toEqual([users.testUser2.identityKey]);
+  });
+
+  it("should backfill the reservation when a member updates an authorization without one", async () => {
+    // Given: an authorization exists without a companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], claimed);
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(legacy);
+
+    const expectedAuthorization = existingAuthorization(
+      [users.testUser1.identityKey, users.testUser2.identityKey].sort(),
+      claimed
+    );
+    const expectedReservation = existingReservation(claimed);
+
+    // When
+    await grantNftCollectionAuthorization(ctx, claimed, users.testUser2.identityKey).then(() =>
+      ctx.stub.flushWrites()
+    );
+
+    // Then
+    expect(getWrites()).toEqual(writesMap(expectedAuthorization, expectedReservation));
+  });
+
+  it("should reject a case variant after an authorization is reconciled on update", async () => {
+    // Given: an authorization without a companion reservation
+    const legacy = existingAuthorization([users.testUser1.identityKey], claimed);
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(legacy);
+
+    // When: the owner updates it (backfilling the reservation), then a stranger attempts a variant
+    await grantNftCollectionAuthorization(ctx, claimed, users.testUser2.identityKey);
+    await ctx.stub.flushWrites();
+
+    ctx.resetCallingUser();
+    ctx.callingUserData = {
+      alias: users.testUser3.identityKey,
+      ethAddress: users.testUser3.ethAddress,
+      roles: users.testUser3.roles,
+      signedBy: [],
+      signatureQuorum: 0,
+      allowedSigners: [],
+      isMultisig: false
+    };
+
+    const result = await grantNftCollectionAuthorization(ctx, "mirandus", users.testUser3.identityKey).catch(
+      (e) => e
+    );
+
+    // Then
+    expect(result).toEqual(new CollectionNameAlreadyClaimedError("mirandus", claimed));
+  });
+
+  it("should block a first-time variant of a legacy claim that has no reservation", async () => {
+    // Given: a legacy authorization "Foo" exists with no companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], "Foo");
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(legacy);
+
+    // When: a stranger attempts to claim the upper-case variant for the first time
+    const result = await grantNftCollectionAuthorization(ctx, "FOO", users.testUser2.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new CollectionNameAlreadyClaimedError("FOO", "Foo"));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should allow an unrelated first-time claim alongside a legacy authorization without a reservation", async () => {
+    // Given: a legacy authorization "Foo" exists with no companion reservation (pre-index state)
+    const legacy = existingAuthorization([users.testUser1.identityKey], "Foo");
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser2)
+      .savedState(legacy);
+
+    // When
+    const result = await grantNftCollectionAuthorization(ctx, "Bar", users.testUser2.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.collection).toEqual("Bar");
     expect(result.authorizedUsers).toEqual([users.testUser2.identityKey]);
   });
 
@@ -250,6 +417,69 @@ describe("revokeNftCollectionAuthorization", () => {
 
     // When
     const result = await revokeNftCollectionAuthorization(ctx, collection, users.testUser2.identityKey).then(
+      (res) => ctx.stub.flushWrites().then(() => res)
+    );
+
+    // Then
+    expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expected));
+  });
+
+  it("should resolve a user reference to the registered alias before removing it", async () => {
+    // Given: testUser2 is a stored member and is registered, so its eth-address reference resolves
+    const saved = existingAuthorization([users.testUser1.identityKey, users.testUser2.identityKey].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved);
+
+    const expected = existingAuthorization([users.testUser1.identityKey]);
+
+    // When: a direct caller revokes the eth-address form of the stored member
+    const result = await revokeNftCollectionAuthorization(
+      ctx,
+      collection,
+      `eth|${users.testUser2.ethAddress}` as UserRef
+    ).then((res) => ctx.stub.flushWrites().then(() => res));
+
+    // Then: the resolved member is removed
+    expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
+    expect(getWrites()).toEqual(writesMap(expected));
+  });
+
+  it("should reject self-removal when no remaining member can authenticate", async () => {
+    // Given
+    const unusable = "client|never-registered";
+    const saved = existingAuthorization([users.testUser1.identityKey, unusable].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved);
+
+    // When
+    const result = await revokeNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey)
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(new CannotRevokeLastCollectionUserError(collection));
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should allow self-removal when a remaining member can authenticate", async () => {
+    // Given
+    const saved = existingAuthorization([users.testUser1.identityKey, users.testUser2.identityKey].sort());
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .registeredUsers(users.testUser2)
+      .savedState(saved);
+
+    const expected = existingAuthorization([users.testUser2.identityKey]);
+
+    // When
+    const result = await revokeNftCollectionAuthorization(ctx, collection, users.testUser1.identityKey).then(
       (res) => ctx.stub.flushWrites().then(() => res)
     );
 

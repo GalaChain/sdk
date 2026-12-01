@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainCallDTO, UserProfile, asValidUserRef, signatures } from "@gala-chain/api";
+import { ChainCallDTO, DEV_SIGNING_DOMAIN, UserProfile, asValidUserRef, signatures } from "@gala-chain/api";
 import { TestChaincode, transactionSuccess } from "@gala-chain/test";
 import { instanceToPlain, plainToClass } from "class-transformer";
 
@@ -42,6 +42,7 @@ const __valid___ = labeled<Signature>("valid signature")((dto, privK) => createS
 const __validDER = labeled<Signature>("valid DER signature")((dto, privK) => createDerSignedDto(dto, privK));
 const invalid___ = labeled<Signature>("invalid signature")((srcDto, privK) => {
   const dto = plainToClass(ChainCallDTO, instanceToPlain(srcDto));
+  dto.domainName ??= DEV_SIGNING_DOMAIN;
   dto.signature = signatures.getSignature({ invalid: true }, Buffer.from(privK, "hex"));
   return dto;
 });
@@ -54,6 +55,12 @@ const signerKey = labeled<PublicKey>("signer key")((dto, u) => (dto.signerPublic
 const _wrongKey = labeled<PublicKey>("wrong signer key")((dto) => (dto.signerPublicKey = otherPK));
 const signerAdd = labeled<PublicKey>("signer address")(
   (dto, u) => (dto.signerAddress = asValidUserRef(u.ethAddress))
+);
+const signerAdd0xLower = labeled<PublicKey>("signer address (0x-prefixed, lowercase)")(
+  (dto, u) => (dto.signerAddress = asValidUserRef(`0x${u.ethAddress.toLowerCase()}`))
+);
+const signerAddAlias = labeled<PublicKey>("signer address (client alias)")(
+  (dto, u) => (dto.signerAddress = asValidUserRef(u.alias))
 );
 const _wrongAdd = labeled<PublicKey>("wrong signer address")(
   (dto) => (dto.signerAddress = asValidUserRef(otherAdd))
@@ -148,6 +155,8 @@ test.each([
   [__validDER, _wrongKey, ___registered, Error("PK_INVALID_SIGNATURE")],
   [__validDER, signerKey, notRegistered, SuccessNoCustomAlias],
   [__validDER, signerAdd, ___registered, Success],
+  [__validDER, signerAdd0xLower, ___registered, Success],
+  [__validDER, signerAddAlias, ___registered, Success],
   [__validDER, _wrongAdd, ___registered, Error("USER_NOT_REGISTERED")],
   [__validDER, signerAdd, notRegistered, Error("USER_NOT_REGISTERED")],
   [invalid___, _________, ___registered, SuccessUnknownKey], // it's just recovered to a different key

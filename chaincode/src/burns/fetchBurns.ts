@@ -12,12 +12,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, RangedChainObject, TokenBurn, TokenBurnCounter } from "@gala-chain/api";
+import {
+  ChainObject,
+  ConflictError,
+  FetchBurnsDto,
+  RangedChainObject,
+  TokenBurn,
+  TokenBurnCounter,
+  ValidationFailedError
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
-  getObjectsByPartialCompositeKey,
+  getObjectsByPartialCompositeKeyWithPagination,
   inverseKeyLength,
   inverseTime,
   lookbackTimeOffset,
@@ -33,6 +42,7 @@ export interface FetchBurnParams {
   instance?: string;
   created?: number;
   burnedBy: string;
+  limit?: number;
 }
 
 /**
@@ -43,8 +53,11 @@ export interface FetchBurnParams {
  *
  * Results will be sorted by ascending creation date (oldest first).
  *
- * Non-paginated. Broad queries with many results could exceed the
- * configured maximum and throw an error. Refer to the
+ * Reads at most `limit` entries, so a broad query never materializes the
+ * entire matching history in a single call. If the query matches more than
+ * `limit` entries, the call fails rather than silently returning a partial
+ * page; narrow the query or raise `limit` (up to `FetchBurnsDto.MAX_LIMIT`).
+ * The limit defaults to `FetchBurnsDto.DEFAULT_LIMIT`. Refer to the
  * `TokenBurn` class definition, and use `@ChainKeys` of
  * increasing specificity to limit queries.
  *
@@ -58,8 +71,20 @@ export interface FetchBurnParams {
  * @returns
  */
 export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): Promise<TokenBurn[]> {
+  if (data.limit !== undefined && data.limit > FetchBurnsDto.MAX_LIMIT) {
+    throw new ValidationFailedError(
+      `${FetchBurnsDto.MAX_LIMIT} is the maximum number of results ` +
+        `per page permitted by this contract method, received request for ${data.limit} results.`
+    );
+  }
+  const pageLimit = data.limit ?? FetchBurnsDto.DEFAULT_LIMIT;
+
+  // Resolve the owner reference the same way the burn writer does, so queries by
+  // an equivalent reference form select the same history that was written.
+  const burnedBy = await resolveUserAlias(ctx, data.burnedBy);
+
   const queryParams: string[] = takeUntilUndefined(
-    data.burnedBy,
+    burnedBy,
     data.collection,
     data.category,
     data.type,
@@ -68,10 +93,28 @@ export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): 
     data.created?.toString()
   );
 
-  let results = await getObjectsByPartialCompositeKey(ctx, TokenBurn.INDEX_KEY, queryParams, TokenBurn);
+  // Read one entry past the limit so we can detect that the query matches more
+  // than permitted without materializing the entire history.
+  const { results } = await getObjectsByPartialCompositeKeyWithPagination(
+    ctx,
+    TokenBurn.INDEX_KEY,
+    queryParams,
+    TokenBurn,
+    undefined,
+    pageLimit + 1
+  );
+
+  // Fail rather than silently returning only part of the matching history. The
+  // caller must narrow the query or raise limit (up to the permitted maximum).
+  if (results.length > pageLimit) {
+    throw new ValidationFailedError(
+      `The query matches more than ${pageLimit} burns. ` +
+        `Narrow the query or raise limit (up to ${FetchBurnsDto.MAX_LIMIT}).`
+    );
+  }
 
   // Sort the items ascending by date
-  results = results.sort((a: TokenBurn, b: TokenBurn): number => (a.created < b.created ? -1 : 1));
+  results.sort((a: TokenBurn, b: TokenBurn): number => (a.created < b.created ? -1 : 1));
 
   return results;
 }
@@ -148,15 +191,28 @@ export async function fetchKnownBurnCount(
 
   try {
     for await (const kv of iterator) {
-      if (!seekingFirstResult && resultsCount >= minResults) {
-        break;
-      }
       if (kv.value) {
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenBurnCounter, stringResult);
 
         // timeKey is a string padded with leading zeros. BigNumber will parse into an integer.
         // const entryTime = new BigNumber(entry.timeKey);
+
+        // Entries are read most recent first. Once the minimum window is covered,
+        // keep reading while the oldest retained entry shares a baseline with
+        // still-older entries, which happens when a batch writes many counters
+        // against the same pre-batch baseline. Stop only when an older entry
+        // reports a strictly lower baseline, because at that boundary the oldest
+        // retained entry's baseline already accounts for every older entry and no
+        // quantity is dropped.
+        if (
+          !seekingFirstResult &&
+          resultsCount >= minResults &&
+          previousRequests.length > 0 &&
+          entry.totalKnownBurnsCount.isLessThan(previousRequests[0].totalKnownBurnsCount)
+        ) {
+          break;
+        }
 
         seekingFirstResult = false;
 
@@ -175,20 +231,39 @@ export async function fetchKnownBurnCount(
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
+  // Invariant: counters written for one token class in a single transaction share the oldest
+  // created time in this window and all record the same baseline (see burnTokens, which computes
+  // the baseline once per class per transaction). Use that shared baseline once and add each
+  // counter's quantity once below. If counters that share the oldest created time record different
+  // baselines the stored data is inconsistent, so fail naming the class rather than taking
+  // whichever counter happens to sort first by key.
+  const oldestCreated: number | undefined =
+    previousRequests.length > 0 ? previousRequests[0].created : undefined;
+
+  const tiedCounters = previousRequests.filter((entry) => entry.created === oldestCreated);
+
   let startingKnownBurnsCount: BigNumber = new BigNumber("0");
-  let updatedKnownBurnsCount: BigNumber = new BigNumber("0");
 
-  let firstResult = true;
+  if (tiedCounters.length > 0) {
+    const baseline = tiedCounters[0].totalKnownBurnsCount;
 
-  for (const entry of previousRequests) {
-    if (firstResult && entry.totalKnownBurnsCount.isGreaterThan(startingKnownBurnsCount)) {
-      // establish base line for first result
-      startingKnownBurnsCount = entry.totalKnownBurnsCount;
-      updatedKnownBurnsCount = new BigNumber(entry.totalKnownBurnsCount);
+    const differingBaseline = tiedCounters.some((entry) => !entry.totalKnownBurnsCount.isEqualTo(baseline));
+
+    if (differingBaseline) {
+      const tokenClassKey = [token.collection, token.category, token.type, token.additionalKey].join("|");
+
+      throw new ConflictError(
+        `Burn counters sharing the oldest created time recorded different baselines ` +
+          `for token class ${tokenClassKey}.`
+      );
     }
 
-    firstResult = false;
+    startingKnownBurnsCount = baseline;
+  }
 
+  let updatedKnownBurnsCount: BigNumber = new BigNumber(startingKnownBurnsCount);
+
+  for (const entry of previousRequests) {
     updatedKnownBurnsCount = updatedKnownBurnsCount.plus(entry.quantity);
   }
 

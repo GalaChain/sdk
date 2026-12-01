@@ -38,7 +38,7 @@ import { inspect } from "util";
 import { UniqueTransactionService } from "../services";
 import { GalaChainContext } from "../types";
 import { GalaContract } from "./GalaContract";
-import { updateApi } from "./GalaContractApi";
+import { DECORATED_TRANSACTION_METHOD, updateApi } from "./GalaContractApi";
 import { authenticate } from "./authenticate";
 import { authorize } from "./authorize";
 
@@ -89,6 +89,15 @@ export interface CommonTransactionOptions<In extends ChainCallDTO, Out> {
   allowedRoles?: string[];
   allowedOriginChaincodes?: string[];
   quorum?: number;
+  /**
+   * Optional alias for this method's REST API route name. `methodName` in the contract
+   * method API is always the canonical name (the decorated method's name); this alias,
+   * when set, is also usable to select the method in a BatchSubmit/BatchEvaluate
+   * operation's `method` field and in DryRun's `method` field. GetContractAPI reports
+   * both the canonical method name and, when set, this alias. A signed call must always
+   * use the canonical method name as its `dtoOperation`; a `dtoOperation` built from this
+   * alias is rejected.
+   */
   apiMethodName?: string;
   sequence?: MethodAPI[];
   before?: GalaTransactionBeforeFn<In>;
@@ -231,8 +240,14 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 // Authenticate the user
                 if (ctx.isDryRun) {
                   // Do not authenticate in dry run mode
-                } else if (options?.verifySignature || dto?.getAllSignatures().length) {
-                  // Authenticate if this is explicitly enabled or if there are any signatures in the DTO
+                } else if (
+                  options?.verifySignature ||
+                  dto?.getAllSignatures().length ||
+                  (options.allowedOriginChaincodes?.length && dto?.signerAddress?.startsWith("service|"))
+                ) {
+                  // Authenticate if this is explicitly enabled, if there are any signatures in
+                  // the DTO, or if origin-chaincode authorization is configured and the DTO
+                  // presents a service identity to resolve from the signed proposal.
                   ctx.callingUserData = await authenticate(ctx, dto, options.quorum);
                 } else {
                   // it means a request where authorization is not required. If there is org-based authorization,
@@ -278,10 +293,34 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 async () => method?.apply(this, argArray)
               );
 
+              // Only an actual response envelope passes through unchanged. A plain
+              // business payload (including null, or one that happens to carry a
+              // Status field) is wrapped as success data, so its fields cannot
+              // control commit routing.
               const normalizedResult =
-                typeof result === "object" && "Status" in result && typeof result.Status === "number"
-                  ? result
-                  : GalaChainResponse.Success(result);
+                result instanceof GalaChainResponse ? result : GalaChainResponse.Success(result);
+
+              // Finalization only handles success and error envelopes. Reject any
+              // other status here so it fails with a clear error instead of reaching
+              // finalization with neither business writes nor a controlled rejection.
+              if (
+                !GalaChainResponse.isSuccess(normalizedResult) &&
+                !GalaChainResponse.isError(normalizedResult)
+              ) {
+                throw new RuntimeError(
+                  `Handler returned a response with an unsupported status: ${normalizedResult.Status}`
+                );
+              }
+
+              // A handler may return an error response instead of throwing. If it already
+              // invoked external chaincode, discarding the local write cache cannot undo the
+              // external state change, so the whole transaction must fail. Rethrow so the
+              // catch below applies the same abort rule used for thrown failures.
+              if (GalaChainResponse.isError(normalizedResult) && ctx.stub.externalChaincodeWasInvoked) {
+                throw new RuntimeError(
+                  normalizedResult.Message ?? "Transaction failed after an external chaincode call"
+                );
+              }
 
               if (options?.after !== undefined) {
                 await ctx.otel.send(
@@ -300,9 +339,9 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
 
           if (ctx.logger) {
             chainError.logWarn(ctx.logger);
-            ctx.logger.logTimeline("Failed Transaction", loggingContext, [dtoPlain], err);
-            ctx.logger.debug(err.message);
-            ctx.logger.debug(err.stack);
+            ctx.logger.logTimeline("Failed Transaction", loggingContext, [dtoPlain], chainError);
+            ctx.logger.debug(chainError.message);
+            ctx.logger.debug(chainError.stack ?? "");
           }
 
           // if external chaincode call succeeded, but the remaining part of the
@@ -322,6 +361,13 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
         }
       });
     };
+
+    // Mark the installed wrapper so dispatch can tell it apart from an
+    // undecorated override that a subclass might bind under the same name.
+    Object.defineProperty(descriptor.value, DECORATED_TRANSACTION_METHOD, {
+      value: true,
+      enumerable: false
+    });
 
     // Update API of contract object
     const isWrite = options.type === GalaTransactionType.SUBMIT;

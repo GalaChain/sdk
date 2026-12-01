@@ -19,13 +19,19 @@ import {
   TokenInstance,
   UserAlias,
   ValidationFailedError,
-  createValidChainObject
+  createValidChainObject,
+  normalizeTokenClassAuthorities
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
 import { objectExists, putChainObject } from "../utils";
-import { NftDecimalError } from "./TokenError";
+import {
+  FractionalNftBoundError,
+  InvalidDecimalError,
+  NftDecimalError,
+  NonFungibleQuantityLimitError
+} from "./TokenError";
 import { TokenAlreadyExistsError } from "./TokenError";
 
 export interface CreateTokenClassParams {
@@ -57,9 +63,33 @@ export async function createTokenClass(
     throw new NftDecimalError(params.decimals);
   }
 
+  // A quantity limit applies only to fungible subtractions; reject it for NFT classes.
+  if (params.isNonFungible && params.quantityLimit !== undefined) {
+    throw new NonFungibleQuantityLimitError();
+  }
+
+  // NFT supply and capacity bounds count whole tokens; zero and Infinity stay unlimited.
+  if (params.isNonFungible) {
+    for (const [field, quantity] of [
+      ["maxSupply", params.maxSupply],
+      ["maxCapacity", params.maxCapacity]
+    ] as const) {
+      if (quantity.isFinite() && !quantity.isInteger()) {
+        throw new FractionalNftBoundError(field, quantity);
+      }
+    }
+  }
+
+  for (const quantity of [params.totalMintAllowance, params.totalSupply, params.totalBurned]) {
+    const decimalPlaces = quantity.decimalPlaces() ?? 0;
+    if (decimalPlaces > params.decimals) {
+      throw new InvalidDecimalError(quantity, params.decimals);
+    }
+  }
+
   // String keys of a token class allow "$" only as the first character of a key field.
   for (const field of ["collection", "category", "type", "additionalKey"] as const) {
-    if ((params.tokenClass[field] ?? "").indexOf(ChainObject.ID_SPLIT_CHAR) > 0) {
+    if (ChainObject.hasSplitCharAfterFirst(params.tokenClass[field] ?? "")) {
       throw new ValidationFailedError(
         `Token class ${field} may contain ${ChainObject.ID_SPLIT_CHAR} only as its first character`
       );
@@ -86,9 +116,24 @@ export async function createTokenClass(
     totalMintAllowance: params.totalMintAllowance,
     totalSupply: params.totalSupply,
     totalBurned: params.totalBurned,
-    authorities: params.authorities,
+    authorities: normalizeTokenClassAuthorities(params.authorities),
     ...(params.quantityLimit !== undefined ? { quantityLimit: params.quantityLimit } : {})
   });
+
+  // maxSupply of 0 means unlimited, so only enforce the cap when it's a positive, finite value
+  if (newToken.maxSupply.isGreaterThan(0) && newToken.totalSupply.isGreaterThan(newToken.maxSupply)) {
+    throw new ValidationFailedError(
+      `Token class totalSupply (${newToken.totalSupply.toFixed()}) cannot exceed maxSupply ` +
+        `(${newToken.maxSupply.toFixed()})`
+    );
+  }
+
+  if (newToken.totalBurned.isGreaterThan(newToken.totalSupply)) {
+    throw new ValidationFailedError(
+      `Token class totalBurned (${newToken.totalBurned.toFixed()}) cannot exceed totalSupply ` +
+        `(${newToken.totalSupply.toFixed()})`
+    );
+  }
 
   // Token ID cannot be duplicated
   // Make sure the ID is not duplicated across networks by only querying for ID

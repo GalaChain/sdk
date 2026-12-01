@@ -14,7 +14,19 @@
  */
 import { BigNumber } from "bignumber.js";
 import { Exclude, Type, plainToInstance } from "class-transformer";
-import { ArrayMinSize, IsNotEmpty, IsNumber, IsString, Max, Min, ValidateNested } from "class-validator";
+import {
+  ArrayMinSize,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+  ValidationArguments,
+  ValidationOptions,
+  registerDecorator
+} from "class-validator";
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ChainKey } from "../utils";
@@ -47,6 +59,54 @@ export class FeeCodeTransferPercentage extends ChainObject {
   transferPercentage: number;
 }
 
+// Sums of binary fractions such as ten shares of 0.1 are not exactly 1.
+const PERCENTAGE_TOLERANCE = 1e-8;
+
+function sumsToOne(burnPercentage: number, transferPercentages: FeeCodeTransferPercentage[]): boolean {
+  const total = transferPercentages.reduce(
+    (sum, t) => sum + Number(t?.transferPercentage),
+    Number(burnPercentage)
+  );
+  return Math.abs(total - 1) <= PERCENTAGE_TOLERANCE;
+}
+
+// Validates burnPercentage and transferPercentages together as part of ordinary class-validator
+// validation, so the aggregate-percentage rule holds for any caller that validates the object
+// generically instead of separately calling validatePercentages(). Registered on the scalar
+// burnPercentage field so it does not add a type reference to the generated transferPercentages
+// array schema.
+function PercentagesAddUpToOne(transferPercentagesProperty: string, validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string): void {
+    registerDecorator({
+      name: "percentagesAddUpToOne",
+      target: object.constructor,
+      propertyName,
+      constraints: [transferPercentagesProperty],
+      options: validationOptions,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          const [relatedPropertyName] = args.constraints;
+          const transferPercentages = (args.object as Record<string, unknown>)[relatedPropertyName];
+          if (!Array.isArray(transferPercentages)) {
+            return true;
+          }
+          return sumsToOne(Number(value), transferPercentages as FeeCodeTransferPercentage[]);
+        },
+        defaultMessage(args: ValidationArguments) {
+          const [relatedPropertyName] = args.constraints;
+          const transferPercentages = ((args.object as Record<string, unknown>)[relatedPropertyName] ??
+            []) as FeeCodeTransferPercentage[];
+          const transferPercentagesStr = transferPercentages.map((t) => t?.transferPercentage).join(",");
+          return (
+            `${args.property} and ${relatedPropertyName} must add up to exactly 1.0. ` +
+            `Received ${args.property} ${args.value} and ${relatedPropertyName} ${transferPercentagesStr}`
+          );
+        }
+      }
+    });
+  };
+}
+
 export class FeeCodeTransferQuantity extends ChainObject {
   @IsNotEmpty()
   transferToUser: UserAlias;
@@ -72,12 +132,23 @@ export class FeeCodeSplitFormula extends ChainObject {
   @IsNumber()
   @Min(0)
   @Max(1)
+  @PercentagesAddUpToOne("transferPercentages")
   public burnPercentage: number;
 
   @ArrayMinSize(0)
   @ValidateNested({ each: true })
   @Type(() => FeeCodeTransferPercentage)
   public transferPercentages: FeeCodeTransferPercentage[];
+
+  @JSONSchema({
+    description:
+      "Present only in the response to DefineFeeSplitFormula when no FeeCodeDefinition exists yet " +
+      "for feeCode. This formula will only apply when a fee is charged with exactly this feeCode; " +
+      "a fee without a matching formula burns in full. Not persisted on chain."
+  })
+  @IsOptional()
+  @IsString()
+  public warning?: string;
 
   @Exclude()
   public calculateAmounts(
@@ -88,51 +159,91 @@ export class FeeCodeSplitFormula extends ChainObject {
     const transferPercentages: FeeCodeTransferPercentage[] = this.transferPercentages;
     const transferQuantities: FeeCodeTransferQuantity[] = [];
 
-    let remainingFeeQuantity = totalFeeQuantity.decimalPlaces(tokenDecimals);
-
-    for (let i = 0; i < transferPercentages.length; i++) {
-      let amount: BigNumber;
-      if (burnPercentage === 0 && i + 1 === transferPercentages.length) {
-        // last one, assign remainder, avoid roundings errors from multiplication
-        amount = remainingFeeQuantity;
-      } else {
-        amount = totalFeeQuantity
-          .times(transferPercentages[i].transferPercentage)
-          .decimalPlaces(tokenDecimals);
-
-        if (amount.isGreaterThan(remainingFeeQuantity)) {
-          amount = remainingFeeQuantity;
-        }
-      }
-
-      remainingFeeQuantity = remainingFeeQuantity.minus(amount);
-
-      const transferQuantity = plainToInstance(FeeCodeTransferQuantity, {
-        transferToUser: transferPercentages[i].transferToUser,
-        transferPercentage: transferPercentages[i].transferPercentage,
-        transferQuantity: amount
-      });
-
-      transferQuantities.push(transferQuantity);
+    // Reject a fee that carries more decimal places than the payment token supports.
+    // Silently rounding it here would make the distributed amounts sum to less than the
+    // assessed quantity recorded by the caller.
+    const feeDecimalPlaces = totalFeeQuantity.decimalPlaces() ?? 0;
+    if (feeDecimalPlaces > tokenDecimals) {
+      throw new ValidationFailedError(
+        `FeeCodeSplitFormula cannot split a fee quantity with more decimal places than the ` +
+          `payment token supports. Received ${totalFeeQuantity.toFixed()} with ` +
+          `${feeDecimalPlaces} decimal places for a token with ${tokenDecimals} decimals.`
+      );
     }
 
-    const burnQuantity = remainingFeeQuantity;
+    // Largest-remainder apportionment: give burn and every recipient their floored share of
+    // the total token units first, then hand out the leftover units one at a time to the
+    // shares with the largest fractional remainder. This keeps the split proportional to the
+    // configured percentages regardless of recipient order, instead of letting whichever share
+    // is processed first keep its rounding gain at the expense of whichever is processed last.
+    const smallestUnit = new BigNumber(10).pow(-tokenDecimals);
+    const totalUnits = totalFeeQuantity.decimalPlaces(tokenDecimals).dividedBy(smallestUnit);
+
+    // The declared percentages are only required to sum to 1 within PERCENTAGE_TOLERANCE, so
+    // scale them to an exact unit sum here. Without this, a declared total that is merely close
+    // to 1 would carry its residual drift into every recipient's share instead of just absorbing
+    // it as floating-point noise. The scaling is done in BigNumber so percentages that already
+    // sum to exactly 1 stay exact (their binary-float sum would otherwise inflate every share
+    // above the fee).
+    const declaredPercentages = [burnPercentage, ...transferPercentages.map((t) => t.transferPercentage)];
+    const totalDeclaredPercentage = declaredPercentages.reduce(
+      (sum, percentage) => sum.plus(percentage),
+      new BigNumber(0)
+    );
+
+    const shares = declaredPercentages.map((percentage) => {
+      const exactUnits = totalUnits.times(percentage).dividedBy(totalDeclaredPercentage);
+      const flooredUnits = exactUnits.decimalPlaces(0, BigNumber.ROUND_DOWN);
+      return { units: flooredUnits, remainder: exactUnits.minus(flooredUnits) };
+    });
+
+    let leftoverUnits = totalUnits.minus(
+      shares.reduce((sum, share) => sum.plus(share.units), new BigNumber(0))
+    );
+
+    const distributionOrder = shares
+      .map((_, index) => index)
+      .sort((a, b) => shares[b].remainder.comparedTo(shares[a].remainder) || a - b);
+
+    for (const index of distributionOrder) {
+      if (!leftoverUnits.isGreaterThan(0)) {
+        break;
+      }
+      shares[index].units = shares[index].units.plus(1);
+      leftoverUnits = leftoverUnits.minus(1);
+    }
+
+    const [burnShare, ...transferShares] = shares;
+
+    for (let i = 0; i < transferPercentages.length; i++) {
+      const transferQuantity = transferShares[i].units.times(smallestUnit);
+
+      // A zero or rounded-to-zero share has no funds to move. Omitting it keeps every
+      // dispatched record positive, matching FeeCodeTransferQuantity's invariant, and avoids
+      // triggering a no-op transfer against the recipient.
+      if (transferQuantity.isZero()) {
+        continue;
+      }
+
+      transferQuantities.push(
+        plainToInstance(FeeCodeTransferQuantity, {
+          transferToUser: transferPercentages[i].transferToUser,
+          transferPercentage: transferPercentages[i].transferPercentage,
+          transferQuantity
+        })
+      );
+    }
+
+    const burnQuantity = burnShare.units.times(smallestUnit);
 
     return [burnQuantity, transferQuantities];
   }
 
   @Exclude()
   public async validatePercentages(): Promise<FeeCodeSplitFormula> {
-    let percentageTotal = this.burnPercentage;
-    const transferPercentages: number[] = [];
-    for (const t of this.transferPercentages) {
-      percentageTotal = percentageTotal + t.transferPercentage;
-      transferPercentages.push(t.transferPercentage);
-    }
-
-    // Sums of binary fractions such as ten shares of 0.1 are not exactly 1.
-    const percentageTolerance = 1e-8;
-    if (Math.abs(percentageTotal - 1) > percentageTolerance) {
+    if (!sumsToOne(this.burnPercentage, this.transferPercentages)) {
+      const transferPercentages = this.transferPercentages.map((t) => t.transferPercentage);
+      const percentageTotal = transferPercentages.reduce((sum, p) => sum + p, this.burnPercentage);
       throw new ValidationFailedError(
         `FeeCodeSplitFormula's burnPercentage and transferPercentages must add up to exactly 1.0. ` +
           `Calculated ${percentageTotal} from burnPercentage ${this.burnPercentage} and ` +

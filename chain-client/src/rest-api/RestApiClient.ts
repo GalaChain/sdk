@@ -30,7 +30,8 @@ import {
   RestApiAdminCredentials,
   SetContractApiParams,
   globalRestApiConfig,
-  requireSecureRestApiUrl
+  requireSecureRestApiUrl,
+  validateContractApi
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
@@ -40,9 +41,10 @@ async function getPath(
   restApiUrl: string,
   cfg: ContractConfig,
   method: string,
-  isWrite: boolean
+  isWrite: boolean,
+  scope: string
 ): Promise<string> {
-  const { api, contractPath } = globalRestApiConfig.getContractApi(restApiUrl, cfg);
+  const { api, contractPath } = globalRestApiConfig.getContractApi(restApiUrl, cfg, scope);
 
   const methodApi = api.methods.find((m) => m.methodName === method);
 
@@ -68,11 +70,15 @@ export class RestApiClient extends ChainClient {
     builder: Promise<ChainClientBuilder>,
     restApiUrl: string,
     contractConfig: ContractConfig,
-    orgMsp: string
+    orgMsp: string,
+    private readonly scope = ""
   ) {
     super(builder, "default-user", contractConfig, orgMsp);
     requireSecureRestApiUrl(restApiUrl);
     this.restApiUrl = builder.then(() => restApiUrl);
+    // Observe the derived promise so a failed builder is not reported as an
+    // unhandled rejection; callers awaiting it still receive the error.
+    void this.restApiUrl.catch(() => undefined);
   }
 
   public async isReady(): Promise<true> {
@@ -91,7 +97,7 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true);
+    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true, this.scope);
 
     return this.post(path, dtoOrResp, resp, options);
   }
@@ -102,7 +108,7 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false);
+    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false, this.scope);
 
     return this.post(path, dtoOrResp, resp, options);
   }
@@ -116,9 +122,15 @@ export class RestApiClient extends ChainClient {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = JSON.parse(dto ? serialize(dto) : "{}");
 
-    const response = await axios
-      .post<Record<string, unknown>>(path, serialized, withRequestTimeout(undefined, options))
-      .catch((e) => catchAxiosError(e));
+    const { config, release } = withRequestTimeout(undefined, options);
+    let response;
+    try {
+      response = await axios
+        .post<Record<string, unknown>>(path, serialized, config)
+        .catch((e) => catchAxiosError(e));
+    } finally {
+      release();
+    }
 
     return GalaChainResponse.deserialize<T>(responseType, response.data ?? {});
   }
@@ -136,7 +148,13 @@ export class RestApiClient extends ChainClient {
       for (const contract of channel.contracts) {
         const contractPath = `${channel.pathFragment}/${contract.pathFragment}`;
         const getApiPath = `${restApiUrl}/${contractPath}/GetContractAPI`;
-        const apiResponse = await axios.post(getApiPath, undefined, withRequestTimeout(undefined, options));
+        const { config, release } = withRequestTimeout(undefined, options);
+        let apiResponse;
+        try {
+          apiResponse = await axios.post(getApiPath, undefined, config);
+        } finally {
+          release();
+        }
 
         if (!GalaChainResponse.isSuccess<ContractAPI>(apiResponse.data)) {
           throw new Error(
@@ -149,7 +167,7 @@ export class RestApiClient extends ChainClient {
           chaincodeName: contract.chaincodeName,
           contractName: contract.contractName,
           contractPath: contractPath,
-          api: apiResponse.data.Data
+          api: validateContractApi(apiResponse.data.Data, contractPath)
         });
       }
     }

@@ -99,7 +99,20 @@ const dto = await createValidDTO(MyDtoClass, {
 
 Providing explicit operation ID in `dtoOperation` field in DTO is a way to improve security. It prevents from using the DTO as a parameter for a different operation that is was supposed (either by accident or man-in-the middle attack).
 
-The `dtoOperation` name must contain channel, chaincode, and the exact method name as is used by calling the chain (like: `asset-channel_basic-asset_GalaChainToken:TransferToken` or `asset-channel_basic-asset_PublicKeyContract:GetPublicProfile`). It is optional for single signature calls, but required for multisig.
+The `dtoOperation` name must contain channel, chaincode, and the exact method name as is used by calling the chain (like: `asset-channel_basic-asset_GalaChainToken:TransferToken` or `asset-channel_basic-asset_PublicKeyContract:GetPublicProfile`). It is required on every signed call, not just multisig: the chain rejects a signed DTO with no `dtoOperation`.
+
+The `@gala-chain/connect` signing clients (`SigningClient`, `BrowserConnectClient`) derive `dtoOperation` for you from the `channel`, `chaincode`, and `contract` configured on the client, so you usually don't need to set it yourself. A `dtoOperation` already present on the payload is kept as-is. When neither the client configuration nor the payload can supply all three parts, the client refuses to sign locally instead of asking the wallet to approve an incomplete request; configure the client's `channel`/`chaincode`/`contract`, or set `dtoOperation` on the payload, to resolve it.
+
+### Signing domain
+
+Every signature names the signing domain of the deployment it is meant for: an EIP-712 signature in `domain.name`, any other signature in the `domainName` field.
+The chaincode reads the expected domain from the `GC_NETWORK` environment variable:
+- `GC_NETWORK=MNT`: `GalaChain` (a non-EIP-712 DTO may also leave `domainName` out)
+- `GC_NETWORK=STG`: `GalaChainStage`
+- `GC_NETWORK=DEV` or unset: `GalaChainDev`
+
+Any other value is rejected.
+`GC_NETWORK=MNT` selects the GalaChain mainnet signing domain and is meant only for GalaChain mainnet. Any other production deployment must not set it to `MNT`, because signatures made for one deployment are accepted by every deployment with the same signing domain.
 
 ### Signing the transaction payload
 
@@ -361,6 +374,8 @@ The authentication mode is controlled by the `USE_RBAC` environment variable:
 
 See the [Registrar Organizations and REGISTRAR Role](#registrar-organizations-and-registrar-role) section for more details.
 
+**Note**: Set `GC_NETWORK`, `USE_RBAC`, `CURATOR_ORG_MSP` and `REGISTRAR_ORG_MSPS` to identical values on every endorsing peer. Each peer reads them from its own environment, so peers with different values can authorize the same transaction differently.
+
 ### Default admin user
 
 When the chaincode is deployed, it contains a default admin end user.
@@ -486,6 +501,14 @@ If you want to call external chaincode and authorize your call as a chaincode:
 2. Do not sign the DTO.
 
 Remember to allow the chaincode in `allowedOriginChaincodes` transaction property in the target chaincode.
+
+### Chaincode calls are limited to one level
+
+Only the chaincode that received the client's signed request may call out to another chaincode with `invokeChaincode`.
+A chaincode reached through `invokeChaincode` gets a `NestedInvokeChaincodeError` if it tries to call out itself.
+Because of this, the `trusted-chaincode -> other-chaincode -> current-chaincode` chain described above can no longer be produced through `invokeChaincode`: `other-chaincode` would have to be the chaincode the client invoked directly, not a chaincode reached by another call. The `allowedOriginChaincodes` check still resolves to the chaincode from the signed proposal regardless of call depth; it is the ability to reach that depth through `invokeChaincode` that is limited to one level.
+
+A called chaincode also cannot be forwarded the client's own request unchanged: sending another chaincode the same arguments as the client's signed proposal is refused with `ForwardedInvokeChaincodeError`. Build a request for the called method instead of forwarding the original arguments.
 
 ## Optional User Registration
 

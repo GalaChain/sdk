@@ -15,7 +15,9 @@
 import BigNumber from "bignumber.js";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -32,6 +34,7 @@ import { JSONSchema } from "class-validator-jsonschema";
 import {
   ArrayUniqueObjects,
   BigNumberIsInteger,
+  BigNumberIsIntegerOrInfinity,
   BigNumberIsNotNegative,
   BigNumberIsPositive,
   BigNumberProperty,
@@ -61,35 +64,35 @@ export class FetchAllowancesDto extends ChainCallDTO {
   @JSONSchema({
     description: "Token collection. Optional, but required if category is provided."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, but required if type is provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, but required if additionalKey is provided."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
   @JSONSchema({
     description: "Token additionalKey. Optional, but required if instance is provided."
   })
-  @ValidateIf((o) => !!o.instance)
+  @ValidateIf((o) => o.additionalKey !== undefined || o.instance !== undefined)
   @IsNotEmpty()
   additionalKey?: string;
 
   @JSONSchema({
     description: "Token instance. Optional, but required if allowanceType is provided"
   })
-  @ValidateIf((o) => o.allowanceType !== undefined)
+  @ValidateIf((o) => o.instance !== undefined || o.allowanceType !== undefined)
   @IsNotEmpty()
   instance?: string;
 
@@ -142,35 +145,35 @@ export class FetchAllowancesLegacyDto extends ChainCallDTO {
   @JSONSchema({
     description: "Token collection. Optional, but required if category is provided."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, but required if type is provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, but required if additionalKey is provided."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
   @JSONSchema({
     description: "Token additionalKey. Optional, but required if instance is provided."
   })
-  @ValidateIf((o) => !!o.instance)
+  @ValidateIf((o) => o.additionalKey !== undefined || o.instance !== undefined)
   @IsNotEmpty()
   additionalKey?: string;
 
   @JSONSchema({
     description: "Token instance. Optional, but required if allowanceType is provided"
   })
-  @ValidateIf((o) => o.allowanceType !== undefined)
+  @ValidateIf((o) => o.instance !== undefined || o.allowanceType !== undefined)
   @IsNotEmpty()
   instance?: string;
 
@@ -225,35 +228,35 @@ export class DeleteAllowancesDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Token collection. Optional, but required if category is provided."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, but required if type is provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, but required if additionalKey is provided."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
   @JSONSchema({
     description: "Token additionalKey. Optional, but required if instance is provided."
   })
-  @ValidateIf((o) => !!o.instance)
+  @ValidateIf((o) => o.additionalKey !== undefined || o.instance !== undefined)
   @IsNotEmpty()
   additionalKey?: string;
 
   @JSONSchema({
     description: "Token instance. Optional, but required if allowanceType is provided"
   })
-  @ValidateIf((o) => o.allowanceType !== undefined)
+  @ValidateIf((o) => o.instance !== undefined || o.allowanceType !== undefined)
   @IsNotEmpty()
   instance?: string;
 
@@ -263,7 +266,9 @@ export class DeleteAllowancesDto extends SubmitCallDTO {
 
   @JSONSchema({
     description:
-      "Unix epoch timestamp in milliseconds (ms) of allowance creation, for partial queries. Optional."
+      "Unix epoch timestamp in milliseconds (ms) of allowance creation, for partial queries. Optional. " +
+      "Providing this together with grantedBy, allowanceType, instance, additionalKey, type, category " +
+      "and collection limits the lookup to the exact matching allowance instead of scanning its broader history."
   })
   @IsPositive()
   @IsInt()
@@ -277,6 +282,12 @@ export class DeleteAllowancesDto extends SubmitCallDTO {
 export class GrantAllowanceDto extends SubmitCallDTO {
   static DEFAULT_EXPIRES = 0;
 
+  // Caps the recipient list on a complete-key grant. A partial-key grant expands this
+  // list over every matching balance and NFT instance, so chaincode/src/allowances/grantAllowance.ts
+  // also checks GrantAllowanceDto.MAX_AGGREGATE_EXPANSION against that larger product.
+  static MAX_ARR_SIZE = 1000;
+  static MAX_AGGREGATE_EXPANSION = 10_000;
+
   @JSONSchema({
     description:
       "Token instance of token which the allowance concerns. " +
@@ -289,11 +300,15 @@ export class GrantAllowanceDto extends SubmitCallDTO {
   tokenInstance: TokenInstanceQueryKey;
 
   @JSONSchema({
-    description: "List of objects with user and token quantities. " + "The user fields must be unique"
+    description:
+      "List of objects with user and token quantities. " +
+      "The user fields must be unique. " +
+      `Max size: ${GrantAllowanceDto.MAX_ARR_SIZE}.`
   })
   @ValidateNested({ each: true })
   @Type(() => GrantAllowanceQuantity)
   @ArrayNotEmpty()
+  @ArrayMaxSize(GrantAllowanceDto.MAX_ARR_SIZE)
   @ArrayUniqueObjects("user")
   quantities: Array<GrantAllowanceQuantity>;
 
@@ -305,6 +320,7 @@ export class GrantAllowanceDto extends SubmitCallDTO {
     description: "How many times each allowance can be used."
   })
   @BigNumberIsPositive()
+  @BigNumberIsIntegerOrInfinity()
   @BigNumberProperty({ allowInfinity: true })
   uses: BigNumber;
 
@@ -351,21 +367,21 @@ export class FullAllowanceCheckDto extends ChainCallDTO {
   @JSONSchema({
     description: "Token collection. Optional."
   })
-  @ValidateIf((o) => !!o.category)
+  @ValidateIf((o) => o.collection !== undefined || o.category !== undefined)
   @IsNotEmpty()
   collection?: string;
 
   @JSONSchema({
     description: "Token category. Optional, and ignored if collection is not provided."
   })
-  @ValidateIf((o) => !!o.type)
+  @ValidateIf((o) => o.category !== undefined || o.type !== undefined)
   @IsNotEmpty()
   category?: string;
 
   @JSONSchema({
     description: "Token type. Optional, and ignored if category is not provded."
   })
-  @ValidateIf((o) => !!o.additionalKey)
+  @ValidateIf((o) => o.type !== undefined || o.additionalKey !== undefined)
   @IsNotEmpty()
   type?: string;
 
@@ -376,7 +392,7 @@ export class FullAllowanceCheckDto extends ChainCallDTO {
   additionalKey?: string;
 
   @JSONSchema({
-    description: "AllowanceType to check. Default: Use (0)"
+    description: "AllowanceType to check. Default: Transfer (3)"
   })
   @IsOptional()
   @IsNotEmpty()
@@ -387,6 +403,8 @@ export class FullAllowanceCheckDto extends ChainCallDTO {
   description: "Response Data Transfer Object for FullLockAllowance request."
 })
 export class FullAllowanceCheckResDto extends ChainCallDTO {
+  public static readonly MAX_INSTANCES_CHECKED = 1_000;
+
   @JSONSchema({
     description: "True if all resulting token(s) have active/un-expired allowances available."
   })
@@ -400,6 +418,36 @@ export class FullAllowanceCheckResDto extends ChainCallDTO {
   @Type(() => TokenInstanceKey)
   @ArrayNotEmpty()
   missing?: Array<TokenInstanceKey>;
+}
+
+function refreshAllowanceIdentity(entry: RefreshAllowanceDto): string {
+  const allowanceKey = entry?.allowanceKey;
+  if (!allowanceKey) {
+    return "";
+  }
+
+  const instance = BigNumber.isBigNumber(allowanceKey.instance)
+    ? allowanceKey.instance.toString()
+    : `${allowanceKey.instance ?? ""}`;
+
+  const parts = [
+    allowanceKey.grantedTo,
+    allowanceKey.collection,
+    allowanceKey.category,
+    allowanceKey.type,
+    allowanceKey.additionalKey,
+    instance,
+    allowanceKey.allowanceType,
+    allowanceKey.grantedBy,
+    allowanceKey.created
+  ];
+
+  return parts
+    .map((part) => {
+      const value = `${part ?? ""}`;
+      return `${value.length}:${value}`;
+    })
+    .join("|");
 }
 
 @JSONSchema({
@@ -432,8 +480,15 @@ export class RefreshAllowanceDto extends ChainCallDTO {
     "If quantity needs updating, grant a new allowance instead."
 })
 export class RefreshAllowancesDto extends SubmitCallDTO {
+  static MAX_ARR_SIZE = 1000;
+
+  @JSONSchema({
+    description: `List of allowances to refresh. Max size: ${RefreshAllowancesDto.MAX_ARR_SIZE}.`
+  })
   @ValidateNested({ each: true })
   @Type(() => RefreshAllowanceDto)
   @ArrayNotEmpty()
+  @ArrayMaxSize(RefreshAllowancesDto.MAX_ARR_SIZE)
+  @ArrayUnique(refreshAllowanceIdentity)
   allowances: Array<RefreshAllowanceDto>;
 }

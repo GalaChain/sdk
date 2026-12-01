@@ -13,15 +13,19 @@
  * limitations under the License.
  */
 import {
+  ChainError,
   ChainObject,
+  ErrorCode,
   FeeThresholdUses,
   FeeThresholdUsesKeyValueResult,
   FetchFeeThresholdUsesResDto,
+  FetchFeeThresholdUsesWithPaginationDto,
   FetchFeeThresholdUsesWithPaginationResponse
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
 
@@ -45,20 +49,30 @@ export async function fetchFeeThresholdUses(
   ctx: GalaChainContext,
   data: FetchFeeThresholdUsesParams
 ): Promise<FetchFeeThresholdUsesResDto> {
+  const user = await resolveUserAlias(ctx, data.user);
+
   const useThresholdChainKey = ChainObject.getCompositeKeyFromParts(FeeThresholdUses.INDEX_KEY, [
     data.feeCode,
-    data.user
+    user
   ]);
 
-  const existingUseThreshold = await getObjectByKey(ctx, FeeThresholdUses, useThresholdChainKey).catch(
-    () => undefined
-  );
+  // Only a missing record is a legitimate absence of usage. A read or parse failure is not
+  // proof of absence, so propagate it instead of reporting a fresh zero record.
+  const existingUseThreshold: FeeThresholdUses | ChainError = await getObjectByKey(
+    ctx,
+    FeeThresholdUses,
+    useThresholdChainKey
+  ).catch((e) => ChainError.from(e));
+
+  if (existingUseThreshold instanceof ChainError && existingUseThreshold.code !== ErrorCode.NOT_FOUND) {
+    throw existingUseThreshold;
+  }
 
   const userFeeThresholdUses =
-    existingUseThreshold ??
+    (existingUseThreshold instanceof FeeThresholdUses ? existingUseThreshold : undefined) ??
     plainToInstance(FeeThresholdUses, {
       feeCode: data.feeCode,
-      user: data.user,
+      user,
       cumulativeUses: new BigNumber("0"),
       cumulativeFeeQuantity: new BigNumber("0")
     });
@@ -90,7 +104,7 @@ export async function fetchFeeThresholdUsesWithPagination(
     queryParams,
     FeeThresholdUses,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeeThresholdUsesWithPaginationResponse();

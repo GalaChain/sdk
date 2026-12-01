@@ -14,6 +14,7 @@
  */
 import {
   ChainCallDTO,
+  DEV_SIGNING_DOMAIN,
   GalaChainResponse,
   GetMyProfileDto,
   GetObjectDto,
@@ -103,6 +104,7 @@ export async function createRegisteredMultiSigUser(
 
 export function createSignedDto(unsigned: ChainCallDTO, privateKey: string) {
   const dto = instanceToInstance(unsigned);
+  dto.domainName ??= DEV_SIGNING_DOMAIN;
   const keyBuff = signatures.normalizePrivateKey(privateKey);
   dto.signature = signatures.getSignature(dto, keyBuff);
   expect(dto.signature).toHaveLength(130);
@@ -111,6 +113,7 @@ export function createSignedDto(unsigned: ChainCallDTO, privateKey: string) {
 
 export function createDerSignedDto(unsigned: ChainCallDTO, privateKey: string) {
   const dto = instanceToInstance(unsigned);
+  dto.domainName ??= DEV_SIGNING_DOMAIN;
   const keyBuff = signatures.normalizePrivateKey(privateKey);
   dto.signature = signatures.getDERSignature(dto, keyBuff);
   expect([138, 140, 142, 144]).toContain(dto.signature.length);

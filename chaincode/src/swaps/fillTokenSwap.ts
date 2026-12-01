@@ -78,6 +78,23 @@ async function swapToken(
 
   if (tokenInstance.isNonFungible) {
     if (!skipUnlockForFillSide) {
+      // only release the reservation created by this swap: the hold's current
+      // authority must still permit the offering user to release it
+      const applicableHold = fromPersonBalance.findLockedHold(
+        tokenInstance.instance,
+        swapRequestId,
+        ctx.txUnixTime
+      );
+      if (
+        applicableHold !== undefined &&
+        !fromPersonBalance.isNftHoldReleasableBy(applicableHold, fromPersonKey)
+      ) {
+        throw new SwapTokenFailedError(
+          `Reservation for token ${tokenInstanceKey.toStringKey()} cannot be released by the offering user. SwapRequestId ${swapRequestId}`,
+          { swapRequestId }
+        );
+      }
+
       fromPersonBalance.unlockInstance(tokenInstance.instance, swapRequestId, ctx.txUnixTime);
     }
 
@@ -338,14 +355,15 @@ export async function fillTokenSwap(
       }
     }
 
-    const newSwapFillId: string = newSwapFill.getCompositeKey();
-
     tokenSwap.usesSpent = tokenSwap.usesSpent.plus(uses);
 
+    // Fill records are kept as independently indexed TokenSwapFill objects
+    // (keyed by swapRequestId), so the request keeps only bounded metadata
+    // instead of embedding every historical fill key and rewriting an
+    // ever-growing list on each fill.
     if (!tokenSwap.fillIds) {
       tokenSwap.fillIds = [];
     }
-    tokenSwap.fillIds.push(newSwapFillId);
 
     // Put the new swap fill
     await putChainObject(ctx, newSwapFill);

@@ -15,6 +15,9 @@ import { assertArgument } from "../errors";
 import { Signature, SignatureLike } from "../signature";
 import { BytesLike, dataLength, getBytes, getBytesCopy, hexlify } from "../utils/data";
 
+// The order of the secp256k1 group; valid signature scalars are in [1, N - 1].
+const SECP256K1_N = BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+
 /**
  *  A **SigningKey** provides high-level access to the elliptic curve
  *  cryptography (ECC) operations and key management.
@@ -116,11 +119,22 @@ export class SigningKey {
   /**
    *  Returns the public key for the private key which produced the
    *  %%signature%% for the given %%digest%%.
+   *
+   *  The ``r`` and ``s`` scalars are required to lie in the valid range
+   *  ``[1, N - 1]`` for the secp256k1 group order ``N``. A recovered key
+   *  only proves the signature is well-formed; callers must still verify
+   *  it against the expected signer with the intended validity checks.
    */
   static recoverPublicKey(digest: BytesLike, signature: SignatureLike): string {
     assertArgument(dataLength(digest) === 32, "invalid digest length", "digest", digest);
 
     const sig = Signature.from(signature);
+
+    const r = BigInt(sig.r);
+    const s = BigInt(sig.s);
+    assertArgument(r > BigInt(0) && r < SECP256K1_N, "invalid signature r", "signature", signature);
+    assertArgument(s > BigInt(0) && s < SECP256K1_N, "invalid signature s", "signature", signature);
+
     const recoveryParam = sig.yParity === 1 ? 1 : 0;
 
     const ec = new EC("secp256k1");

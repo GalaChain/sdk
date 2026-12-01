@@ -20,6 +20,12 @@ set -eu
 target_configtx="./fablo-target/fabric-config/configtx.yaml"
 target_env="./fablo-target/fabric-docker/.env"
 fablo_config=./fablo-config.json
+configtx_policies="./configtx-policies.yml"
+
+if [ ! -f "$fablo_config" ]; then
+  echo "Missing $fablo_config next to this hook. Generate the network from a config file named fablo-config.json in this directory."
+  exit 1
+fi
 
 echo "Creating old configtx.yaml file backup"
 cp "$target_configtx" "$target_configtx.backup"
@@ -46,7 +52,6 @@ perl -i -pe 's/chaincodeInstall "cli.users1.local"/echo "Skipping..." # chaincod
 #
 setFromPoliciesConfigtx() {
   yaml_path="$1"
-  configtx_policies="./configtx-policies.yml"
   echo " - $yaml_path"
   yq eval-all --inplace "select(fileIndex == 0)$yaml_path = select(fileIndex == 1)$yaml_path | select(fileIndex == 0)" "$target_configtx" "$configtx_policies"
 }
@@ -72,17 +77,27 @@ executeInConfigtx '.Profiles.CuratorChannel anchor = "CuratorChannelDefaults"'
 setFromPoliciesConfigtx '.Profiles.PartnerChannel'
 executeInConfigtx '.Profiles.PartnerChannel anchor = "PartnerChannelDefaults"'
 
-seen_profile_names=""
-for channel_name in $(cat "$fablo_config" | jq -r '.channels[] | .name'); do
-  channel_name_pascal_case="$(perl -pe 's/(^|-)(\w)/\U$2/g' <<<"$channel_name")"
-  if printf '%s\n' "$seen_profile_names" | grep -Fxq -- "$channel_name_pascal_case"; then
-    echo "Configtx profile ${channel_name_pascal_case} is not unique across channel names."
+# Channel profiles were written to configtx-policies.yml by the CLI using the same profile-name
+# calculation Fablo applies, so override each generated profile under the name taken from that file
+# instead of recomputing it here. This keeps overrides aligned with the profiles Fablo generates.
+channel_count="$(jq -r '.channels | length' "$fablo_config")"
+override_count=0
+for profile_name in $(yq eval '.Profiles | keys | .[]' "$configtx_policies"); do
+  case "$profile_name" in
+  CuratorChannel | PartnerChannel) continue ;;
+  esac
+  if [ "$(yq eval ".Profiles | has(\"$profile_name\")" "$target_configtx")" != "true" ]; then
+    echo "Channel profile ${profile_name} is missing from the generated configtx; cannot apply its policy."
     exit 1
   fi
-  seen_profile_names="${seen_profile_names}${channel_name_pascal_case}"$'\n'
-  executeInConfigtx "del(.Profiles.$channel_name_pascal_case)"
-  setFromPoliciesConfigtx ".Profiles.$channel_name_pascal_case"
+  executeInConfigtx "del(.Profiles.$profile_name)"
+  setFromPoliciesConfigtx ".Profiles.$profile_name"
+  override_count=$((override_count + 1))
 done
+if [ "$override_count" -ne "$channel_count" ]; then
+  echo "Expected ${channel_count} channel profiles but applied ${override_count}; configtx-policies.yml does not match the channel configuration."
+  exit 1
+fi
 
 #
 # Some sample commands that might be useful in experiments

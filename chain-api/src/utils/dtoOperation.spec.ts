@@ -12,7 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation, withDtoOperation } from "./dtoOperation";
+import {
+  assertSeparatorFreeOperationParts,
+  configuredDtoOperation,
+  hasApproval,
+  requireDtoOperation,
+  withDtoOperation
+} from "./dtoOperation";
 
 describe("configuredDtoOperation", () => {
   it("joins the channel, chaincode, contract, and method", () => {
@@ -28,6 +34,50 @@ describe("configuredDtoOperation", () => {
     expect(
       configuredDtoOperation({ channel: "product-channel", chaincode: "basic-product" }, "GetMyProfile")
     ).toBe(undefined);
+  });
+
+  it("rejects a target component that contains a separator character", () => {
+    // Given
+    const withUnderscore = { channel: "ch", chaincode: "basic_product", contract: "PublicKeyContract" };
+    const withColon = { channel: "ch", chaincode: "basic-product", contract: "Public:Contract" };
+
+    // When & Then
+    expect(() => configuredDtoOperation(withUnderscore, "GetMyProfile")).toThrow(
+      'chaincode "basic_product" must not contain "_" or ":"'
+    );
+    expect(() => configuredDtoOperation(withColon, "GetMyProfile")).toThrow(
+      'contract "Public:Contract" must not contain "_" or ":"'
+    );
+  });
+});
+
+describe("assertSeparatorFreeOperationParts", () => {
+  it("accepts separator-free components", () => {
+    // When & Then
+    expect(() =>
+      assertSeparatorFreeOperationParts({
+        channel: "product-channel",
+        chaincode: "basic-product",
+        contract: "PublicKeyContract"
+      })
+    ).not.toThrow();
+  });
+
+  it("skips an undefined component", () => {
+    // When & Then
+    expect(() =>
+      assertSeparatorFreeOperationParts({ channel: "product-channel", chaincode: "basic-product" })
+    ).not.toThrow();
+  });
+
+  it("rejects a component that contains a separator character", () => {
+    // When & Then
+    expect(() => assertSeparatorFreeOperationParts({ chaincode: "basic_product" })).toThrow(
+      'chaincode "basic_product" must not contain "_" or ":"'
+    );
+    expect(() => assertSeparatorFreeOperationParts({ contract: "Public:Contract" })).toThrow(
+      'contract "Public:Contract" must not contain "_" or ":"'
+    );
   });
 });
 
@@ -49,5 +99,67 @@ describe("withDtoOperation", () => {
   it("does not add an operation to a signed payload", () => {
     const payload = { signature: "abc" };
     expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+
+  it("does not add an operation to a multisig payload", () => {
+    const payload = { multisig: ["abc"] };
+    expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+
+  it("does not add an operation to a payload carrying a public key proof", () => {
+    const payload = { publicKeySignature: "abc" };
+    expect(withDtoOperation(payload, "other")).toBe(payload);
+  });
+});
+
+describe("requireDtoOperation", () => {
+  it("sets the operation on an unsigned payload", () => {
+    // Given / When / Then
+    expect(
+      requireDtoOperation({ quantity: "1" }, "asset-channel_basic-asset_GalaChainToken:TransferToken")
+    ).toEqual({
+      quantity: "1",
+      dtoOperation: "asset-channel_basic-asset_GalaChainToken:TransferToken"
+    });
+  });
+
+  it("keeps an operation that is already set even when none can be derived", () => {
+    // Given
+    const payload = { dtoOperation: "kept" };
+
+    // When & Then
+    expect(requireDtoOperation(payload, undefined)).toBe(payload);
+  });
+
+  it("returns an approved payload unchanged even when none can be derived", () => {
+    // Given
+    const payload = { signature: "abc" };
+
+    // When & Then
+    expect(requireDtoOperation(payload, undefined)).toBe(payload);
+  });
+
+  it("rejects an unsigned payload when no operation can be derived", () => {
+    // Given / When & Then
+    expect(() => requireDtoOperation({ quantity: "1" }, undefined)).toThrow(
+      "Cannot sign without an operation"
+    );
+  });
+});
+
+describe("hasApproval", () => {
+  it("detects a signature, a multisig set, and a public key proof", () => {
+    // Given / When / Then
+    expect(hasApproval({ signature: "abc" })).toBe(true);
+    expect(hasApproval({ multisig: ["abc"] })).toBe(true);
+    expect(hasApproval({ publicKeySignature: "abc" })).toBe(true);
+  });
+
+  it("returns false for unsigned or non-object values", () => {
+    // Given / When / Then
+    expect(hasApproval({ quantity: "1" })).toBe(false);
+    expect(hasApproval({ signature: "", multisig: [] })).toBe(false);
+    expect(hasApproval(null)).toBe(false);
+    expect(hasApproval(undefined)).toBe(false);
   });
 });

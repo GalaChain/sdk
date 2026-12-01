@@ -15,6 +15,7 @@
 import { ChainObject } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
+import { objectExists } from "../utils";
 
 const MAX_RECORD_ORDINAL = 1000;
 
@@ -31,7 +32,12 @@ export async function reserveDistinctOrdinal(
       record[ordinalKey] = String(ordinal);
     }
 
-    if (!(record.getCompositeKey() in writes)) {
+    const key = record.getCompositeKey();
+
+    // Checking current writes alone would miss a record already committed by an
+    // earlier transaction with the same key. Checking committed state as well reads
+    // the key, so a later conflicting write to it is caught by MVCC.
+    if (!(key in writes) && !(await objectExists(ctx, key))) {
       return;
     }
 

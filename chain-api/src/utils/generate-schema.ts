@@ -93,6 +93,9 @@ function customTargetConstructorToSchema(classType: ClassConstructor) {
         };
       },
       ["IsStringOrNumber"]: (meta) => stringOrNumberSchema(meta),
+      // `domain`/`types` have no `@Type()` metadata to resolve a nested schema for their
+      // plain-object design type; the structural budget check itself adds nothing to the schema.
+      ["isBoundedObject"]: () => ({}),
       ["customValidation"]: (meta, options) => {
         if (meta.name === "IsStringOrNumber") {
           return stringOrNumberSchema(meta);

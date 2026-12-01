@@ -16,19 +16,105 @@
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
+const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+/**
+ * Rejects request URLs that would send signed payloads or registration data in
+ * cleartext. https is always accepted; http is accepted only for loopback hosts,
+ * so a local development server keeps working without opening up remote cleartext.
+ * When allowInsecureHttp is set, remote http is accepted too, for internal networks
+ * that terminate TLS elsewhere.
+ */
+function requireSecureUrl(rawUrl: string, allowInsecureHttp = false): void {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    // In a browser, a relative URL (for example "/api/...") has no scheme of its
+    // own; resolve it against the page origin before the scheme check. Outside a
+    // browser there is no base, so a relative URL stays rejected.
+    const base = globalThis.location?.href;
+    if (base === undefined) {
+      throw new Error(`Invalid request URL: ${rawUrl}`);
+    }
+    try {
+      url = new URL(rawUrl, base);
+    } catch {
+      throw new Error(`Invalid request URL: ${rawUrl}`);
+    }
+  }
+
+  if (url.protocol === "https:") {
+    return;
+  }
+
+  if (url.protocol === "http:") {
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (allowInsecureHttp || LOCAL_HTTP_HOSTS.has(host)) {
+      return;
+    }
+  }
+
+  throw new Error(
+    "Request URL must use https. http is allowed only for localhost unless allowInsecureHttp is set."
+  );
+}
+
 export interface FetchWithTimeoutOptions {
-  /** Deadline for the whole request, including reading the body. */
+  /** Deadline for the whole request, including reading the body. 0 means no timeout; any negative or non-finite value is rejected. */
   timeoutMs?: number;
   /** Caller signal that cancels the request. */
   signal?: AbortSignal;
-  /** Largest response body accepted, in bytes. */
+  /** Largest response body accepted, in bytes. Must be a positive, finite number; any other value is rejected and there is no unlimited mode. */
   maxResponseBytes?: number;
+  /** Accept remote http URLs, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere. */
+  allowInsecureHttp?: boolean;
+}
+
+function resolveTimeoutMs(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+  // 0 means no timeout; any other non-finite or negative value is rejected rather than silently defaulted.
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid timeoutMs: ${value}. Use 0 for no timeout or a positive, finite number of milliseconds.`
+    );
+  }
+  return value;
+}
+
+function resolveMaxResponseBytes(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_MAX_RESPONSE_BYTES;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`Invalid maxResponseBytes: ${value}. Use a positive, finite number of bytes.`);
+  }
+  return value;
 }
 
 export interface FetchedResponse {
   response: Response;
   /** Response body as text, read within the same deadline as the request. */
   body: string;
+}
+
+/**
+ * Thrown when the request is aborted or times out, or when the body cannot be read
+ * after the response headers arrived (it exceeds the size limit or the stream fails).
+ * If the response headers had already arrived, they are attached so a caller can
+ * still read a transaction id for correlation, even though the body was never read.
+ */
+export class FetchWithTimeoutError extends Error {
+  constructor(
+    message: string,
+    public readonly response?: Response
+  ) {
+    super(message);
+    this.name = "FetchWithTimeoutError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
 }
 
 /**
@@ -40,8 +126,10 @@ export async function fetchWithTimeout(
   init: RequestInit,
   options: FetchWithTimeoutOptions = {}
 ): Promise<FetchedResponse> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  requireSecureUrl(url, options.allowInsecureHttp);
+
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
+  const maxBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   const controller = new AbortController();
   let abortError: Error | undefined;
   let rejectAborted: (error: Error) => void = () => undefined;
@@ -60,7 +148,11 @@ export async function fetchWithTimeout(
     rejectAborted(error);
   };
 
-  const timer = setTimeout(() => abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
+  // A zero timeout disables the deadline, so no timer is scheduled.
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs)
+      : undefined;
   const onCallerAbort = () => abort(new Error("Request was aborted"));
   if (options.signal?.aborted) {
     onCallerAbort();
@@ -68,20 +160,29 @@ export async function fetchWithTimeout(
     options.signal?.addEventListener("abort", onCallerAbort);
   }
 
+  let response: Response | undefined;
   try {
     if (abortError) {
       throw abortError;
     }
-    const response = await Promise.race([fetch(url, { ...init, signal: controller.signal }), aborted]);
+    response = await Promise.race([fetch(url, { ...init, signal: controller.signal }), aborted]);
     const body = await Promise.race([readBody(response, maxBytes), aborted]);
     return { response, body };
   } catch (error) {
     if (abortError) {
-      throw abortError;
+      throw new FetchWithTimeoutError(abortError.message, response);
+    }
+    controller.abort();
+    if (response !== undefined) {
+      // The headers arrived but the body could not be read (too large or a stream error).
+      // Keep the response so the caller can still read the transaction id.
+      throw new FetchWithTimeoutError(error instanceof Error ? error.message : String(error), response);
     }
     throw error;
   } finally {
-    clearTimeout(timer);
+    if (timer) {
+      clearTimeout(timer);
+    }
     options.signal?.removeEventListener("abort", onCallerAbort);
   }
 }
@@ -102,6 +203,7 @@ function utf8ByteLength(text: string): number {
 async function readBody(response: Response, maxBytes: number): Promise<string> {
   const declared = Number(response.headers?.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
+    response.body?.cancel().catch(() => undefined);
     throw tooLarge(maxBytes);
   }
 
@@ -124,7 +226,7 @@ async function readBody(response: Response, maxBytes: number): Promise<string> {
     }
     received += value.byteLength;
     if (received > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      reader.cancel().catch(() => undefined);
       throw tooLarge(maxBytes);
     }
     text += decoder.decode(value, { stream: true });

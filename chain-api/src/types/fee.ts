@@ -77,16 +77,20 @@ function RequireFeePropertiesUniqueKey() {
   description: "Configure GALA token properties on chain for use with supporting chaincalls."
 })
 export class FeePropertiesDto extends ChainCallDTO {
+  @IsString()
   @IsNotEmpty()
   @RequireFeePropertiesUniqueKey()
   public collection: string;
 
+  @IsString()
   @IsNotEmpty()
   public category: string;
 
+  @IsString()
   @IsNotEmpty()
   public type: string;
 
+  @IsString()
   @IsDefined()
   public additionalKey: string;
 
@@ -134,6 +138,17 @@ export class FeeAuthorizationDto extends SubmitCallDTO {
   @BigNumberIsNotNegative()
   @BigNumberProperty()
   quantity: BigNumber;
+
+  @JSONSchema({
+    description:
+      "Optional destination channel this authorization is allocated to. When set, the burned " +
+      "quantity can only be credited by CreditFeeBalance executing on the named channel, so a " +
+      "single authorization cannot be credited on more than one channel."
+  })
+  @IsOptional()
+  @IsNotEmpty()
+  @IsString()
+  destinationChannel?: string;
 }
 
 @JSONSchema({
@@ -189,6 +204,9 @@ export class FeeAuthorizationResDto extends ChainCallDTO {
     "Optional properties can be added to narrow the search result set."
 })
 export class FetchFeeAuthorizationsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "Owner of the token burned to authorize a fee balance credit on another channel."
   })
@@ -236,11 +254,13 @@ export class FetchFeeAuthorizationsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeAuthorizationsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeAuthorizationsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeAuthorizationsDto.MAX_LIMIT)
   @IsInt()
   limit?: number;
 }
@@ -264,6 +284,9 @@ export class FetchFeeAuthorizationsResDto extends ChainCallDTO {
   description: "Fetch fee receipts."
 })
 export class FetchFeeChannelPaymentsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Year from timestamp of authorizaiton. Chain Key used for partial querying. " + "String in YYYY format."
@@ -318,11 +341,13 @@ export class FetchFeeChannelPaymentsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeChannelPaymentsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeChannelPaymentsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeChannelPaymentsDto.MAX_LIMIT)
   @IsInt()
   limit?: number;
 }
@@ -360,6 +385,9 @@ export class FetchFeeChannelPaymentsResDto extends ChainCallDTO {
   description: "Fetch fee receipts."
 })
 export class FetchFeeCreditReceiptsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description:
       "Year from timestamp of authorizaiton. Chain Key used for partial querying. " + "String in YYYY format."
@@ -433,11 +461,13 @@ export class FetchFeeCreditReceiptsDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeCreditReceiptsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeCreditReceiptsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeCreditReceiptsDto.MAX_LIMIT)
   @IsInt()
   limit?: number;
 }
@@ -500,6 +530,9 @@ export class FetchFeeScheduleResDto extends ChainCallDTO {
   description: "Fetch Pending Fee Balances. Optionally limit query to a single user. "
 })
 export class FetchFeePendingBalancesDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({ description: "(optional) Limit results to a single owner." })
   @IsOptional()
   @IsUserRef()
@@ -514,11 +547,13 @@ export class FetchFeePendingBalancesDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeePendingBalancesDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeePendingBalancesDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeePendingBalancesDto.MAX_LIMIT)
   @IsInt()
   limit?: number;
 }
@@ -582,6 +617,44 @@ export class FeeBalanceSettlementDto extends ChainCallDTO {
   owner?: UserRef;
 }
 
+function RequireIncreasingFeeAccelerationRate() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: "requireIncreasingFeeAccelerationRate",
+      target: object.constructor,
+      propertyName,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (!(value instanceof BigNumber)) {
+            return true;
+          }
+
+          const rateType = (args.object as FeeCodeDefinitionDto).feeAccelerationRateType;
+
+          if (rateType === FeeAccelerationRateType.Multiplicative) {
+            return value.isGreaterThan(0);
+          }
+
+          if (rateType === FeeAccelerationRateType.Exponential) {
+            return value.isGreaterThanOrEqualTo(1);
+          }
+
+          return true;
+        },
+        defaultMessage(args: ValidationArguments) {
+          const rateType = (args.object as FeeCodeDefinitionDto).feeAccelerationRateType;
+
+          if (rateType === FeeAccelerationRateType.Multiplicative) {
+            return "feeAccelerationRate must be greater than 0 for Multiplicative fee acceleration, otherwise charges never increase with usage";
+          }
+
+          return "feeAccelerationRate must be at least 1 for Exponential fee acceleration, otherwise charges decrease with usage";
+        }
+      }
+    });
+  };
+}
+
 @JSONSchema({
   description: "Define a Fee Rate Schedule for a Fee Code."
 })
@@ -627,6 +700,7 @@ export class FeeCodeDefinitionDto extends SubmitCallDTO {
   @IsNotEmpty()
   @BigNumberIsNotNegative()
   @BigNumberProperty()
+  @RequireIncreasingFeeAccelerationRate()
   public feeAccelerationRate: BigNumber;
 
   @JSONSchema({
@@ -642,15 +716,36 @@ export class FeeCodeDefinitionDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
+    "Remove a single tier from a Fee Rate Schedule, identified by its fee code and threshold uses. " +
+    "The tier stops participating in fee metering; subsequent charges fall back to the next lower " +
+    "tier that the user has reached, as if the removed tier had never been defined. Per-user " +
+    "cumulative usage counters are not reset by this operation."
+})
+export class DeleteFeeScheduleDto extends SubmitCallDTO {
+  @IsString()
+  @IsNotEmpty()
+  public feeCode: string;
+
+  @IsNotEmpty()
+  @BigNumberIsNotNegative()
+  @BigNumberIsInteger()
+  @BigNumberProperty()
+  public feeThresholdUses: BigNumber;
+}
+
+@JSONSchema({
+  description:
     "Define a Formula for a Fee Code that splits the Fee between a burn percentage " +
     "and one or more transfer addresses/identities, e.g. locked pools used for rewards or redemption"
 })
 export class FeeCodeSplitFormulaDto extends SubmitCallDTO {
   @JSONSchema({
     description:
-      "feeCode which this split formula should apply to. If the FeeCodeDefinition object does not " +
-      "exist on chain yet, the chaincode will throw an error. Be sure to define a FeeCodeDefinition " +
-      "before attempting to define a split formula."
+      "feeCode which this split formula should apply to. The chaincode does not check this " +
+      "against an existing FeeCodeDefinition, so a feeCode that does not match any fee actually " +
+      "charged (for example due to a typo) will save without error and simply have no effect: " +
+      "the fee will keep burning in full instead of splitting. Match this value exactly to the " +
+      "feeCode used by the FeeCodeDefinition and by the fee being paid."
   })
   @IsString()
   @IsNotEmpty()
@@ -783,6 +878,9 @@ export class FetchFeeThresholdUsesResDto extends ChainCallDTO {
   description: "Fetch Fee Threshold Uses with pagination. Optionally limit by feeCode."
 })
 export class FetchFeeThresholdUsesWithPaginationDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "feeCode identifier to limit search results."
   })
@@ -797,11 +895,13 @@ export class FetchFeeThresholdUsesWithPaginationDto extends ChainCallDTO {
   bookmark?: string;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchFeeThresholdUsesWithPaginationDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchFeeThresholdUsesWithPaginationDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchFeeThresholdUsesWithPaginationDto.MAX_LIMIT)
   @IsInt()
   limit?: number;
 }

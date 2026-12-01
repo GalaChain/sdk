@@ -28,6 +28,7 @@ import {
   TokenInstance,
   TokenInstanceKey,
   UserAlias,
+  ValidationFailedError,
   createValidDTO
 } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
@@ -73,8 +74,11 @@ export function percentageOfQuantity(
  * @param data
  * @returns
  */
-export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToMintProcessing) {
-  const { tokenClass, tokens, owner, quantity, feeCode, burnConfiguration } = data;
+export async function burnToMintProcessing(
+  ctx: GalaChainContext,
+  data: IBurnToMintProcessing
+): Promise<BigNumber> {
+  const { tokenClass, owner, quantity, feeCode, burnConfiguration } = data;
   const { collection, category, type, additionalKey } = tokenClass;
 
   const burnPercentage = burnConfiguration.burnPercentage;
@@ -83,7 +87,7 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
     const exemption = await userExemptFromFees(ctx, { user: owner, feeCode: feeCode });
 
     if (exemption) {
-      return;
+      return new BigNumber(0);
     }
   }
 
@@ -101,15 +105,16 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
   // burning those individual instances,
   // if one were so inclined.
   if (tokenClassEntry.isNonFungible) {
-    ctx.logger.info(
-      `burnToMintProcessing called for NFT token with tokens array of length ${tokens.length}. ` +
-        `feeCode ${feeCode} and TokenMintConfiguration for TokenClass ` +
-        `${[collection, category, type, additionalKey].join("|")} defined, however ` +
-        `burnToMintProcessing does not yet support NFT post-mint or pre-mint burns.`
+    throw new ValidationFailedError(
+      `TokenMintConfiguration for TokenClass ${[collection, category, type, additionalKey].join("|")} ` +
+        `defines a preMintBurn or postMintBurn configuration, which is not supported for ` +
+        `non-fungible token classes.`
     );
-
-    return;
   } else {
+    if (!mintQuantityToBurn.isGreaterThan(0)) {
+      return mintQuantityToBurn;
+    }
+
     const instance = TokenInstance.FUNGIBLE_TOKEN_INSTANCE;
 
     const token: TokenInstanceKey = await createValidDTO(TokenInstanceKey, {
@@ -120,15 +125,22 @@ export async function burnToMintProcessing(ctx: GalaChainContext, data: IBurnToM
       instance
     });
 
+    // Only bypass the burn allowance check when the mint recipient is the
+    // calling user, who consents to burning their own balance. Burning a
+    // different recipient's balance requires that recipient's Burn authority.
+    const selfOwned = owner === ctx.callingUser;
+
     await burnTokens(ctx, {
       owner,
       toBurn: [{ tokenInstanceKey: token, quantity: mintQuantityToBurn }],
-      preValidated: true
+      preValidated: selfOwned
     }).catch((e) => {
       throw new PaymentRequiredError(
         `burnToMintProcessing failure for ${token.toStringKey()}: ${e.message}`,
         { paymentToken: token, paymentQuantity: mintQuantityToBurn }
       );
     });
+
+    return mintQuantityToBurn;
   }
 }

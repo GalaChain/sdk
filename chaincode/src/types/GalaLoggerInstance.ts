@@ -32,11 +32,16 @@ const print = winston.format.printf((param: winston.Logform.TransformableInfo) =
   const { level, message } = param;
   const timestamp = param.timestamp as string;
   const context = param.context as string;
-  const stack = param.stack as string[] | undefined;
+  const stack = param.stack as string | string[] | undefined;
 
-  // If an error and has a stack trace
+  // If an error and has a stack trace, print it whether it arrives as an array
+  // (winston's errors format) or as a plain string (supplied by logTimeline).
   if (stack instanceof Array && stack.length) {
     return `${timestamp} ${level} [${context}] ${stack[0]}`;
+  }
+
+  if (typeof stack === "string" && stack.length) {
+    return `${timestamp} ${level} [${context}] ${stack}`;
   }
 
   return `${timestamp} ${level} [${context}] ${message}`;
@@ -120,6 +125,7 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
 
   private readonly uniqueId: string = nanoid();
   private readonly createdAt: bigint = hrtime.bigint();
+  private readonly createdAtEpochMs: number = Date.now();
 
   constructor(ctx: GalaChainContext) {
     this.ctx = ctx;
@@ -141,13 +147,19 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
 
   private get commonContext(): IContextDetails {
     const fcn = this.ctx?.stub?.getFunctionAndParameters?.();
+    // A nested batch operation shares the outer stub, so getFunctionAndParameters
+    // returns the whole batch request rather than this item. Repeating those
+    // parameters in every item's record grows with the batch size, so keep them
+    // out of nested records; the per-item dto is carried in the record metadata
+    // and txId already references the outer request.
+    const batchIndex = this.ctx?.stub?.getBatchIndex?.();
     return {
       uniqueId: this.uniqueId,
       channelId: this.ctx.stub?.getChannelID(),
       creator: this.ctx.stub?.getCreator()?.mspid,
       txId: this.ctx?.stub?.getTxID(),
       chaincode: fcn?.fcn,
-      parameters: fcn?.params,
+      parameters: batchIndex === undefined ? fcn?.params : [],
       createdAt: this.createdAtDate
     };
   }
@@ -169,7 +181,10 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
   }
 
   private get createdAtDate(): Date {
-    return new Date(Date.parse((this.createdAt / BigInt(1e6)).toString()));
+    // createdAt is a monotonic hrtime counter with no epoch relationship, so it
+    // cannot be converted to a wall-clock date. Use the separately captured
+    // creation time instead and keep createdAt for elapsed-duration math.
+    return new Date(this.createdAtEpochMs);
   }
 
   setLevel(level: string): void {
@@ -219,45 +234,59 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
     metaData?: unknown[],
     error: Error | null = null
   ): void {
-    const args: ITimeLogData = {
-      description: timelineActionDescription,
-      requestId: this.uniqueId,
-      elapsed: `${this.timeElapsed}`,
-      method: [this.ctx?.stub?.getChannelID(), this.ctx?.stub?.getFunctionAndParameters?.().fcn].join(":")
-    };
+    // Timeline logging is best-effort diagnostics. Serializing the metadata or
+    // writing to the transport can fail synchronously (for example a value that
+    // JSON.stringify rejects, or a transport error). Keep any such failure here
+    // so it cannot change the transaction outcome by escaping to the caller.
+    try {
+      // Begin/End timelines are debug; failures stay error for alerting.
+      const level = error ? "error" : "debug";
 
-    // special case for cron call to prevent bloated logs
-    const isContractAPIRequest = this.ctx?.stub?.getFunctionAndParameters()?.fcn.endsWith("GetContractAPI");
-    if (!isContractAPIRequest) {
-      args.metaData = metaData;
-      args.info = this.commonMeta;
+      // Skip building and serializing the payload when the level is disabled, so
+      // turning a level off removes the serialization work and not only the output.
+      if (!this.instance.isLevelEnabled(level)) {
+        return;
+      }
+
+      const args: ITimeLogData = {
+        description: timelineActionDescription,
+        requestId: this.uniqueId,
+        elapsed: `${this.timeElapsed}`,
+        method: [this.ctx?.stub?.getChannelID(), this.ctx?.stub?.getFunctionAndParameters?.().fcn].join(":")
+      };
+
+      // special case for cron call to prevent bloated logs
+      const isContractAPIRequest = this.ctx?.stub?.getFunctionAndParameters()?.fcn.endsWith("GetContractAPI");
+      if (!isContractAPIRequest) {
+        args.metaData = metaData;
+        args.info = this.commonMeta;
+      }
+
+      if (this.ctx.otel.trace) {
+        args.trace = this.ctx.otel.trace;
+      }
+
+      const logData: Record<string, unknown> & { message: string } = {
+        timestamp: Date.now(),
+        context,
+        message: JSON.stringify(args),
+        stack: error?.stack
+      };
+
+      // Top-level OTEL fields for log↔trace correlation in collectors.
+      // Prefer the active chaincode span; fall back to the caller's dto.trace.
+      const activeSpanCtx = this.ctx.otel.current?.spanContext();
+      if (activeSpanCtx?.traceId) {
+        logData.trace_id = activeSpanCtx.traceId;
+        logData.span_id = activeSpanCtx.spanId;
+      } else if (this.ctx.otel.trace) {
+        logData.trace_id = this.ctx.otel.trace.traceId;
+        logData.span_id = this.ctx.otel.trace.spanId;
+      }
+
+      this.log(level, logData);
+    } catch {
+      // Intentionally ignored: diagnostic logging must not affect the result.
     }
-
-    if (this.ctx.otel.trace) {
-      args.trace = this.ctx.otel.trace;
-    }
-
-    // Begin/End timelines are debug; failures stay error for alerting.
-    const level = error ? "error" : "debug";
-
-    const logData: Record<string, unknown> & { message: string } = {
-      timestamp: Date.now(),
-      context,
-      message: JSON.stringify(args),
-      stack: error?.stack
-    };
-
-    // Top-level OTEL fields for log↔trace correlation in collectors.
-    // Prefer the active chaincode span; fall back to the caller's dto.trace.
-    const activeSpanCtx = this.ctx.otel.current?.spanContext();
-    if (activeSpanCtx?.traceId) {
-      logData.trace_id = activeSpanCtx.traceId;
-      logData.span_id = activeSpanCtx.spanId;
-    } else if (this.ctx.otel.trace) {
-      logData.trace_id = this.ctx.otel.trace.traceId;
-      logData.span_id = this.ctx.otel.trace.spanId;
-    }
-
-    this.log(level, logData);
   }
 }

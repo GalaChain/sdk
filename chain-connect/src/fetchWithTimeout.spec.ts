@@ -104,6 +104,63 @@ describe("fetchWithTimeout", () => {
     await assertion;
   });
 
+  it("keeps the transaction id from the headers when the body stalls after they arrive", async () => {
+    // Given
+    jest.useFakeTimers();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (key: string) => (key === "x-transaction-id" ? "abc123" : null) },
+        text: () => new Promise<string>(() => undefined)
+      } as unknown as Response)
+    ) as typeof fetch;
+    const client = new TestProvider({ timeoutMs: 5_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+    const assertion = expect(pending).rejects.toMatchObject({ Hash: "abc123" });
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    // Then
+    await assertion;
+  });
+
+  it.each([
+    ["the body exceeds the limit", () => Promise.resolve("x".repeat(2_000))],
+    ["reading the body fails", () => Promise.reject(new Error("network error"))]
+  ])("keeps the transaction id from the headers when %s", async (_case, text) => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: (key: string) => (key === "x-transaction-id" ? "abc123" : null) },
+        text
+      } as unknown as Response)
+    ) as typeof fetch;
+    const client = new TestProvider({ maxResponseBytes: 1_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+
+    // Then
+    await expect(pending).rejects.toMatchObject({ Hash: "abc123" });
+  });
+
+  it("does not attach a transaction id when the timeout happens before any response arrives", async () => {
+    // Given
+    jest.useFakeTimers();
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as typeof fetch;
+    const client = new TestProvider({ timeoutMs: 5_000 });
+
+    // When
+    const pending = client.submit({ url: "https://example.test", method: "Ping", payload: {}, sign: false });
+    const assertion = expect(pending).rejects.not.toHaveProperty("Hash");
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    // Then
+    await assertion;
+  });
+
   it("times out when a streamed body stops sending", async () => {
     // Given
     jest.useFakeTimers();
@@ -146,6 +203,114 @@ describe("fetchWithTimeout", () => {
     // Then
     await expect(pending).rejects.toThrow("Response exceeds 1000 bytes");
     expect(cancel).toHaveBeenCalled();
+  });
+
+  it("cancels the response body when a streamed body exceeds the limit even if cancellation never settles", async () => {
+    // Given
+    const chunks = [new Uint8Array(600), new Uint8Array(600)];
+    const streamed = {
+      getReader: () => ({
+        read: () => Promise.resolve(chunks.length ? { done: false, value: chunks.shift() } : { done: true }),
+        cancel: () => new Promise(() => undefined)
+      })
+    };
+    global.fetch = jest.fn(() =>
+      Promise.resolve({ ok: true, headers: { get: () => null }, body: streamed } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" }, { maxResponseBytes: 1_000 });
+
+    // Then
+    await expect(pending).rejects.toThrow("Response exceeds 1000 bytes");
+  });
+
+  it("cancels the response body when the declared content-length exceeds the limit", async () => {
+    // Given
+    const cancel = jest.fn(() => Promise.resolve());
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: {
+          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
+        },
+        body: { cancel }
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("aborts the request controller when the response body is rejected for size", async () => {
+    // Given
+    let fetchSignal: AbortSignal | undefined;
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined;
+      return Promise.resolve({
+        ok: true,
+        headers: {
+          get: (key: string) => (key === "content-length" ? `${DEFAULT_MAX_RESPONSE_BYTES + 1}` : null)
+        },
+        body: { cancel: () => Promise.resolve() }
+      } as unknown as Response);
+    }) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow(`Response exceeds ${DEFAULT_MAX_RESPONSE_BYTES} bytes`);
+    expect(fetchSignal?.aborted).toBe(true);
+  });
+
+  it("rejects maxResponseBytes that is not a positive finite number", async () => {
+    // Given
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as typeof fetch;
+
+    // When & Then
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+      await expect(
+        fetchWithTimeout("https://example.test", { method: "POST" }, { maxResponseBytes: value })
+      ).rejects.toThrow("Invalid maxResponseBytes");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a timeout that is not a finite, non-negative number", async () => {
+    // Given
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as typeof fetch;
+
+    // When & Then
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      await expect(
+        fetchWithTimeout("https://example.test", { method: "POST" }, { timeoutMs: value })
+      ).rejects.toThrow("Invalid timeoutMs");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not time out when timeoutMs is 0", async () => {
+    // Given
+    jest.useFakeTimers();
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as typeof fetch;
+
+    // When
+    let settled = false;
+    fetchWithTimeout("https://example.test", { method: "POST" }, { timeoutMs: 0 }).then(
+      () => (settled = true),
+      () => (settled = true)
+    );
+    await jest.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS * 2);
+
+    // Then
+    expect(settled).toBe(false);
   });
 
   it("rejects a declared content-length above the default limit", async () => {
@@ -216,5 +381,105 @@ describe("fetchWithTimeout", () => {
     // Then
     await expect(pending).rejects.toThrow("Request was aborted");
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects a remote http URL without sending a request", async () => {
+    // Given
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://example.test", { method: "POST" });
+
+    // Then
+    await expect(pending).rejects.toThrow(
+      "Request URL must use https. http is allowed only for localhost unless allowInsecureHttp is set."
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("allows an http URL for a loopback host", async () => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://localhost:3000", { method: "POST" });
+
+    // Then
+    await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+  });
+
+  it("resolves a relative URL against the page origin in a browser", async () => {
+    // Given
+    const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      value: { href: "https://app.example/wallet" },
+      configurable: true
+    });
+    let requestedUrl: string | undefined;
+    global.fetch = jest.fn((url: string) => {
+      requestedUrl = url;
+      return Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response);
+    }) as unknown as typeof fetch;
+
+    // When
+    try {
+      const pending = fetchWithTimeout("/v1/Submit", { method: "POST" });
+
+      // Then
+      await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+      expect(requestedUrl).toBe("/v1/Submit");
+    } finally {
+      if (originalLocation) {
+        Object.defineProperty(globalThis, "location", originalLocation);
+      }
+    }
+  });
+
+  it("rejects a relative URL when no page origin is available", async () => {
+    // Given
+    const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", { value: undefined, configurable: true });
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    // When
+    try {
+      const pending = fetchWithTimeout("/v1/Submit", { method: "POST" });
+
+      // Then
+      await expect(pending).rejects.toThrow("Invalid request URL: /v1/Submit");
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      if (originalLocation) {
+        Object.defineProperty(globalThis, "location", originalLocation);
+      }
+    }
+  });
+
+  it("allows a remote http URL when allowInsecureHttp is set", async () => {
+    // Given
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        headers: { get: () => null },
+        text: () => Promise.resolve("{}")
+      } as unknown as Response)
+    ) as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("http://gateway:8080", { method: "POST" }, { allowInsecureHttp: true });
+
+    // Then
+    await expect(pending).resolves.toEqual({ response: expect.anything(), body: "{}" });
+    expect(global.fetch).toHaveBeenCalled();
   });
 });

@@ -12,15 +12,52 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenClass, TokenInstanceQuantity, TokenSwapRequest } from "@gala-chain/api";
+import {
+  FetchTokenSwapsByInstanceDto,
+  TokenClass,
+  TokenInstanceQuantity,
+  TokenSwapRequest
+} from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata";
+import { GalaChainContext } from "../types";
+import { CachedKV, FabricIterable, fabricIterable } from "../types/FabricIterable";
 import { fetchTokenSwaps } from "./fetchTokenSwaps";
 import { requestTokenSwap } from "./requestTokenSwap";
+
+// Lazily yields `total` results and records how many were pulled, so a test
+// can tell whether iteration stopped once the cap was reached.
+function countingIterable(total: number, counter: { consumed: number }): FabricIterable<CachedKV> {
+  const value = Buffer.from(JSON.stringify({ created: 0 }));
+  let index = 0;
+
+  const iterator: AsyncIterator<CachedKV> = {
+    next: async () => {
+      if (index < total) {
+        index += 1;
+        counter.consumed += 1;
+        return { value: { key: `k${index}`, value }, done: false };
+      }
+      return { value: undefined as unknown as CachedKV, done: true };
+    },
+    return: async () => ({ value: undefined as unknown as CachedKV, done: true })
+  };
+
+  return fabricIterable(iterator);
+}
+
+function ctxReturning(iterable: FabricIterable<CachedKV>): GalaChainContext {
+  const ctx = new GalaChainContext({});
+  ctx.stub = {
+    getCachedStateByPartialCompositeKey: () => iterable,
+    setActiveOtelSpan: () => undefined
+  } as unknown as GalaChainContext["stub"];
+  return ctx;
+}
 
 function leg(tokenInstance: object, quantity: string): TokenInstanceQuantity {
   return plainToInstance(TokenInstanceQuantity, {
@@ -78,5 +115,19 @@ describe("swap quantity precision and creation filter", () => {
     const results = await fetchTokenSwaps(ctx, 2_000);
 
     expect(results.map((swap) => swap.created).sort()).toEqual([2_000, 3_000]);
+  });
+
+  it("fails instead of truncating silently when more rows match than the cap", async () => {
+    // Given
+    const counter = { consumed: 0 };
+    const iterable = countingIterable(FetchTokenSwapsByInstanceDto.MAX_LIMIT + 5, counter);
+    const ctx = ctxReturning(iterable);
+
+    // When
+    const result = fetchTokenSwaps(ctx, undefined);
+
+    // Then
+    await expect(result).rejects.toThrow("Reached total results limit");
+    expect(counter.consumed).toBe(FetchTokenSwapsByInstanceDto.MAX_LIMIT);
   });
 });

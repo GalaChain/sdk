@@ -17,6 +17,7 @@ import { Type } from "class-transformer";
 import {
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Validate,
@@ -78,6 +79,11 @@ export class ExactlyOneQuoteTokenConstraint implements ValidatorConstraintInterf
   }
 }
 
+// Carries only a display name and symbol; it has no canonical chain/asset identifier.
+// Code that compares two ExternalToken values for the same denomination (for example
+// OraclePriceCrossRateAssertionDto.validateCrossRateTokenKeys) matches on the symbol string
+// alone, so two external assets that use the same ticker are treated as the same
+// denomination even if their names differ.
 @JSONSchema({
   description:
     "External token/currency definition. Use to specify an external currency that does not have a TokenClass defined on GalaChain."
@@ -104,6 +110,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "Name of the signing authoritative oracle defined on chain."
   })
   @ChainKey({ position: 0 })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
@@ -111,6 +118,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "Signing identity making the assertion contained within the DTO."
   })
   @ChainKey({ position: 1 })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 
@@ -122,6 +130,7 @@ export class OraclePriceAssertion extends ChainObject {
     description: "First currency in the described currency pair. Unit of exchange."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   baseToken?: TokenInstanceKey;
@@ -132,6 +141,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Unit of exchange. Optional, but required if baseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalBaseToken?: ExternalToken;
@@ -142,6 +152,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Optional, but required if externalQuoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   quoteToken?: TokenInstanceKey;
@@ -152,6 +163,7 @@ export class OraclePriceAssertion extends ChainObject {
       "Optional, but required if quoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalQuoteToken?: ExternalToken;

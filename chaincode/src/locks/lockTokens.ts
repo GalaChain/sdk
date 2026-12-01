@@ -104,6 +104,8 @@ export async function lockToken(
       });
     }
 
+    // The Lock allowance only authorizes the quantity being locked here; it does not bind or
+    // limit the lockAuthority or expiration chosen for the resulting hold below.
     await verifyAndUseAllowances(
       ctx,
       owner,

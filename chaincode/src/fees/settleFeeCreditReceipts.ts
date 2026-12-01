@@ -12,7 +12,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FeeBalanceCreditReceipt, FeeReceiptStatus, SettleFeeCreditReceiptsResponse } from "@gala-chain/api";
+import {
+  ConflictError,
+  FeeBalanceCreditReceipt,
+  FeeReceiptStatus,
+  SettleFeeCreditReceiptsResponse
+} from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
@@ -37,6 +42,15 @@ export interface SettleFeeCreditReceiptsParams {
  * asset channel, the `FeeBalanceCreditReceipt` on the secondary channel can
  * be marked as `Settled`, indicating the credit has been issued and finalized.
  *
+ * @remarks
+ *
+ * This is a low-level helper. The caller is responsible for restricting the
+ * settlement operator and for confirming that the matching asset-channel credit
+ * has been issued before invoking it; neither check is performed here. A receipt
+ * may only move from `Open` to `Settled`. A receipt already `Settled` is left
+ * unchanged so a partially completed batch can be retried safely, while a
+ * receipt in any other state is rejected rather than silently overwritten.
+ *
  * @param ctx
  * @param data
  * @returns
@@ -48,6 +62,17 @@ export async function settleFeeCreditReceipts(
   const results = await getObjectsByKeys(ctx, FeeBalanceCreditReceipt, data.chainKeys);
 
   for (const receipt of results) {
+    if (receipt.status === FeeReceiptStatus.Settled) {
+      continue;
+    }
+
+    if (receipt.status !== FeeReceiptStatus.Open) {
+      throw new ConflictError(
+        `Fee credit receipt ${receipt.getCompositeKey()} cannot be settled from status ${receipt.status}.`,
+        { chainKey: receipt.getCompositeKey(), status: receipt.status }
+      );
+    }
+
     receipt.status = FeeReceiptStatus.Settled;
 
     await putChainObject(ctx, receipt);

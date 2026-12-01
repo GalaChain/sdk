@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { AllowanceType, TokenAllowance, TokenBalance } from "@gala-chain/api";
+import { AllowanceType, TokenAllowance, TokenBalance, TokenInstanceKey } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
@@ -95,6 +95,70 @@ describe("checkAllowances", () => {
     expect(total.toNumber()).toBe(expectedTotal.toNumber());
     expect(expiredTotal.toNumber()).not.toBe(0);
     expect(total.toNumber()).not.toBe(0);
+  });
+
+  it("should not return allowances for other token instances in remaining", async () => {
+    // Given a valid allowance for the checked instance and a valid allowance
+    // for a different NFT instance that did not contribute to the total
+    const nftClassKey = nft.tokenClassKey();
+    const txTime = Date.now();
+
+    const allowanceForInstance1 = plainToInstance(TokenAllowance, {
+      ...nft.tokenAllowancePlain(txTime),
+      grantedBy: users.testUser1.identityKey,
+      grantedTo: users.testUser2.identityKey,
+      instance: new BigNumber(1),
+      allowanceType: AllowanceType.Transfer
+    });
+
+    const allowanceForInstance2 = plainToInstance(TokenAllowance, {
+      ...nft.tokenAllowancePlain(txTime + 1),
+      grantedBy: users.testUser1.identityKey,
+      grantedTo: users.testUser2.identityKey,
+      instance: new BigNumber(2),
+      allowanceType: AllowanceType.Transfer
+    });
+
+    // Grantor still owns both instances, so both allowances survive cleaning
+    const aliceBalance = new TokenBalance({
+      owner: users.testUser1.identityKey,
+      ...nftClassKey
+    });
+    aliceBalance.addInstance(new BigNumber(1));
+    aliceBalance.addInstance(new BigNumber(2));
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1, users.testUser2)
+      .savedState(allowanceForInstance1, allowanceForInstance2, aliceBalance);
+
+    ctx.callingUserData = {
+      alias: users.testUser2.identityKey,
+      ethAddress: users.testUser2.ethAddress,
+      roles: users.testUser2.roles,
+      signedBy: [users.testUser2.identityKey],
+      signatureQuorum: 1,
+      allowedSigners: [users.testUser2.identityKey],
+      isMultisig: false
+    };
+
+    const instance1Key = plainToInstance(TokenInstanceKey, {
+      ...nftClassKey,
+      instance: new BigNumber(1)
+    });
+
+    // When checking allowances for instance #1 only
+    const { total, remaining } = await checkAllowances(
+      ctx,
+      [allowanceForInstance1, allowanceForInstance2],
+      instance1Key,
+      AllowanceType.Transfer,
+      users.testUser2.identityKey
+    );
+
+    // Then only the instance #1 allowance is returned, consistent with the total
+    expect(remaining.length).toBe(1);
+    expect(remaining[0].instance.isEqualTo(new BigNumber(1))).toBe(true);
+    expect(total.toNumber()).toBe(allowanceForInstance1.quantity.toNumber());
   });
 });
 

@@ -15,7 +15,7 @@
 import { Transform } from "class-transformer";
 
 import { ChainKey } from "../utils";
-import { RangedChainObject } from "./RangedChainObject";
+import { InvalidRangedKeyError, RangedChainObject } from "./RangedChainObject";
 
 class TestRangedClass extends RangedChainObject {
   static INDEX_KEY = "ranged-test";
@@ -33,6 +33,57 @@ class TestRangedClass extends RangedChainObject {
     this.category = category;
   }
 }
+
+it("rejects a ranged subclass that adds its own chain key on top of inherited keys", () => {
+  // Given
+  class BaseRangedClass extends RangedChainObject {
+    static INDEX_KEY = "base-ranged";
+
+    @ChainKey({ position: 0 })
+    collection: string;
+  }
+
+  // When
+  const declare = () => {
+    class SubRangedClass extends BaseRangedClass {
+      static INDEX_KEY = "sub-ranged";
+
+      @ChainKey({ position: 1 })
+      category: string;
+    }
+    return SubRangedClass;
+  };
+
+  // Then
+  expect(declare).toThrow(/inherited from a parent class/);
+});
+
+it("rejects building a ranged key for a subclass with no chain key of its own", () => {
+  // Given
+  class BaseRangedKeyedClass extends RangedChainObject {
+    static INDEX_KEY = "base-ranged-keyed";
+
+    @ChainKey({ position: 0 })
+    collection: string;
+
+    constructor(collection: string) {
+      super();
+      this.collection = collection;
+    }
+  }
+
+  class SubRangedNoKeyClass extends BaseRangedKeyedClass {
+    static INDEX_KEY = "sub-ranged-no-key";
+  }
+
+  const obj = new SubRangedNoKeyClass("my-collection");
+
+  // When
+  const buildKey = () => obj.getRangedKey();
+
+  // Then
+  expect(buildKey).toThrow(/inherits them from a parent class/);
+});
 
 it("should drop undeclared fields when deserializing a ranged chain object", () => {
   // Given
@@ -60,6 +111,12 @@ it("rejects a NUL character inside a ranged key part", () => {
   expect(() => RangedChainObject.getRangedKeyFromParts("idx", ["\u0000a\u0000\u0000\u0000b\u0000"])).toThrow(
     /NUL/
   );
+});
+
+it("rejects an empty index key", () => {
+  // Given / When / Then
+  expect(() => RangedChainObject.getRangedKeyFromParts("", ["a"])).toThrow(InvalidRangedKeyError);
+  expect(() => RangedChainObject.getRangedKeyFromParts("", ["a"])).toThrow(/empty/);
 });
 
 it("should use custom serializers while constructing ranged key", () => {

@@ -12,14 +12,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { TokenMintRequest, TokenMintStatus, UserAlias, createValidRangedChainObject } from "@gala-chain/api";
+import {
+  ForbiddenError,
+  TokenMintRequest,
+  TokenMintStatus,
+  UserAlias,
+  createValidRangedChainObject
+} from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata";
 import { GalaChainContext } from "../types";
-import { inverseEpoch, inverseTime, lookbackTimeOffset, supplyLookbackWindowMs } from "../utils";
+import {
+  TOTAL_RESULTS_LIMIT,
+  inverseEpoch,
+  inverseTime,
+  lookbackTimeOffset,
+  supplyLookbackWindowMs
+} from "../utils";
 import { fetchMintSupply } from "./fetchMintSupply";
 
 describe("fetchMintSupply", () => {
@@ -93,5 +105,29 @@ describe("fetchMintSupply", () => {
 
     // Then
     expect(supply.toNumber()).toEqual(3);
+  });
+
+  it("fails explicitly when a dense history exceeds the traversal budget", async () => {
+    // Given
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+
+    // Every entry shares one creation time, so the window never closes and the scan would keep
+    // reading forever without a bound. Serialize one entry and replay it beyond the budget.
+    const entry = await request(ctx, "dense", 1, "0", users.testUser1.identityKey);
+    const value = Buffer.from(entry.serialize());
+
+    async function* denseHistory() {
+      for (let i = 0; i <= TOTAL_RESULTS_LIMIT; i += 1) {
+        yield { value };
+      }
+    }
+    ctx.stub.getStateByRange = jest.fn().mockReturnValue(denseHistory());
+
+    // When
+    const supply = fetchMintSupply(ctx as GalaChainContext, tokenClass, 0);
+
+    // Then
+    await expect(supply).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

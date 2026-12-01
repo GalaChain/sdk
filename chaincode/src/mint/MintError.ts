@@ -13,9 +13,11 @@
  * limitations under the License.
  */
 import {
+  BatchMintTokenDto,
   ConflictError,
   DefaultError,
   MintTokenDto,
+  TokenInstance,
   TokenInstanceKey,
   ValidationFailedError
 } from "@gala-chain/api";
@@ -56,6 +58,16 @@ export class BatchMintError extends DefaultError {
   }
 }
 
+export class BatchMintWriteLimitExceededError extends ValidationFailedError {
+  constructor() {
+    super(
+      `Batch mint write budget of ${BatchMintTokenDto.MAX_AGGREGATE_WRITES} keys exceeded. ` +
+        `This operation can be repeated with a smaller batch.`,
+      { maxAggregateWrites: BatchMintTokenDto.MAX_AGGREGATE_WRITES }
+    );
+  }
+}
+
 export class InsufficientMintAllowanceError extends ValidationFailedError {
   constructor(
     grantedTo: string,
@@ -74,6 +86,16 @@ export class InsufficientMintAllowanceError extends ValidationFailedError {
       tokenInstanceKey: tokenInstanceKey.toStringKey(),
       owner
     });
+  }
+}
+
+export class MintTokenWithAllowanceInstanceError extends ValidationFailedError {
+  constructor(tokenInstance: BigNumber) {
+    super(
+      `MintTokenWithAllowance grants and redeems a mint allowance at instance ` +
+        `${TokenInstance.FUNGIBLE_TOKEN_INSTANCE.toFixed()}, but received instance ${tokenInstance.toFixed()}.`,
+      { tokenInstance: tokenInstance.toFixed() }
+    );
   }
 }
 

@@ -14,14 +14,17 @@
  */
 import { FeeExemption, FeeExemptionDto } from "@gala-chain/api";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { deleteChainObject, getObjectByKey } from "../utils";
 
 export async function revokeExemptionForUser(ctx: GalaChainContext, dto: FeeExemptionDto) {
+  const user = await resolveUserAlias(ctx, dto.user);
+
   const exemption = await getObjectByKey(
     ctx,
     FeeExemption,
-    FeeExemption.getCompositeKeyFromParts(FeeExemption.INDEX_KEY, [dto.user])
+    FeeExemption.getCompositeKeyFromParts(FeeExemption.INDEX_KEY, [user])
   );
 
   await deleteChainObject(ctx, exemption);

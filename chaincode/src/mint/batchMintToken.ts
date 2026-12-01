@@ -12,12 +12,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { AuthorizedOnBehalf, TokenClassKey, TokenInstanceKey, UserAlias } from "@gala-chain/api";
+import {
+  AuthorizedOnBehalf,
+  BatchMintTokenDto,
+  TokenClass,
+  TokenClassKey,
+  TokenInstanceKey,
+  UserAlias
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
-import { BatchMintError } from "./MintError";
-import { fetchMintSupply } from "./fetchMintSupply";
+import { getObjectByKey } from "../utils";
+import { BatchMintError, BatchMintWriteLimitExceededError } from "./MintError";
+import { readMintSupply } from "./fetchMintSupply";
 import { mintToken } from "./mintToken";
 import { tokenClassGroupKey } from "./tokenClassGroupKey";
 
@@ -38,11 +46,20 @@ export async function batchMintToken(
 
   const opsByTokenClass: Record<string, indexedMintOperationsByTokenClass> = indexMintOperations(ctx, ops);
 
-  for (const indexKey in opsByTokenClass) {
+  tokenClassLoop: for (const indexKey in opsByTokenClass) {
     const opsByToken = opsByTokenClass[indexKey];
     const tokenClassKey = opsByToken.tokenClassKey;
 
-    let knownTotalSupply = await fetchMintSupply(ctx, tokenClassKey);
+    // Start from the reconciled supply (the larger of the class total and the request history) so the
+    // baseline recorded on each request matches what single mint records for a migrated class whose
+    // stored total leads its request history.
+    const tokenClass = await getObjectByKey(
+      ctx,
+      TokenClass,
+      TokenClass.getCompositeKeyFromParts(TokenClass.INDEX_KEY, TokenClass.buildClassKeyList(tokenClassKey))
+    );
+
+    let knownTotalSupply = await readMintSupply(ctx, tokenClass);
 
     for (const indexKeyByCaller in opsByToken.mintOperationsIndex) {
       const tokenOpsByCaller = opsByToken.mintOperationsIndex[indexKeyByCaller];
@@ -51,6 +68,13 @@ export async function batchMintToken(
 
       // mints sequentially; fails all mints if at least one operation fails
       for (let i = 0; i < mintOpsBatch.length; i += 1) {
+        // the write budget is shared across every item in the batch, so an oversized
+        // batch is rejected instead of being allowed to keep writing NFT instances
+        if (ctx.stub.getWritesCount() >= BatchMintTokenDto.MAX_AGGREGATE_WRITES) {
+          errors.push(`index: ${i}, message: ${new BatchMintWriteLimitExceededError().message}`);
+          break tokenClassLoop;
+        }
+
         const mintOp = mintOpsBatch[i];
 
         mintOp.knownTotalSupply = new BigNumber(knownTotalSupply);
@@ -58,12 +82,15 @@ export async function batchMintToken(
         try {
           const mintResponse = await mintToken(ctx, mintOp);
           minted.push(...mintResponse);
-        } catch (e) {
-          errors.push(`index: ${i}, message: ${e.message ?? ""}`);
-        }
 
-        // ensure we're incrementing known supply as we go
-        knownTotalSupply = knownTotalSupply.plus(mintOp.quantity);
+          // ensure we're incrementing known supply as we go, only after a mint succeeds
+          knownTotalSupply = knownTotalSupply.plus(mintOp.quantity);
+        } catch (e) {
+          // a single failure makes the whole batch uncommittable, so stop here
+          // instead of performing further work that would only be discarded
+          errors.push(`index: ${i}, message: ${e.message ?? ""}`);
+          break tokenClassLoop;
+        }
       }
     }
   }

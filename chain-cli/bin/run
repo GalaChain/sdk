@@ -16,7 +16,17 @@
  */
 
 const dotenv = require("dotenv");
-dotenv.config();
+
+// Keys dotenv adds here come only from this preload of the project .env. A later command (for
+// example network-up --envConfig) may select a different file, so record which keys were set by
+// this preload rather than by the real shell, letting that command replace them instead of
+// leaving them to shadow its own selected file.
+const envKeysBeforePreload = new Set(Object.keys(process.env));
+const { parsed: preloadedEnv } = dotenv.config();
+const preloadedEnvKeys = Object.keys(preloadedEnv ?? {}).filter((key) => !envKeysBeforePreload.has(key));
+if (preloadedEnvKeys.length > 0) {
+  process.env.GALACHAIN_CLI_PRELOADED_ENV_KEYS = preloadedEnvKeys.join(",");
+}
 
 const oclif = require("@oclif/core");
 oclif.run().then(require("@oclif/core/flush")).catch(require("@oclif/core/handle"));

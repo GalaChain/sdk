@@ -14,15 +14,26 @@
  */
 import { GalaChainErrorResponse, GalaChainResponseType, GalaChainSuccessResponse } from "@gala-chain/api";
 
+/** A structured error payload, as returned either directly or nested under `error`. */
+type StructuredGalaChainError = {
+  Status?: GalaChainResponseType;
+  Message?: unknown;
+  ErrorCode?: unknown;
+  ErrorKey?: unknown;
+  ErrorPayload?: unknown;
+};
+
 /**
- * Error response type for GalaChain operations.
+ * Error response type for GalaChain operations. Covers both the wrapped gateway
+ * envelope (`error`/`message`/`statusCode`) and a direct GalaChain error response
+ * returned as-is (`Status`/`Message`/`ErrorCode`/`ErrorKey`/`ErrorPayload`).
  * @template T - The type of data associated with the error
  */
-type GalaChainError<T> = {
+type GalaChainError<T> = StructuredGalaChainError & {
   /** The error information, either a string or structured error response */
-  error: string | GalaChainErrorResponse<T>;
+  error?: string | GalaChainErrorResponse<T>;
   /** Human-readable error message */
-  message: string;
+  message?: string;
   /** HTTP status code if applicable */
   statusCode?: number;
 };
@@ -64,12 +75,15 @@ export class GalaChainResponseError<T> extends Error {
   public readonly ErrorCode: number;
   /** Structured details from the response, when present */
   public readonly ErrorPayload?: unknown;
+  /** Transaction id from the response headers, when the gateway returned one */
+  public readonly Hash?: string;
 
   /**
    * Creates a new error response.
    * @param data - The error data to construct the response from
+   * @param hash - Optional transaction id from the response headers
    */
-  constructor(data: GalaChainError<T>) {
+  constructor(data: GalaChainError<T>, hash?: string) {
     const details = readResponseError(data);
     super(details.message);
     this.name = "GalaChainResponseError";
@@ -78,6 +92,7 @@ export class GalaChainResponseError<T> extends Error {
     this.Message = details.message;
     this.ErrorCode = details.code;
     this.ErrorPayload = details.payload;
+    this.Hash = hash;
   }
 }
 
@@ -87,30 +102,41 @@ function readResponseError<T>(data: GalaChainError<T>): {
   code: number;
   payload?: unknown;
 } {
-  const message = typeof data?.message === "string" ? data.message : "Request failed";
+  const fallbackMessage = typeof data?.message === "string" ? data.message : "Request failed";
+  const fallbackCode = typeof data?.statusCode === "number" ? data.statusCode : 500;
 
   if (typeof data?.error === "string") {
-    return { error: data.error, message, code: data.statusCode ?? 500 };
+    return { error: data.error, message: fallbackMessage, code: fallbackCode };
   }
 
   if (isStructuredError(data?.error)) {
-    return {
-      error: data.error.ErrorKey,
-      message,
-      code: data.error.ErrorCode ?? data.statusCode ?? 500,
-      payload: data.error.ErrorPayload
-    };
+    return readStructuredError(data.error, fallbackMessage, fallbackCode);
   }
 
-  return { error: "UNKNOWN", message, code: data?.statusCode ?? 500 };
+  if (isStructuredError(data)) {
+    return readStructuredError(data, fallbackMessage, fallbackCode);
+  }
+
+  return { error: "UNKNOWN", message: fallbackMessage, code: fallbackCode };
 }
 
-function isStructuredError(
-  error: unknown
-): error is { ErrorKey: string; ErrorCode?: number; ErrorPayload?: unknown } {
+function readStructuredError(
+  error: StructuredGalaChainError,
+  fallbackMessage: string,
+  fallbackCode: number
+): { error: string; message: string; code: number; payload?: unknown } {
+  return {
+    error: typeof error.ErrorKey === "string" ? error.ErrorKey : "UNKNOWN",
+    message: typeof error.Message === "string" ? error.Message : fallbackMessage,
+    code: typeof error.ErrorCode === "number" ? error.ErrorCode : fallbackCode,
+    payload: error.ErrorPayload
+  };
+}
+
+function isStructuredError(error: unknown): error is StructuredGalaChainError {
   return (
     typeof error === "object" &&
     error !== null &&
-    typeof (error as { ErrorKey?: unknown }).ErrorKey === "string"
+    ("ErrorKey" in error || "ErrorCode" in error || "ErrorPayload" in error)
   );
 }

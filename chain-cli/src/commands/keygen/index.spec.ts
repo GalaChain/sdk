@@ -60,4 +60,23 @@ describe("KeyGen Command", () => {
     await fs.unlink(`${target}.pub`);
     await fs.unlink(target);
   });
+
+  it("warns that permissions are not restricted automatically on Windows", async () => {
+    // Given
+    const target = path.resolve(__dirname, "./test-key-windows-warning");
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // When
+    await KeyGen.run([target]);
+
+    // Then
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/not restricted automatically on Windows/));
+
+    Object.defineProperty(process, "platform", { value: originalPlatform });
+    warnSpy.mockRestore();
+    await fs.unlink(`${target}.pub`);
+    await fs.unlink(target);
+  });
 });

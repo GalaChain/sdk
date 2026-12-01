@@ -47,8 +47,8 @@ export class NotATokenAuthorityError extends ForbiddenError {
 export class NftInstanceAllowanceMismatchError extends ValidationFailedError {
   constructor(instance: BigNumber, allowanceType: AllowanceType) {
     super(
-      `For NFTs Mint Allowances require an instance id of zero. ` +
-        `All other allowance types require a non-zero instance id. ` +
+      `Mint Allowances require an instance id of zero, for both fungible and non-fungible classes. ` +
+        `All other allowance types require a non-zero instance id for non-fungible classes. ` +
         `Instance id: (${instance}). AllowanceType: ${allowanceType}.`,
       { instance }
     );
@@ -58,5 +58,20 @@ export class NftInstanceAllowanceMismatchError extends ValidationFailedError {
 export class InvalidDecimalError extends ValidationFailedError {
   constructor(quantity: BigNumber, decimals: number) {
     super(`Quantity: ${quantity} has more than ${decimals} decimal places.`, { quantity, decimals });
+  }
+}
+
+export class FractionalNftBoundError extends ValidationFailedError {
+  constructor(field: string, quantity: BigNumber) {
+    super(`Token class ${field} for an NFT must be a whole number (got ${quantity.toFixed()}).`, {
+      field,
+      quantity
+    });
+  }
+}
+
+export class NonFungibleQuantityLimitError extends ValidationFailedError {
+  constructor() {
+    super("A quantity limit cannot be set for a non-fungible token class.");
   }
 }

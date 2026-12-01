@@ -126,8 +126,8 @@ export default class GalaJSONSerializer {
         value = Number(stringData);
         jsonForValidation = value;
 
-        if (isNaN(jsonForValidation)) {
-          throw new Error("fromBuffer could not convert data to number: " + stringData);
+        if (!Number.isFinite(jsonForValidation)) {
+          throw new Error("fromBuffer could not convert data to a finite number: " + stringData);
         }
         return { value, jsonForValidation };
       } else if (schema.type === "boolean") {
@@ -179,10 +179,12 @@ export default class GalaJSONSerializer {
         value = jsonForValidation;
       }
     } catch (err) {
+      // Report only the size of the unparsable input, not its content, so a
+      // malformed payload is not copied verbatim into the logs.
       logger.error(
         "fromBuffer could not parse data as JSON to allow it to be converted to type: " +
           JSON.stringify(schema.type),
-        stringData,
+        `input length: ${stringData.length}`,
         err
       );
       logger.error("Converting data to string and JSON.stringify-ing");

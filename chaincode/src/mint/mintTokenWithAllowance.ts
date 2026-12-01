@@ -15,6 +15,7 @@
 import {
   AllowanceType,
   TokenClassKey,
+  TokenInstance,
   TokenInstanceKey,
   TokenInstanceQueryKey,
   UserAlias,
@@ -24,6 +25,7 @@ import { BigNumber } from "bignumber.js";
 
 import { grantAllowance } from "../allowances";
 import { GalaChainContext } from "../types";
+import { MintTokenWithAllowanceInstanceError } from "./MintError";
 import { mintToken } from "./mintToken";
 
 export interface MintTokenWithAllowanceParams {
@@ -39,7 +41,14 @@ export async function mintTokenWithAllowance(
 ): Promise<Array<TokenInstanceKey>> {
   const { tokenClassKey, tokenInstance, quantity, owner } = params;
 
-  const response = await grantAllowance(ctx, {
+  // The granted mint allowance is redeemed at the fungible instance, so the grant must
+  // target the same instance. Reject a noncanonical instance instead of creating a grant
+  // in an incompatible namespace.
+  if (!tokenInstance.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE)) {
+    throw new MintTokenWithAllowanceInstanceError(tokenInstance);
+  }
+
+  const grantedAllowances = await grantAllowance(ctx, {
     tokenInstance: await createValidDTO(TokenInstanceQueryKey, { ...tokenClassKey, instance: tokenInstance }),
     allowanceType: AllowanceType.Mint,
     quantities: [{ user: ctx.callingUser, quantity }],
@@ -47,11 +56,15 @@ export async function mintTokenWithAllowance(
     expires: 0
   });
 
+  // Redeem the allowance just granted for this call, so the mint spends it rather than an older
+  // eligible grant. That keeps the new grant from being left unused, where a later call sharing
+  // the same creation time would then be rejected as an overwrite of a still-useable allowance.
   const tokenInstanceArray = await mintToken(ctx, {
     tokenClassKey: tokenClassKey,
     owner,
     quantity,
-    authorizedOnBehalf: undefined
+    authorizedOnBehalf: undefined,
+    applicableAllowances: grantedAllowances
   });
 
   return tokenInstanceArray;

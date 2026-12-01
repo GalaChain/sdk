@@ -16,6 +16,7 @@ import {
   InvalidDecimalError,
   NftDecimalError,
   NftInstanceAllowanceMismatchError,
+  NonFungibleQuantityLimitError,
   NotATokenAuthorityError,
   TokenAlreadyExistsError,
   TokenClassNotFoundError
@@ -38,6 +39,7 @@ export {
   InvalidDecimalError,
   NotATokenAuthorityError,
   NftDecimalError,
+  NonFungibleQuantityLimitError,
   TokenClassNotFoundError,
   NftInstanceAllowanceMismatchError,
   TokenAlreadyExistsError

@@ -40,12 +40,22 @@ const DEFAULT_PUBLIC_KEYS_DIR = "keys";
 const DEFAULT_ADMIN_PRIVATE_KEY_NAME = "gc-admin-key";
 const DEFAULT_DEV_PRIVATE_KEY_NAME = "gc-dev-key";
 const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 function requestConfig<T extends object>(
   config: T,
   signal?: AbortSignal
-): T & { timeout: number; signal?: AbortSignal } {
-  return { timeout: REQUEST_TIMEOUT_MS, signal, ...config };
+): T & { timeout: number; signal?: AbortSignal; maxContentLength: number; maxBodyLength: number } {
+  return {
+    timeout: REQUEST_TIMEOUT_MS,
+    signal,
+    // Bound buffered response reads (decompressed) so a misbehaving endpoint cannot
+    // force unlimited memory allocation before the body is parsed.
+    maxContentLength: DEFAULT_MAX_RESPONSE_BYTES,
+    maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES,
+    ...config
+  };
 }
 
 export interface Config {
@@ -125,10 +135,45 @@ export async function getDeploymentResponse(params: {
   return readDeploymentResponse(response.data);
 }
 
+const DEPLOYED_STATUS = "CC_DEPLOYED";
+
 function deploymentField(data: Record<string, unknown>, field: string): string {
   const value = data[field];
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`Deployment response is missing ${field}.`);
+  }
+  return value;
+}
+
+function optionalNetwork(data: Record<string, unknown>): string | undefined {
+  const value = data.network;
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Deployment response is missing network.");
+  }
+  return value;
+}
+
+function readSequence(data: Record<string, unknown>, required: boolean): number | undefined {
+  const value = data.sequence;
+  if (!required && (value === undefined || value === null)) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error("Deployment response is missing sequence.");
+  }
+  return value;
+}
+
+function readImageName(data: Record<string, unknown>, required: boolean): string | null {
+  const value = data.imageName;
+  if (!required && (value === undefined || value === null)) {
+    return null;
+  }
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Deployment response is missing imageName.");
   }
   return value;
 }
@@ -139,9 +184,6 @@ export function readDeploymentResponse(data: unknown): ChaincodeInfoDto {
   }
 
   const record = data as Record<string, unknown>;
-  if (typeof record.sequence !== "number" || !Number.isInteger(record.sequence)) {
-    throw new Error("Deployment response is missing sequence.");
-  }
   if (
     !Array.isArray(record.developersPublicKeys) ||
     record.developersPublicKeys.some((key) => typeof key !== "string")
@@ -149,16 +191,23 @@ export function readDeploymentResponse(data: unknown): ChaincodeInfoDto {
     throw new Error("Deployment response is missing developersPublicKeys.");
   }
 
+  // Pre-deployment responses legitimately omit network and sequence and report a
+  // null imageName. A confirmed deployed artifact must report all of them.
+  const isDeployed = record.status === DEPLOYED_STATUS;
+  const network = isDeployed ? deploymentField(record, "network") : optionalNetwork(record);
+  const sequence = readSequence(record, isDeployed);
+  const imageName = readImageName(record, isDeployed);
+
   return {
-    network: deploymentField(record, "network"),
     channel: deploymentField(record, "channel"),
     chaincode: deploymentField(record, "chaincode"),
     adminPublicKey: deploymentField(record, "adminPublicKey"),
     developersPublicKeys: record.developersPublicKeys as string[],
-    imageName: deploymentField(record, "imageName"),
-    sequence: record.sequence,
+    imageName,
     status: deploymentField(record, "status"),
     lastUpdated: deploymentField(record, "lastUpdated"),
+    ...(network !== undefined ? { network } : {}),
+    ...(sequence !== undefined ? { sequence } : {}),
     ...(typeof record.operationId === "string" ? { operationId: record.operationId } : {}),
     ...(typeof record.imageDigest === "string" ? { imageDigest: record.imageDigest } : {})
   };
@@ -170,11 +219,38 @@ function imageRepository(imageTag: string): string {
   return colon > slash ? imageTag.slice(0, colon) : imageTag;
 }
 
+// Normalize a repository name to its fully qualified form so that familiar Docker Hub
+// spellings (example, library/example, docker.io/library/example) compare as equal.
+function canonicalRepository(repository: string): string {
+  const slash = repository.indexOf("/");
+  const firstComponent = slash === -1 ? "" : repository.slice(0, slash);
+  const hasDomain =
+    slash !== -1 &&
+    (firstComponent.includes(".") || firstComponent.includes(":") || firstComponent === "localhost");
+
+  let domain = hasDomain ? firstComponent : "docker.io";
+  let remainder = hasDomain ? repository.slice(slash + 1) : repository;
+
+  if (domain === "index.docker.io") {
+    domain = "docker.io";
+  }
+  if (domain === "docker.io" && !remainder.includes("/")) {
+    remainder = `library/${remainder}`;
+  }
+
+  return `${domain}/${remainder}`;
+}
+
 function registryDigest(imageTag: string, repoDigests: unknown): string {
-  const repository = imageRepository(imageTag);
-  const prefix = `${repository}@`;
+  const repository = canonicalRepository(imageRepository(imageTag));
   const matches = Array.isArray(repoDigests)
-    ? repoDigests.filter((entry): entry is string => typeof entry === "string" && entry.startsWith(prefix))
+    ? repoDigests.filter((entry): entry is string => {
+        if (typeof entry !== "string") {
+          return false;
+        }
+        const at = entry.indexOf("@");
+        return at !== -1 && canonicalRepository(entry.slice(0, at)) === repository;
+      })
     : [];
 
   if (matches.length !== 1) {
@@ -183,7 +259,7 @@ function registryDigest(imageTag: string, repoDigests: unknown): string {
     );
   }
 
-  const digest = matches[0].slice(prefix.length);
+  const digest = matches[0].slice(matches[0].indexOf("@") + 1);
   if (!/^sha256:[a-f0-9]{64}$/.test(digest)) {
     throw new Error(`Docker image ${imageTag} has an unsupported registry digest ${digest}.`);
   }
@@ -191,16 +267,21 @@ function registryDigest(imageTag: string, repoDigests: unknown): string {
   return digest;
 }
 
-export function getChaincodeImageInfo(imageTag: string): {
+export function getChaincodeImageInfo(
+  imageTag: string,
+  timeoutMs: number = DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS
+): {
   contracts: { contractName: string }[];
   imageArchitecture: string;
   imageDigest: string;
 } {
+  const deadline = Date.now() + timeoutMs;
+
   // Using execFileSync with argument array to prevent command injection
   const inspectCommandDesc = `docker inspect <imageTag>`;
   let dockerJson;
   try {
-    const dockerImageInspect = execFileSync("docker", ["inspect", imageTag]);
+    const dockerImageInspect = execFileSync("docker", ["inspect", imageTag], timeoutMs);
     dockerJson = JSON.parse(dockerImageInspect);
   } catch (e) {
     throw new Error(`Invalid output of 'docker inspect' command:\n\n  ${inspectCommandDesc}\n\nError: ${e}`);
@@ -221,14 +302,20 @@ export function getChaincodeImageInfo(imageTag: string): {
   const getContractNamesCommandDesc = `docker run --rm <imageTag> lib/src/cli.js get-contract-names`;
   let response = "<command-not-executed-yet>";
 
+  const remainingTimeoutMs = deadline - Date.now();
+  if (remainingTimeoutMs <= 0) {
+    throw new Error(
+      `There was an error while executing the following command:\n\n  ${getContractNamesCommandDesc}\n\n` +
+        `Error: the deployment deadline was already reached after 'docker inspect' completed.`
+    );
+  }
+
   try {
-    const rawOutput = execFileSync("docker", [
-      "run",
-      "--rm",
-      imageTag,
-      "lib/src/cli.js",
-      "get-contract-names"
-    ]);
+    const rawOutput = execFileSync(
+      "docker",
+      ["run", "--rm", imageTag, "lib/src/cli.js", "get-contract-names"],
+      remainingTimeoutMs
+    );
     // Get the last non-empty line (equivalent to `tail -n 1`)
     const lines = rawOutput.split("\n").filter((line) => line.trim() !== "");
     response = lines[lines.length - 1] ?? "";
@@ -261,13 +348,14 @@ export function getChaincodeImageInfo(imageTag: string): {
 
 export async function deployChaincode(params: {
   privateKey: string;
+  operationId: string;
   imageTag: string;
   imageDigest: string;
   chaincode: string;
   contracts: { contractName: string }[];
   signal?: AbortSignal;
 }): Promise<{ operationId: string }> {
-  const operationId = nanoid();
+  const operationId = params.operationId;
   const dto: DeployChaincodeDto = {
     operationId,
     imageTag: params.imageTag,
@@ -292,7 +380,7 @@ export async function deployChaincode(params: {
       )
     )
     .catch((error) => {
-      throw new Error(axiosErrorMessage(error));
+      throw new Error(`${axiosErrorMessage(error)} (operation ID: ${operationId})`);
     });
 
   return { operationId };
@@ -300,12 +388,14 @@ export async function deployChaincode(params: {
 
 export async function registerChaincode(params: {
   privateKey: string;
+  operationId: string;
   adminPublicKey: string;
   developersPublicKeys: string[];
   signal?: AbortSignal;
 }) {
+  const operationId = params.operationId;
   const dto: RegisterChaincodeDto = {
-    operationId: nanoid(),
+    operationId,
     channelAdminPublicKey: params.adminPublicKey,
     publicKeys: params.developersPublicKeys
   };
@@ -326,10 +416,25 @@ export async function registerChaincode(params: {
       )
     )
     .catch((error) => {
-      throw new Error(axiosErrorMessage(error));
+      throw new Error(`${axiosErrorMessage(error)} (operation ID: ${operationId})`);
     });
 
   return response.data;
+}
+
+/**
+ * The mode option on fs.mkdirSync/fs.writeFileSync restricts access on POSIX systems but has no effect
+ * on Windows, which uses ACLs instead. Warn so a generated key is not assumed to be protected.
+ */
+export function warnIfWindows(platform: NodeJS.Platform = process.platform): void {
+  if (platform !== "win32") {
+    return;
+  }
+
+  console.warn(
+    "Warning: file permissions on the private key are not restricted automatically on Windows. " +
+      "Keep private key files in a location only the current user can read (for example inside the user profile)."
+  );
 }
 
 export async function generateKeys(projectPath: string): Promise<void> {
@@ -352,12 +457,13 @@ export async function generateKeys(projectPath: string): Promise<void> {
   fs.writeFileSync(`${keysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}.pub`, adminPublicKey);
   fs.writeFileSync(`${keysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}.pub`, devPublicKey);
 
-  fs.writeFileSync(`${privateKeysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}`, adminPrivateKey.toString(), {
-    mode: 0o600
-  });
-  fs.writeFileSync(`${privateKeysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}`, devPrivateKey.toString(), {
-    mode: 0o600
-  });
+  const adminPrivateKeyPath = `${privateKeysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}`;
+  fs.writeFileSync(adminPrivateKeyPath, adminPrivateKey.toString(), { mode: 0o600 });
+
+  const devPrivateKeyPath = `${privateKeysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}`;
+  fs.writeFileSync(devPrivateKeyPath, devPrivateKey.toString(), { mode: 0o600 });
+
+  warnIfWindows();
 
   console.log(`Chaincode name:         ${chaincodeName}`);
   console.log(`Public keys directory:  ${keysPath}`);
@@ -408,13 +514,25 @@ function comparePrereleaseIdentifiers(a: string, b: string): number {
   const aNumeric = /^\d+$/.test(a);
   const bNumeric = /^\d+$/.test(b);
   if (aNumeric && bNumeric) {
-    return Math.sign(parseInt(a, 10) - parseInt(b, 10));
+    return compareNumericIdentifiers(a, b);
   }
   if (aNumeric !== bNumeric) {
     // numeric identifiers are lower than alphanumeric ones
     return aNumeric ? -1 : 1;
   }
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Compares digit-only identifiers without converting them to Number, so identifiers
+// above Number.MAX_SAFE_INTEGER keep their precision. A longer identifier (after
+// stripping leading zeros) is numerically greater; equal-length identifiers compare lexically.
+function compareNumericIdentifiers(a: string, b: string): number {
+  const aTrimmed = a.replace(/^0+(?=\d)/, "");
+  const bTrimmed = b.replace(/^0+(?=\d)/, "");
+  if (aTrimmed.length !== bTrimmed.length) {
+    return Math.sign(aTrimmed.length - bTrimmed.length);
+  }
+  return aTrimmed < bTrimmed ? -1 : aTrimmed > bTrimmed ? 1 : 0;
 }
 
 function parseVersion(version: string): { release: number[]; prerelease: string[] } {
@@ -547,23 +665,32 @@ export async function saveApiConfig(
     throw new Error("Invalid arguments: contracts, channel and chaincodeName must have the same length");
   }
 
-  const apiConfig = {
-    channels: channel.map((channel, index) =>
-      getApiConfigForChannel(channel, chaincodeName[index], contracts[index])
-    )
-  };
-
+  // Repeated references to the same channel combine their contracts into one channel
+  // entry. Only distinct channels that resolve to the same API path fragment collide.
+  const channelsByName = new Map<string, ApiChannelConfig>();
   const channelsByPathFragment = new Map<string, string>();
-  for (const { pathFragment, channelName } of apiConfig.channels) {
-    const existing = channelsByPathFragment.get(pathFragment);
-    if (existing !== undefined) {
+
+  channel.forEach((channelName, index) => {
+    const built = getApiConfigForChannel(channelName, chaincodeName[index], contracts[index]);
+
+    const existingChannel = channelsByName.get(channelName);
+    if (existingChannel !== undefined) {
+      mergeChannelContracts(existingChannel, built);
+      return;
+    }
+
+    const existingName = channelsByPathFragment.get(built.pathFragment);
+    if (existingName !== undefined) {
       throw new Error(
-        `Channels "${existing}" and "${channelName}" have the same API path fragment "${pathFragment}". ` +
+        `Channels "${existingName}" and "${channelName}" have the same API path fragment "${built.pathFragment}". ` +
           "Use channel names that differ after removing the -channel suffix."
       );
     }
-    channelsByPathFragment.set(pathFragment, channelName);
-  }
+    channelsByPathFragment.set(built.pathFragment, channelName);
+    channelsByName.set(channelName, built);
+  });
+
+  const apiConfig = { channels: [...channelsByName.values()] };
 
   // Ensure directory exists
   if (!fs.existsSync(dir)) {
@@ -575,11 +702,43 @@ export async function saveApiConfig(
   fs.writeFileSync(apiConfigPath, JSON.stringify(apiConfig, null, 2));
 }
 
-function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string) {
+interface ApiContractConfig {
+  contractName: string;
+  chaincodeName: string;
+  pathFragment: string;
+}
+
+interface ApiChannelConfig {
+  pathFragment: string;
+  channelName: string;
+  asLocalHost: boolean;
+  contracts: ApiContractConfig[];
+}
+
+// Append the contracts of a second reference to the same channel, rejecting any
+// contract whose API path fragment already exists on that channel.
+function mergeChannelContracts(target: ApiChannelConfig, source: ApiChannelConfig): void {
+  const seen = new Set(target.contracts.map((contract) => contract.pathFragment));
+  for (const contract of source.contracts) {
+    if (seen.has(contract.pathFragment)) {
+      throw new Error(
+        `Duplicate contract path fragment "${contract.pathFragment}" on channel "${target.channelName}".`
+      );
+    }
+    seen.add(contract.pathFragment);
+    target.contracts.push(contract);
+  }
+}
+
+function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string): ApiChannelConfig {
   const contractNamesArr = JSON.parse(contracts) as { contractName?: unknown }[];
 
   if (!contractNamesArr || !Array.isArray(contractNamesArr)) {
     throw new Error(`Invalid contracts JSON: ${contracts}`);
+  }
+
+  if (contractNamesArr.length === 0) {
+    throw new Error(`Channel "${channel}" requires at least one contract.`);
   }
 
   const seenNames = new Set<string>();
@@ -753,13 +912,23 @@ export async function streamLogs(
     clearTimeout(timer);
 
     const stream = response.data as Readable;
+    const contentType = response.headers?.["content-type"];
+    if (typeof contentType !== "string" || !contentType.toLowerCase().includes("text/event-stream")) {
+      stream.destroy();
+      throw new FetchLogsError(
+        `Log stream response had content type '${contentType ?? "unknown"}' instead of text/event-stream.`
+      );
+    }
+
     const decoder = new StringDecoder("utf8");
     const abortStream = () => stream.destroy(new Error("Log stream cancelled."));
     controller.signal.addEventListener("abort", abortStream, { once: true });
 
     await new Promise<void>((resolve, reject) => {
       const fail = (error: unknown) => {
+        controller.signal.removeEventListener("abort", abortStream);
         stream.removeAllListeners();
+        stream.destroy();
         reject(error instanceof Error ? error : new Error(String(error)));
       };
 
@@ -790,6 +959,7 @@ export async function streamLogs(
     });
   } catch (error) {
     clearTimeout(timer);
+    destroyErrorResponseStream(error);
     if (
       error instanceof UnauthorizedError ||
       error instanceof BadRequestError ||
@@ -805,6 +975,18 @@ export async function streamLogs(
   } finally {
     clearTimeout(timer);
     params.signal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+// A rejected streamed request can carry an unconsumed response body. Destroy it so the
+// underlying connection is released instead of being left open.
+function destroyErrorResponseStream(error: unknown): void {
+  if (!axios.isAxiosError(error)) {
+    return;
+  }
+  const data = error.response?.data as Partial<Readable> | undefined;
+  if (data && typeof data.destroy === "function") {
+    data.destroy();
   }
 }
 

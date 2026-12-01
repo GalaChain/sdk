@@ -12,7 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, RuntimeError, TokenClassKey, TokenMintRequest } from "@gala-chain/api";
+import {
+  ChainObject,
+  FetchMintRequestsDto,
+  RuntimeError,
+  TokenClassKey,
+  TokenMintRequest,
+  ValidationFailedError
+} from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
 import { blockTimeout, generateInverseTimeKey, inverseKeyLength } from "../utils";
@@ -21,7 +28,8 @@ export async function mintRequestsByTimeRange(
   ctx: GalaChainContext,
   tokenClass: TokenClassKey,
   startTimestamp?: number | undefined,
-  endTimestamp?: number | undefined
+  endTimestamp?: number | undefined,
+  limit?: number | undefined
 ): Promise<TokenMintRequest[]> {
   // assuming start/end timestamps are more intuitive for a client constructing a dto,
   // we redefine here in code as recent / oldest to work with our inverted index:
@@ -33,7 +41,7 @@ export async function mintRequestsByTimeRange(
   const recentTimeKey = generateInverseTimeKey(mostRecentTime);
   const oldestTimeKey = generateInverseTimeKey(oldestTime);
 
-  const requestEntries = await mintRequestsByTimeKeys(ctx, tokenClass, recentTimeKey, oldestTimeKey);
+  const requestEntries = await mintRequestsByTimeKeys(ctx, tokenClass, recentTimeKey, oldestTimeKey, limit);
 
   return requestEntries;
 }
@@ -42,8 +50,16 @@ export async function mintRequestsByTimeKeys(
   ctx: GalaChainContext,
   tokenClass: TokenClassKey,
   recentTimeKey: string,
-  oldestTimeKey: string
+  oldestTimeKey: string,
+  limit?: number | undefined
 ): Promise<TokenMintRequest[]> {
+  if (limit !== undefined && limit > FetchMintRequestsDto.MAX_LIMIT) {
+    throw new ValidationFailedError(
+      `${FetchMintRequestsDto.MAX_LIMIT} is the maximum number of results ` +
+        `per page permitted by this contract method, received request for ${limit} results.`
+    );
+  }
+  const pageLimit = limit ?? FetchMintRequestsDto.DEFAULT_LIMIT;
   const startKey = ChainObject.joinKeyParts([
     TokenMintRequest.INDEX_KEY,
     tokenClass.collection,
@@ -75,9 +91,16 @@ export async function mintRequestsByTimeKeys(
         const entry: TokenMintRequest = TokenMintRequest.deserialize(TokenMintRequest, stringResult);
 
         // Inverted time keys order our entries most recent first in the LevelDB key space.
-        // By using unshift(), we are filling our working array with the oldest results first,
-        // in order to iterate minting/fulfillment in the order received.
-        requestEntries.unshift(entry);
+        // Append while scanning and reverse once below, so building oldest-first order stays
+        // linear instead of shifting every collected entry on each insert.
+        requestEntries.push(entry);
+
+        // Read at most one entry beyond the page limit so we can detect that the
+        // range holds more records than permitted without materializing the whole
+        // dataset.
+        if (requestEntries.length > pageLimit) {
+          break;
+        }
       }
     }
   } catch (e) {
@@ -86,6 +109,18 @@ export async function mintRequestsByTimeKeys(
         `startKey ${startKey}, endKey ${endKey}: ${e?.message ?? e}`
     );
   }
+
+  // Fail rather than silently returning only part of the range. The caller must
+  // narrow the time range or raise limit (up to the permitted maximum).
+  if (requestEntries.length > pageLimit) {
+    throw new ValidationFailedError(
+      `The requested time range holds more than ${pageLimit} mint requests. ` +
+        `Narrow the time range or raise limit (up to ${FetchMintRequestsDto.MAX_LIMIT}).`
+    );
+  }
+
+  // Reverse once to iterate minting/fulfillment in the order received (oldest first).
+  requestEntries.reverse();
 
   return requestEntries;
 }

@@ -13,15 +13,18 @@
  * limitations under the License.
  */
 import {
+  ChainObject,
   FeeAccelerationRateType,
   FeeChannelPaymentReceipt,
   FeeCodeDefinition,
   FeeCodeDefinitionDto,
   FeePendingBalance,
+  FeeProperties,
   FeeReceiptStatus,
   FeeThresholdUses,
   FeeUserPaymentReceipt,
   PaymentRequiredError,
+  ValidationFailedError,
   createValidChainObject,
   createValidSubmitDTO
 } from "@gala-chain/api";
@@ -30,9 +33,11 @@ import BigNumber from "bignumber.js";
 import { instanceToInstance, plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
+import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
 import { txUnixTimeToDateIndexKeys } from "../utils";
 import { galaFeeGate, incrementCumulativeUsesAndCalculateFee } from "./galaFeeGate";
+import { galaFeePropertiesIdentifier } from "./galaFeeProperties";
 
 describe("feeGate", () => {
   const feeCode1 = "testCode";
@@ -131,6 +136,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -143,6 +149,106 @@ describe("feeGate", () => {
 
     // When
     const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toEqual(undefined);
+    expect(getWrites()).toEqual(
+      writesMap(
+        expectedBalanceWrite,
+        expectedChannelPaymentReceipt,
+        expectedUserPaymentReceipt,
+        expectedUsageWrite
+      )
+    );
+  });
+
+  it("should reject when the calculated fee exceeds the caller's maximum acceptable fee", async () => {
+    // Given
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber(feeThreshold),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userThresholdUses, userPendingBalance);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1, maxAcceptableFee: new BigNumber("0") })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("should proceed when the calculated fee is within the caller's maximum acceptable fee", async () => {
+    // Given
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber(feeThreshold),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userThresholdUses, userPendingBalance);
+
+    const expectedUsageWrite = instanceToInstance(userThresholdUses);
+    expectedUsageWrite.cumulativeUses = userThresholdUses.cumulativeUses.plus("1");
+    expectedUsageWrite.cumulativeFeeQuantity = userThresholdUses.cumulativeFeeQuantity.plus(
+      feeCodeDefinition1.baseQuantity
+    );
+
+    const expectedBalanceWrite = userPendingBalance.copy();
+    expectedBalanceWrite.quantity = userPendingBalance.quantity.minus(feeCodeDefinition1.baseQuantity);
+
+    const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+
+    const expectedChannelPaymentReceipt = await createValidChainObject(FeeChannelPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: feeCodeDefinition1.baseQuantity,
+      status: FeeReceiptStatus.Open
+    });
+
+    const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: feeCodeDefinition1.baseQuantity,
+      status: FeeReceiptStatus.Open
+    });
+
+    // When
+    const result = await galaFeeGate(ctx, {
+      feeCode: feeCode1,
+      maxAcceptableFee: feeCodeDefinition1.baseQuantity
+    })
       .then(() => ctx.stub.flushWrites())
       .catch((e) => e);
 
@@ -204,6 +310,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -276,6 +383,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -353,6 +461,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -434,6 +543,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -572,6 +682,34 @@ describe("feeGate", () => {
     expect(getWrites()).toEqual(writesMap(expectedUsageWrite));
   });
 
+  it("should propagate a usage read failure instead of resetting usage to a first use", async () => {
+    // Given
+    const useThresholdChainKey = ChainObject.getCompositeKeyFromParts(FeeThresholdUses.INDEX_KEY, [
+      feeCode1,
+      users.testUser1.identityKey
+    ]);
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeCodeDefinition1, userPendingBalance)
+      // Store unparseable data under the usage key so the read fails with a non-absence error.
+      .savedKVState({ key: useThresholdChainKey, value: "not-a-valid-chain-object" });
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(Error);
+    expect(getWrites()).toEqual({});
+  });
+
   it("should reject a negative fee acceleration rate", async () => {
     const definition = {
       feeCode: feeCode1,
@@ -642,6 +780,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -662,6 +801,147 @@ describe("feeGate", () => {
         expectedUsageWrite
       )
     );
+  });
+
+  it("routes payment by the reached tier, not the lowest tier", async () => {
+    // Given
+    const lowerTier = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: false
+    });
+
+    const higherTier = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("10"),
+      maxQuantity: new BigNumber("1000"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: true
+    });
+
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("9"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const expectedFeeAmount = higherTier.baseQuantity;
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(lowerTier, higherTier, userThresholdUses, userPendingBalance);
+
+    const { year, month, day } = txUnixTimeToDateIndexKeys(ctx.txUnixTime);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    const expectedUsageWrite = instanceToInstance(userThresholdUses);
+    expectedUsageWrite.cumulativeUses = new BigNumber("10");
+    expectedUsageWrite.cumulativeFeeQuantity = expectedFeeAmount;
+
+    const expectedBalanceWrite = instanceToInstance(userPendingBalance);
+    expectedBalanceWrite.quantity = userPendingBalance.quantity.minus(expectedFeeAmount);
+
+    const expectedChannelPaymentReceipt = plainToInstance(FeeChannelPaymentReceipt, {
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: expectedFeeAmount,
+      status: FeeReceiptStatus.Open
+    });
+
+    const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
+      year,
+      month,
+      day,
+      paidByUser: users.testUser1.identityKey,
+      txId: ctx.stub.getTxID(),
+      feeCode: feeCode1,
+      quantity: expectedFeeAmount,
+      status: FeeReceiptStatus.Open
+    });
+
+    expect(result).toEqual(undefined);
+    expect(getWrites()).toEqual(
+      writesMap(
+        expectedBalanceWrite,
+        expectedChannelPaymentReceipt,
+        expectedUserPaymentReceipt,
+        expectedUsageWrite
+      )
+    );
+  });
+
+  it("rejects a cross-channel fee finer than the payment token before debiting pending balance", async () => {
+    // Given
+    const feeToken = currency.tokenClass();
+    feeToken.decimals = 2;
+
+    const feeProperties = plainToInstance(FeeProperties, {
+      id: galaFeePropertiesIdentifier,
+      ...currency.tokenClassKeyPlain(),
+      instance: new BigNumber(0)
+    });
+
+    // Additive tier with a zero rate charges its baseQuantity of 0.004 on every use. The gate
+    // keeps that at three decimals, more than the two-decimal payment token supports.
+    const overPreciseDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("0.004"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("0"),
+      isCrossChannel: true
+    });
+
+    const userThresholdUses = await createValidChainObject(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("5"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    const userPendingBalance = await createValidChainObject(FeePendingBalance, {
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1000")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(feeProperties, feeToken, overPreciseDefinition, userThresholdUses, userPendingBalance);
+
+    // When
+    const result = await galaFeeGate(ctx, { feeCode: feeCode1 })
+      .then(() => ctx.stub.flushWrites())
+      .catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(ValidationFailedError);
+    expect(getWrites()).toEqual({});
   });
 
   it.each(["2", "0.5"])(
@@ -724,6 +1004,7 @@ describe("feeGate", () => {
       });
 
       const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+        openFeeCodes: [feeCode1],
         year,
         month,
         day,
@@ -803,6 +1084,7 @@ describe("feeGate", () => {
     });
 
     const expectedUserPaymentReceipt = plainToInstance(FeeUserPaymentReceipt, {
+      openFeeCodes: [feeCode1],
       year,
       month,
       day,
@@ -876,6 +1158,32 @@ describe("feeGate", () => {
     expect(result.feeAmount.isEqualTo(6)).toBe(true);
   });
 
+  it("keeps the fee at or below maxQuantity when the cap has sub-precision decimals", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0.000000019"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("10"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isLessThanOrEqualTo(definition.maxQuantity)).toBe(true);
+    expect(result.feeAmount.decimalPlaces() ?? 0).toBeLessThanOrEqual(FeeCodeDefinition.DECIMAL_PRECISION);
+  });
+
   it("caps a non-finite fee at maxQuantity", () => {
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,
@@ -918,6 +1226,143 @@ describe("feeGate", () => {
     expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(/usable amount/);
   });
 
+  it("keeps a zero-base exponential fee at zero instead of charging the cap", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("0"),
+      maxQuantity: new BigNumber("6"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("1023"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(0)).toBe(true);
+  });
+
+  it("keeps the growth of a rate just above one for a large use count", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1000"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("1.00000000000000001")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("999999999"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    // chargeableUses is 1e9. A native-number rate would round to exactly one and suppress all
+    // growth, leaving the fee at baseQuantity; BigNumber arithmetic keeps the rate distinct.
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isFinite()).toBe(true);
+    expect(result.feeAmount.isGreaterThan(definition.baseQuantity)).toBe(true);
+    expect(result.feeAmount.decimalPlaces() ?? 0).toBeLessThanOrEqual(FeeCodeDefinition.DECIMAL_PRECISION);
+  });
+
+  it("charges the cap when the exponential use count exceeds the supported exponent", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1000"),
+      maxQuantity: new BigNumber("50"),
+      feeAccelerationRateType: FeeAccelerationRateType.Exponential,
+      feeAccelerationRate: new BigNumber("1.00000000000000001")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("1000000000"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    // chargeableUses is 1e9 + 1, beyond the supported exponent, so the fee is treated as
+    // non-finite and bounded by maxQuantity.
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(50)).toBe(true);
+  });
+
+  it("charges the real logarithmic fee when the argument exceeds the native range", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Logarithmic,
+      feeAccelerationRate: new BigNumber("1e400")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // chargeableUses is 1, so the log argument is 1e400, whose exact natural log is 400 * ln(10).
+    const expectedFeeAmount = definition.baseQuantity
+      .plus(400 * Math.LN10)
+      .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(expectedFeeAmount)).toBe(true);
+  });
+
+  it("caps a logarithmic fee only when its real value exceeds the cap", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("100"),
+      feeAccelerationRateType: FeeAccelerationRateType.Logarithmic,
+      feeAccelerationRate: new BigNumber("1e400")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    // The real fee is 5 + 400 * ln(10) ≈ 926, which exceeds the cap of 100.
+    expect(result.feeAmount.isEqualTo(100)).toBe(true);
+  });
+
   it("does not treat a zero cap as a free fee", () => {
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,
@@ -958,5 +1403,99 @@ describe("feeGate", () => {
     });
 
     expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(/usable amount/);
+  });
+
+  it("rejects a Custom-only fee schedule on the generic gate", () => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Custom,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("3"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When & Then
+    expect(() => incrementCumulativeUsesAndCalculateFee([definition], uses)).toThrow(
+      /Custom fee acceleration/
+    );
+  });
+
+  it("falls back to a lower non-Custom tier on the generic gate", () => {
+    // Given
+    const additiveDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("1")
+    });
+    const customDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Custom,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("10"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([additiveDefinition, customDefinition], uses);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(12)).toBe(true);
+    expect(result.selectedDefinition).toEqual(additiveDefinition);
+  });
+
+  it("allows a Custom tier to be skipped when the caller opts in", () => {
+    // Given
+    const customDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("10"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("5"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Custom,
+      feeAccelerationRate: new BigNumber("2")
+    });
+    const additiveDefinition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("1"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Additive,
+      feeAccelerationRate: new BigNumber("1")
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("10"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([customDefinition, additiveDefinition], uses, true);
+
+    // Then
+    expect(result.feeAmount.isEqualTo(12)).toBe(true);
+    expect(result.selectedDefinition).toEqual(additiveDefinition);
   });
 });

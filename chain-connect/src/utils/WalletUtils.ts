@@ -41,6 +41,8 @@ export class WalletUtils {
    *
    * @param {string} uri - The URI to register the wallet.
    * @param {string} walletPublicKey - The public key of the wallet to be registered.
+   * @param {object} [options] - Registration options.
+   * @param {boolean} [options.allowInsecureHttp] - Accept a remote http URI, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere.
    *
    * Usage:
    *
@@ -49,14 +51,22 @@ export class WalletUtils {
    *
    * @returns {Promise<string>} - A promise that resolves to a success message after registration succeeds.
    */
-  static async registerWallet(uri: string, walletPublicKey: string): Promise<string> {
-    const { response } = await fetchWithTimeout(uri, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
+  static async registerWallet(
+    uri: string,
+    walletPublicKey: string,
+    options: { allowInsecureHttp?: boolean } = {}
+  ): Promise<string> {
+    const { response } = await fetchWithTimeout(
+      uri,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ publicKey: walletPublicKey })
       },
-      body: JSON.stringify({ publicKey: walletPublicKey })
-    });
+      { allowInsecureHttp: options.allowInsecureHttp }
+    );
     if (!response.ok) {
       throw new Error(`Unexpected response status: ${response.status}`);
     }
@@ -67,6 +77,8 @@ export class WalletUtils {
    * Creates a new random wallet and registers it with the provided service.
    *
    * @param {string} uri - The URI to register the wallet.
+   * @param {object} [options] - Registration options.
+   * @param {boolean} [options.allowInsecureHttp] - Accept a remote http URI, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere.
    *
    * Usage:
    *
@@ -75,9 +87,9 @@ export class WalletUtils {
    *
    * @returns {Promise<object>} Promise resolving to the created wallet credentials
    */
-  static async createAndRegisterRandomWallet(uri: string) {
+  static async createAndRegisterRandomWallet(uri: string, options: { allowInsecureHttp?: boolean } = {}) {
     const wallet = WalletUtils.createRandom();
-    await WalletUtils.registerWallet(uri, wallet.publicKey);
+    await WalletUtils.registerWallet(uri, wallet.publicKey, options);
     return wallet;
   }
 }

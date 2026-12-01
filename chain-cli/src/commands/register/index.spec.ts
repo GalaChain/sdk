@@ -119,3 +119,30 @@ it("should register a chaincode", async () => {
     expect(fullOutput).toContain(line);
   });
 });
+
+it("reports the operation ID when the registration request fails", async () => {
+  // Given
+  let submittedOperationId = "";
+  const originalPost = axios.post;
+  axios.post = jest.fn().mockImplementation((_url, body) => {
+    submittedOperationId = body.operationId;
+    return Promise.reject({ message: "Network Error" });
+  });
+
+  try {
+    // When
+    let thrown: Error | undefined;
+    try {
+      await Register.run(["--no-prompt"]);
+    } catch (error) {
+      thrown = error as Error;
+    }
+
+    // Then
+    expect(submittedOperationId).toBeTruthy();
+    expect(thrown?.message).toContain(`(operation ID: ${submittedOperationId})`);
+    expect(stdOut.join("\n")).toContain(`Operation ID: ${submittedOperationId}`);
+  } finally {
+    axios.post = originalPost;
+  }
+});

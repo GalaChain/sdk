@@ -16,7 +16,17 @@ import { ValidationFailedError } from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 export class VestingAllocationError extends ValidationFailedError {
-  constructor(maxSupply: BigNumber, totalAllocations: BigNumber) {
-    super(`Vesting Allocation total is not equal to token Max Supply`, { maxSupply, totalAllocations });
+  constructor(maxSupply: BigNumber, totalSupply: BigNumber, totalAllocations: BigNumber) {
+    super(
+      `Vesting Allocation total is not equal to the mintable supply remaining after the ` +
+        `requested initial totalSupply (maxSupply - totalSupply)`,
+      { maxSupply, totalSupply, totalAllocations }
+    );
+  }
+}
+
+export class VestingNonFungibleError extends ValidationFailedError {
+  constructor() {
+    super(`Vesting tokens must be fungible; isNonFungible must not be set to true`);
   }
 }

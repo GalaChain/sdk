@@ -232,8 +232,14 @@ export class TerminateTokenSwapDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
-    "Legacy FetchTokenSwapsDto. Provide a created-time lower bound as a Unix epoch timestamp in milliseconds (ms) to limit results, or leave empty to query all swaps."
+    "Legacy FetchTokenSwapsDto. Provide a created-time lower bound as a Unix epoch timestamp in milliseconds (ms) to limit results, or leave empty to query all swaps. " +
+    "Deprecated: use the indexed, paginated FetchTokenSwapsByInstanceOffered, FetchTokenSwapsByInstanceWanted, " +
+    "FetchTokenSwapsOfferedByUser, or FetchTokenSwapsOfferedToUser APIs instead."
 })
+/**
+ * @deprecated Use the indexed, paginated FetchTokenSwapsByInstanceOffered, FetchTokenSwapsByInstanceWanted,
+ * FetchTokenSwapsOfferedByUser, or FetchTokenSwapsOfferedToUser APIs instead.
+ */
 export class FetchTokenSwapsDto extends ChainCallDTO {
   @JSONSchema({
     description:
@@ -394,9 +400,13 @@ export class CleanTokenSwapsDto extends SubmitCallDTO {
 
 @JSONSchema({
   description:
-    "Response DTO for a CleanTokenSwaps request. If any deletes occurred, they will be provided in the deletes array."
+    "Response DTO for a CleanTokenSwaps request. If any deletes occurred, they will be provided in the deletes array. " +
+    "Records that were matched for cleanup but left in place because their key could not be deindexed are provided in the skipped array."
 })
 export class CleanTokenSwapsResponse extends SubmitCallDTO {
   @ArrayMinSize(0)
   deletes: TokenSwapRequest[];
+
+  @ArrayMinSize(0)
+  skipped: TokenSwapRequest[];
 }

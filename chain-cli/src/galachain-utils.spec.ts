@@ -15,7 +15,7 @@
 import axios from "axios";
 
 import { consts } from "./__test__/data";
-import { getDeploymentResponse, streamLogs } from "./galachain-utils";
+import { getDeploymentResponse, readDeploymentResponse, streamLogs } from "./galachain-utils";
 
 jest.mock("axios");
 
@@ -49,7 +49,11 @@ describe("service portal requests", () => {
 
     expect(mockedAxios.get).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ timeout: 30_000 })
+      expect.objectContaining({
+        timeout: 30_000,
+        maxContentLength: 10 * 1024 * 1024,
+        maxBodyLength: 10 * 1024 * 1024
+      })
     );
   });
 
@@ -64,6 +68,69 @@ describe("service portal requests", () => {
     ).rejects.toThrow(/Deployment response is missing/);
   });
 
+  it("accepts a registration response without network or sequence", () => {
+    // Given
+    const data = {
+      channel: "testnet01",
+      chaincode: consts.chaincodeName,
+      imageName: null,
+      status: "CH_CREATED",
+      adminPublicKey: consts.chaincodeAdminPublicKey,
+      lastUpdated: "2025-04-08T13:50:16.881Z",
+      developersPublicKeys: [consts.developerPublicKey]
+    };
+
+    // When
+    const result = readDeploymentResponse(data);
+
+    // Then
+    expect(result.status).toBe("CH_CREATED");
+    expect(result.imageName).toBeNull();
+    expect(result.network).toBeUndefined();
+    expect(result.sequence).toBeUndefined();
+  });
+
+  it("accepts a scheduled-deployment response with a null image name", () => {
+    // Given
+    const data = {
+      network: "TNT",
+      channel: "testnet01",
+      chaincode: consts.chaincodeName,
+      adminPublicKey: consts.chaincodeAdminPublicKey,
+      developersPublicKeys: [consts.developerPublicKey],
+      imageName: null,
+      sequence: 1,
+      status: "CC_DEPLOY_SCHEDULED",
+      lastUpdated: "2025-04-08T16:30:03.757Z"
+    };
+
+    // When
+    const result = readDeploymentResponse(data);
+
+    // Then
+    expect(result.status).toBe("CC_DEPLOY_SCHEDULED");
+    expect(result.imageName).toBeNull();
+    expect(result.sequence).toBe(1);
+  });
+
+  it("requires image-specific fields for a confirmed deployed artifact", () => {
+    // Given
+    const data = {
+      network: "TNT",
+      channel: "testnet01",
+      chaincode: consts.chaincodeName,
+      adminPublicKey: consts.chaincodeAdminPublicKey,
+      developersPublicKeys: [consts.developerPublicKey],
+      imageName: null,
+      sequence: 1,
+      status: "CC_DEPLOYED",
+      lastUpdated: "2025-04-08T16:30:03.757Z"
+    };
+
+    // When & Then
+    expect(() => readDeploymentResponse(data)).toThrow(/Deployment response is missing imageName/);
+  });
+
   it("bounds only the start of a log stream", async () => {
     jest.useFakeTimers();
     mockedAxios.get.mockResolvedValue({
@@ -76,7 +143,8 @@ describe("service portal requests", () => {
         removeAllListeners() {
           return undefined;
         }
-      }
+      },
+      headers: { "content-type": "text/event-stream" }
     });
 
     await streamLogs({ privateKey: consts.developerPrivateKey }, () => undefined);

@@ -14,13 +14,14 @@
  */
 import BigNumber from "bignumber.js";
 import { instanceToPlain, plainToInstance } from "class-transformer";
-import { ArrayMinSize, ArrayNotEmpty, IsString } from "class-validator";
+import { ArrayMinSize, ArrayNotEmpty, IsNotEmpty, IsString } from "class-validator";
 
 import { getValidationErrorMessages, signatures } from "../utils";
 import { getPayloadToSign } from "../utils/signatures/getPayloadToSign";
 import { BigNumberArrayProperty, BigNumberProperty } from "../validators";
+import { UserAlias } from "./UserAlias";
 import { asValidUserRef } from "./UserRef";
-import { ChainCallDTO, ClassConstructor } from "./dtos";
+import { ChainCallDTO, ClassConstructor, RegisterUserDto, validateDTO } from "./dtos";
 
 const getInstanceOrErrorInfo = async <T extends ChainCallDTO>(
   constructor: ClassConstructor<T>,
@@ -77,6 +78,44 @@ it("should allow EIP-712 domain and types", async () => {
     domain: { name: "GalaChain" },
     types: { Test: [{ name: "playerIds", type: "string[]" }] }
   });
+});
+
+it("should reject a types object nested deeper than the supported budget", async () => {
+  // Given
+  let deeplyNested: Record<string, unknown> = { leaf: 1 };
+  for (let i = 0; i < 20; i++) {
+    deeplyNested = { nested: deeplyNested };
+  }
+  const withTypedData = JSON.stringify({
+    playerIds: ["123"],
+    domain: { name: "GalaChain" },
+    types: deeplyNested
+  });
+
+  // When
+  const errors = await getPlainOrError(TestDtoWithArray, withTypedData);
+
+  // Then
+  expect(errors).toEqual(expect.arrayContaining([expect.stringContaining("isBoundedObject")]));
+});
+
+class TestDtoWithManyInvalidFields extends ChainCallDTO {}
+const MANY_INVALID_FIELD_COUNT = 100;
+for (let i = 0; i < MANY_INVALID_FIELD_COUNT; i++) {
+  IsNotEmpty()(TestDtoWithManyInvalidFields.prototype, `field${i}`);
+}
+
+it("should cap the combined message for a DTO with many invalid fields", async () => {
+  // Given
+  const dto = plainToInstance(TestDtoWithManyInvalidFields, {});
+
+  // When
+  const failed = validateDTO(dto);
+
+  // Then
+  await expect(failed).rejects.toThrow(/\.\.\. \(truncated\)$/);
+  const error: Error = await failed.catch((e) => e);
+  expect(error.message.length).toBeLessThan(4200);
 });
 
 it("should parse TestDtoWithArray", async () => {
@@ -286,6 +325,62 @@ describe("ChainCallDTO", () => {
     expect(signatures.isValid(signature2, stringPayload, pk2.publicKey)).toBe(true);
   });
 
+  it("should accept a uniqueKey at the maximum length", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      uniqueKey: "k".repeat(ChainCallDTO.MAX_UNIQUE_KEY_LENGTH)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "uniqueKey")).toBe(false);
+  });
+
+  it("should reject a uniqueKey beyond the maximum length", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      uniqueKey: "k".repeat(ChainCallDTO.MAX_UNIQUE_KEY_LENGTH + 1)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "uniqueKey")).toBe(true);
+  });
+
+  it("should accept multisig at the maximum number of signers", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      multisig: Array.from({ length: ChainCallDTO.MAX_MULTISIG_SIGNERS }, (_, i) => `sig-${i}`)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "multisig")).toBe(false);
+  });
+
+  it("should reject multisig beyond the maximum number of signers", async () => {
+    // Given
+    const dto = plainToInstance(TestDto, {
+      amounts: ["12.3"],
+      multisig: Array.from({ length: ChainCallDTO.MAX_MULTISIG_SIGNERS + 1 }, (_, i) => `sig-${i}`)
+    });
+
+    // When
+    const errors = await dto.validate();
+
+    // Then
+    expect(errors.some((e) => e.property === "multisig")).toBe(true);
+  });
+
   it("should throw an error when signing a multisig DTO with DER signatures", () => {
     // Given
     const k1 = signatures.genKeyPair();
@@ -303,5 +398,109 @@ describe("ChainCallDTO", () => {
 
     // Then
     expect(op).toThrow("DER signatures are not allowed for multisignature DTOs");
+  });
+});
+
+describe("ChainCallDTO signing domain", () => {
+  const original = process.env.GC_NETWORK;
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.GC_NETWORK;
+    } else {
+      process.env.GC_NETWORK = original;
+    }
+  });
+
+  function setNetwork(network: string | undefined) {
+    if (network === undefined) {
+      delete process.env.GC_NETWORK;
+    } else {
+      process.env.GC_NETWORK = network;
+    }
+  }
+
+  it.each([
+    ["STG", "GalaChainStage"],
+    ["DEV", "GalaChainDev"],
+    ["MNT", undefined],
+    [undefined, undefined]
+  ])("stamps on %s the domainName %s and signs it", (network, expected) => {
+    // Given
+    setNetwork(network);
+    const { privateKey, publicKey } = signatures.genKeyPair();
+
+    // When
+    const dto = new ChainCallDTO().signed(privateKey);
+
+    // Then
+    expect(dto.domainName).toEqual(expected);
+    expect(dto.isSignatureValid(publicKey)).toEqual(true);
+    const changed = Object.assign(new ChainCallDTO(), dto, { domainName: "GalaChainOther" });
+    expect(changed.isSignatureValid(publicKey)).toEqual(false);
+  });
+
+  it("keeps a domainName set by the caller", () => {
+    // Given
+    setNetwork("STG");
+    const dto = new ChainCallDTO();
+    dto.domainName = "GalaChainDev";
+
+    // When
+    const signed = dto.signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toEqual("GalaChainDev");
+  });
+
+  it("does not stamp a DTO signed as typed data", () => {
+    // Given
+    setNetwork("STG");
+    const dto = new ChainCallDTO();
+    dto.domain = { name: "GalaChainStage" };
+    dto.types = { ChainCallDTO: [] };
+
+    // When
+    const signed = dto.signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toBeUndefined();
+  });
+
+  it("does not change a DTO that a previous signer already signed", () => {
+    // Given
+    setNetwork(undefined);
+    const first = signatures.genKeyPair();
+    const second = signatures.genKeyPair();
+    const dto = new ChainCallDTO();
+    dto.signerAddress = asValidUserRef("client|multisig");
+    dto.dtoOperation = "asset-channel_basic-asset_PublicKeyContract:GetMyProfile";
+    dto.dtoExpiresAt = Date.now() + 60_000;
+    const once = dto.signed(first.privateKey);
+
+    // When
+    setNetwork("STG");
+    const twice = once.signed(second.privateKey);
+
+    // Then
+    expect(twice.domainName).toBeUndefined();
+    expect(twice.multisig).toHaveLength(2);
+  });
+
+  it("stamps the domainName before the public key proof", () => {
+    // Given
+    setNetwork("STG");
+    const user = signatures.genKeyPair();
+    const dto = new RegisterUserDto();
+    dto.user = "client|new-user" as UserAlias;
+    dto.publicKey = user.publicKey;
+
+    // When
+    const signed = dto.withPublicKeySignedBy(user.privateKey).signed(signatures.genKeyPair().privateKey);
+
+    // Then
+    expect(signed.domainName).toEqual("GalaChainStage");
+    const { publicKeySignature, ...rest } = signed;
+    expect(signatures.isValidSignature(publicKeySignature as string, rest, user.publicKey)).toEqual(true);
   });
 });

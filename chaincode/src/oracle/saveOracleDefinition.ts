@@ -76,7 +76,16 @@ export async function saveOracleDefinition(
   data.authorities = await Promise.all(
     data.authorities.map(async (authority) => {
       const alias = await resolveUserAlias(ctx, authority);
-      if (alias.startsWith("eth|") || isValidSystemUser(alias)) {
+
+      if (isValidSystemUser(alias)) {
+        throw new ValidationFailedError(
+          `Oracle authority cannot be the reserved system alias: ${alias}. ` +
+            `No identity can authenticate as this alias, so it can never sign an assertion.`,
+          { authority: alias }
+        );
+      }
+
+      if (alias.startsWith("eth|") || alias.startsWith("service|")) {
         return alias;
       }
 

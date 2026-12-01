@@ -55,16 +55,16 @@ verifyOpsInstance() {
     # Store the curl response and http code in variables
     local response
     local http_code
-    # Add --connect-timeout to avoid hanging
-    response=$(curl -s --connect-timeout 1 -w "\n%{http_code}" "$endpoint" 2>/dev/null || echo -e "\n000")
+    # Add --connect-timeout and --max-time to avoid hanging on a slow or stalled response
+    response=$(curl -s --connect-timeout 1 --max-time 5 -w "\n%{http_code}" "$endpoint" 2>/dev/null || echo -e "\n000")
     http_code=$(echo "$response" | tail -n1)  # Get last line (status code)
     response=$(echo "$response" | sed \$d)     # Get all but last line (response body)
     
-    # Check if curl succeeded and response contains valid JSON
+    # Check if curl succeeded and the body is JSON with a non-empty contracts list in which every contract reports a real version
     if [ "$http_code" = "200" ] && [ -n "$response" ]; then
-      # Check if response doesn't contain "contractVersion":"?.?.?" and empty contracts array
-      if ! echo "$response" | grep -q '"contractVersion":"?.?.?"' && \
-         ! echo "$response" | grep -q '"contracts":\[\]'; then
+      if echo "$response" | jq -e \
+        '((.contracts // []) | type == "array") and ((.contracts // []) | length > 0) and all(.contracts[]; (.contractVersion | type == "string") and (.contractVersion | length > 0) and (.contractVersion != "?.?.?"))' \
+        >/dev/null 2>&1; then
         echo "$response"
         echo -e "  [\033[32msuccess\033[0m]: ops-api $org is ready"
         return 0

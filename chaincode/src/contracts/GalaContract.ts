@@ -36,10 +36,11 @@ import {
 } from "@gala-chain/api";
 import { Contract } from "fabric-contract-api";
 
-import { PublicKeyService, UniqueTransactionService } from "../services";
+import { PublicKeyService, UniqueTransactionService, escapeControlCharacters } from "../services";
+import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
-import { getApiMethod, getApiMethods } from "./GalaContractApi";
+import { getApiMethod, getDispatchableApiMethods } from "./GalaContractApi";
 import { EVALUATE, GalaTransaction, SUBMIT, Submit } from "./GalaTransaction";
 import { applySavedRequests, hasPendingApplyRequests } from "./GalaTransactionRequest";
 import type { RequestMethodHandler } from "./GalaTransactionRequest";
@@ -54,12 +55,34 @@ export class BatchWriteLimitExceededError extends ValidationFailedError {
   }
 }
 
+export class BatchReadLimitExceededError extends ValidationFailedError {
+  constructor(readsLimit: number) {
+    super(
+      `Batch reads limit of ${readsLimit} keys exceeded. ` +
+        `This operation can be repeated with a smaller batch.`
+    );
+  }
+}
+
 export class BatchPartialSuccessRequiredError extends ChainError {
   public readonly code: ErrorCode;
 
-  constructor(index: number, error: GalaChainErrorResponse<unknown>) {
-    const message = `Batch operation with index ${index} failed with error: ${error.ErrorKey}: ${error.Message}`;
-    super(message, { index, error });
+  constructor(index: number, error: GalaChainErrorResponse<unknown>, retainedUniqueKeys: string[] = []) {
+    // The batch rolls back its business writes, but replay reservations consumed
+    // before the failure are kept. List them so a caller can reconcile a retry
+    // and knows which unique keys can no longer be reused. The keys are caller
+    // supplied, so escape control characters in the rendered message while
+    // keeping the raw values in the structured payload.
+    const retained =
+      retainedUniqueKeys.length > 0
+        ? ` Rolled back, but these replay reservations are kept: ${retainedUniqueKeys
+            .map(escapeControlCharacters)
+            .join(", ")}.`
+        : "";
+    const message =
+      `Batch operation with index ${index} failed with error: ${error.ErrorKey}: ${error.Message}.` +
+      retained;
+    super(message, { index, error, retainedUniqueKeys });
     this.code = error.ErrorCode;
   }
 }
@@ -125,45 +148,62 @@ export abstract class GalaContract extends Contract {
     // Fallback when beforeTransaction did not run (direct/unit calls, nested batch).
     this.ensureOtelTransactionSpan(ctx, methodName, params[0]);
 
-    // note: Fabric uses Promise<void> type, but actually it returns transaction result
-    return ctx.otel.run(() => super.aroundTransaction(ctx, fn, parameters));
+    try {
+      // note: Fabric uses Promise<void> type, but actually it returns transaction result
+      return await ctx.otel.run(() => super.aroundTransaction(ctx, fn, parameters));
+    } catch (err) {
+      // Fabric skips afterTransaction when the transaction throws (for example a rethrow
+      // after an external chaincode call), so finalize the SERVER span here as failed
+      // instead of leaving it unended.
+      await ctx.otel.end(true);
+      throw err;
+    }
   }
 
   public async afterTransaction(ctx: GalaChainContext, result: unknown): Promise<void> {
-    await super.afterTransaction(ctx, result);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    let failed = typeof result === "object" && result?.["Status"] === GalaChainResponseType.Error;
 
-    await ctx.otel.sendBound("fabric.afterTransaction", {}, async () => {
-      if (!ctx.isDryRun && typeof result === "object") {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        const status = result?.["Status"];
+    try {
+      await super.afterTransaction(ctx, result);
 
-        if (status === GalaChainResponseType.Success) {
-          await (ctx.stub as unknown as GalaChainStub).flushWrites();
-        } else if (status === GalaChainResponseType.Error) {
-          const stub = ctx.stub as unknown as GalaChainStub;
-          if (typeof stub.getWrites === "function") {
-            // Consume uniqueKey even when the business handler failed, so the
-            // same uniqueKey cannot be reused.
-            const uniqueKeyWrites = UniqueTransactionService.pickUniqueTransactionWrites(stub.getWrites());
-            if (Object.keys(uniqueKeyWrites).length > 0) {
-              stub.setWrites(uniqueKeyWrites);
-              stub.setDeletes({});
-              await stub.flushWrites();
+      await ctx.otel.sendBound("fabric.afterTransaction", {}, async () => {
+        if (!ctx.isDryRun && typeof result === "object") {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+          const status = result?.["Status"];
+
+          if (status === GalaChainResponseType.Success) {
+            await (ctx.stub as unknown as GalaChainStub).flushWrites();
+          } else if (status === GalaChainResponseType.Error) {
+            const stub = ctx.stub as unknown as GalaChainStub;
+            if (typeof stub.getWrites === "function") {
+              // Consume the request-attempt uniqueKey even when the business handler
+              // failed, so the same uniqueKey cannot be reused. Proofs flagged to roll
+              // back with their effect are left out, so they stay available for a retry.
+              const uniqueKeyWrites = UniqueTransactionService.pickUniqueTransactionWrites(stub.getWrites());
+              if (Object.keys(uniqueKeyWrites).length > 0) {
+                stub.setWrites(uniqueKeyWrites);
+                stub.setDeletes({});
+                await stub.flushWrites();
+              }
             }
           }
         }
-      }
 
-      ctx?.logger?.logTimeline(
-        "End Transaction",
-        ctx.stub.getFunctionAndParameters()?.fcn ?? this.getName(),
-        [{ chaincodeResult: result }]
-      );
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    const failed = typeof result === "object" && result?.["Status"] === GalaChainResponseType.Error;
-    await ctx.otel.end(failed);
+        ctx?.logger?.logTimeline(
+          "End Transaction",
+          ctx.stub.getFunctionAndParameters()?.fcn ?? this.getName(),
+          [{ chaincodeResult: result }]
+        );
+      });
+    } catch (err) {
+      // Fabric does not catch errors thrown from afterTransaction, so finalize the
+      // SERVER span here as failed before rethrowing instead of leaving it unended.
+      failed = true;
+      throw err;
+    } finally {
+      await ctx.otel.end(failed);
+    }
   }
 
   @GalaTransaction({
@@ -198,7 +238,7 @@ export abstract class GalaContract extends Contract {
   }
 
   public getContractAPI(): ContractAPI {
-    const methods = getApiMethods(this);
+    const methods = getDispatchableApiMethods(this);
     const contractName = this.getName();
     return { contractName, methods, contractVersion: this.version };
   }
@@ -220,7 +260,7 @@ export abstract class GalaContract extends Contract {
     allowedOrgs: [curatorOrgMsp]
   })
   public GetObjectHistory(ctx: GalaChainContext, dto: GetObjectHistoryDto): Promise<Record<string, unknown>> {
-    return getObjectHistory(ctx, dto.objectId);
+    return getObjectHistory(ctx, dto.objectId, dto.limit ?? GetObjectHistoryDto.DEFAULT_LIMIT, dto.bookmark);
   }
 
   @GalaTransaction({
@@ -255,13 +295,26 @@ export abstract class GalaContract extends Contract {
     }
 
     // If the signer address is provided, we use it to set the dry run on behalf of the user.
-    // Initially we don't fetch the actual registered user to get actual roles, but we use the default roles.
-    // That might be a future improvement.
+    // For an eth|<address> signer we load the stored profile by its address, so the preview
+    // uses the same alias, roles, signers and quorum a real authenticated call would. When no
+    // profile is saved for that address we keep the defaults below. Other alias forms (for
+    // example client| users) are not looked up and keep the defaults.
     else if (dto.signerAddress && isValidUserAlias(dto.signerAddress)) {
-      ctx.setDryRunOnBehalfOf({
-        alias: dto.signerAddress,
-        roles: [...UserProfile.DEFAULT_ROLES]
-      });
+      const ethAddress = dto.signerAddress.startsWith("eth|")
+        ? dto.signerAddress.slice("eth|".length)
+        : undefined;
+      const savedProfile = ethAddress ? await PublicKeyService.getUserProfile(ctx, ethAddress) : undefined;
+
+      if (savedProfile) {
+        ctx.setDryRunOnBehalfOf({
+          ...savedProfile
+        });
+      } else {
+        ctx.setDryRunOnBehalfOf({
+          alias: dto.signerAddress,
+          roles: [...UserProfile.DEFAULT_ROLES]
+        });
+      }
     }
 
     // If neither callerPublicKey nor signerAddress is provided, we throw an error.
@@ -269,23 +322,42 @@ export abstract class GalaContract extends Contract {
       throw new ValidationFailedError("Either callerPublicKey or signerAddress must be provided");
     }
 
+    // Bind the operation to the simulated method so the inner authorization
+    // checks the inner dto against that method, not the outer DryRun call.
+    // The outer DryRun operation is restored afterwards.
+    const outerOperation = ctx.operationCtx.methodName;
+    ctx.bindOperationMethod(`${this.getName()}:${method.methodName}`);
+
     // method needs to be executed first to populate reads, writes and deletes
-    const response = await this[method.methodName](ctx, internalDto);
+    let response: GalaChainResponse<unknown>;
+    try {
+      response = await this[method.methodName](ctx, internalDto);
+    } finally {
+      ctx.bindOperationMethod(outerOperation);
+    }
 
     const gcStub = ctx.stub as unknown as GalaChainStub;
 
+    // A failed simulated method keeps only the replay reservations that a real failed
+    // transaction would keep (see afterTransaction's Error branch); its business writes
+    // and deletes are discarded, so report the same effective set here.
+    const effectiveWrites = GalaChainResponse.isError(response)
+      ? UniqueTransactionService.pickUniqueTransactionWrites(gcStub.getWrites())
+      : gcStub.getWrites();
+    const effectiveDeletes = GalaChainResponse.isError(response) ? {} : gcStub.getDeletes();
+
     return await createValidDTO(DryRunResultDto, {
       response,
-      writes: Object.fromEntries(Object.entries(gcStub.getWrites()).map(([k, v]) => [k, v.toString()])),
+      writes: Object.fromEntries(Object.entries(effectiveWrites).map(([k, v]) => [k, v.toString()])),
       reads: Object.fromEntries(Object.entries(gcStub.getReads()).map(([k, v]) => [k, v.toString()])),
-      deletes: gcStub.getDeletes()
+      deletes: effectiveDeletes
     });
   }
 
   @GalaTransaction({
     type: SUBMIT,
     in: BatchDto,
-    out: "object",
+    out: { arrayOf: "object" },
     enforceUniqueKey: true,
     description: "Submit a batch of transactions",
     allowedOrgs: [process.env.CURATOR_ORG_MSP ?? "CuratorOrg"]
@@ -336,6 +408,9 @@ export abstract class GalaContract extends Contract {
           // Do not flush — outer afterTransaction flushes once.
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
+          if (nestedFailed) {
+            setSpanFailed(span, GalaChainResponse.isError(opResponse) ? opResponse.Message : undefined);
+          }
           await sandboxCtx.otel.end(nestedFailed);
 
           // Always keep the inner uniqueKey. Business writes still merge only
@@ -357,7 +432,8 @@ export abstract class GalaContract extends Contract {
 
       // Store the first error if it's the first error we encounter.
       if (batchDto.noPartialSuccess === true && GalaChainResponse.isError(response)) {
-        throw new BatchPartialSuccessRequiredError(index, response);
+        const retainedUniqueKeys = UniqueTransactionService.retainedUniqueKeys(ctx.stub.getWrites());
+        throw new BatchPartialSuccessRequiredError(index, response, retainedUniqueKeys);
       }
     }
 
@@ -391,7 +467,7 @@ export abstract class GalaContract extends Contract {
   @GalaTransaction({
     type: EVALUATE,
     in: BatchDto,
-    out: "object",
+    out: { arrayOf: "object" },
     description: "Evaluate a batch of transactions"
   })
   public async BatchEvaluate(
@@ -399,6 +475,9 @@ export abstract class GalaContract extends Contract {
     batchDto: BatchDto
   ): Promise<GalaChainResponse<unknown>[]> {
     const responses: GalaChainResponse<unknown>[] = [];
+    const softReadsLimit = batchDto.readsLimit ?? BatchDto.READS_DEFAULT_LIMIT;
+    const readsLimit = Math.min(softReadsLimit, BatchDto.READS_HARD_LIMIT);
+    let readsCount = 0;
 
     for (const [index, op] of batchDto.operations.entries()) {
       const response = await ctx.otel.send(
@@ -406,15 +485,23 @@ export abstract class GalaContract extends Contract {
         {
           "gala.batch.index": index,
           "gala.batch.method": op.method,
-          "gala.batch.type": "evaluate"
+          "gala.batch.type": "evaluate",
+          "gala.batch.reads_count": readsCount
         },
         async (span) => {
-          // Create a new context for each operation
+          // Create a new context for each operation. A batch evaluate never commits its
+          // writes, so reject same-channel external calls that would otherwise join the
+          // enclosing transaction.
           const sandboxCtx = ctx.createReadOnlyContext(index);
+          sandboxCtx.stub.setSimulation(true);
 
           // Execute the operation. Collect both successful and failed responses.
           let opResponse: GalaChainResponse<unknown>;
           try {
+            if (readsCount >= readsLimit) {
+              throw new BatchReadLimitExceededError(readsLimit);
+            }
+
             const method = getApiMethod(
               this,
               op.method,
@@ -426,8 +513,15 @@ export abstract class GalaContract extends Contract {
             opResponse = GalaChainResponse.Error(error);
           }
 
+          // Each operation gets a fresh sandbox, so its read set reflects only the
+          // rows that operation read. Sum it into the running total across the batch.
+          readsCount += sandboxCtx.stub.getReadRowCount();
+
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
+          if (nestedFailed) {
+            setSpanFailed(span, GalaChainResponse.isError(opResponse) ? opResponse.Message : undefined);
+          }
           await sandboxCtx.otel.end(nestedFailed);
 
           return opResponse;

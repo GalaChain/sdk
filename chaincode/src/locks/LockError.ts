@@ -48,3 +48,11 @@ export class MissingLockError extends NotFoundError {
     super(`No lock found for instance ${tokenInstance}, name ${name}`, { tokenInstance, name });
   }
 }
+
+export class NonFungibleUnlockQuantityError extends ValidationFailedError {
+  constructor(tokenInstanceKey: string) {
+    super(`Token ${tokenInstanceKey} is a non-fungible token class and cannot be unlocked by quantity`, {
+      tokenInstanceKey
+    });
+  }
+}

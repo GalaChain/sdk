@@ -16,6 +16,7 @@ import { Exclude } from "class-transformer";
 import { IsNotEmpty } from "class-validator";
 
 import { ChainKey } from "../utils";
+import { IsUserAlias } from "../validators";
 import { ChainObject } from "./ChainObject";
 
 // index class added in long after initial implementation to faciliate targeted query of TokenSwapRequests
@@ -26,7 +27,7 @@ export class TokenSwapRequestOfferedTo extends ChainObject {
   public static INDEX_KEY = "GCTSROT";
 
   @ChainKey({ position: 0 })
-  @IsNotEmpty()
+  @IsUserAlias()
   public offeredTo: string;
 
   @ChainKey({ position: 1, nestedCompositeKey: true })

@@ -15,16 +15,24 @@
 import { PkInvalidSignatureError } from "./PublicKeyError";
 import { PublicKeyService } from "./PublicKeyService";
 import { UniqueTransaction } from "./UniqueTransaction";
-import { UniqueTransactionConflictError } from "./UniqueTransactionError";
+import { UniqueTransactionConflictError, escapeControlCharacters } from "./UniqueTransactionError";
 import { UniqueTransactionService } from "./UniqueTransactionService";
-import { resolveUserAlias, resolveUserAliases } from "./resolveUserAlias";
+import {
+  ethAliasFromUserRef,
+  invalidatedUserAlias,
+  resolveUserAlias,
+  resolveUserAliases
+} from "./resolveUserAlias";
 
 export {
   PublicKeyService,
   UniqueTransaction,
   UniqueTransactionService,
   UniqueTransactionConflictError,
+  escapeControlCharacters,
   PkInvalidSignatureError,
   resolveUserAlias,
-  resolveUserAliases
+  resolveUserAliases,
+  ethAliasFromUserRef,
+  invalidatedUserAlias
 };

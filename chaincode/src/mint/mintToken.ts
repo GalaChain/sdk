@@ -49,6 +49,9 @@ export interface MintTokenParams {
   quantity: BigNumber;
   authorizedOnBehalf: AuthorizedOnBehalf | undefined;
   knownTotalSupply?: BigNumber | undefined;
+  // When a caller has just granted the allowance to redeem, it can pass that grant here so this
+  // mint spends exactly that allowance instead of fetching and possibly consuming an older one.
+  applicableAllowances?: TokenAllowance[] | undefined;
 }
 
 export function parseMintTokenParams(plain: Record<string, unknown>): MintTokenParams {
@@ -74,9 +77,59 @@ export function parseMintTokenParams(plain: Record<string, unknown>): MintTokenP
   };
 }
 
+// Two mints of the same token class sharing one context could otherwise read the same supply
+// and reserve the same NFT instance numbers before either writes. Keep a per-context chain of
+// pending mints per token class so same-class mints run one after another within a context.
+const contextMintChains = new WeakMap<GalaChainContext, Map<string, Promise<unknown>>>();
+
+function runSequentiallyPerTokenClass<T>(
+  ctx: GalaChainContext,
+  lockKey: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  let chains = contextMintChains.get(ctx);
+  if (chains === undefined) {
+    chains = new Map();
+    contextMintChains.set(ctx, chains);
+  }
+
+  const previous = chains.get(lockKey) ?? Promise.resolve();
+  const result = previous.then(fn, fn);
+
+  // Keep the chain going even if a mint fails, without resurfacing that error to the next caller.
+  chains.set(
+    lockKey,
+    result.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+
+  return result;
+}
+
 export async function mintToken(
   ctx: GalaChainContext,
-  { tokenClassKey, owner, quantity, authorizedOnBehalf, knownTotalSupply }: MintTokenParams
+  params: MintTokenParams
+): Promise<Array<TokenInstanceKey>> {
+  const lockKey = TokenClass.getCompositeKeyFromParts(
+    TokenClass.INDEX_KEY,
+    TokenClass.buildClassKeyList(params.tokenClassKey)
+  );
+
+  return runSequentiallyPerTokenClass(ctx, lockKey, () => mintTokenInternal(ctx, params));
+}
+
+async function mintTokenInternal(
+  ctx: GalaChainContext,
+  {
+    tokenClassKey,
+    owner,
+    quantity,
+    authorizedOnBehalf,
+    knownTotalSupply,
+    applicableAllowances
+  }: MintTokenParams
 ): Promise<Array<TokenInstanceKey>> {
   const callingOnBehalf = authorizedOnBehalf?.callingOnBehalf ?? ctx.callingUser;
 
@@ -88,8 +141,9 @@ export async function mintToken(
   );
 
   const decimalPlaces = quantity.decimalPlaces() ?? 0;
-  if (decimalPlaces > tokenClass.decimals) {
-    throw new InvalidDecimalError(quantity, tokenClass.decimals);
+  const allowedDecimals = tokenClass.isNonFungible ? 0 : tokenClass.decimals;
+  if (decimalPlaces > allowedDecimals) {
+    throw new InvalidDecimalError(quantity, allowedDecimals);
   }
 
   // dto is valid, do chain code specific validation
@@ -104,7 +158,8 @@ export async function mintToken(
     allowanceType: AllowanceType.Mint
   };
 
-  let applicableAllowanceResponse: TokenAllowance[] = await fetchAllowances(ctx, fetchAllowancesData);
+  let applicableAllowanceResponse: TokenAllowance[] =
+    applicableAllowances ?? (await fetchAllowances(ctx, fetchAllowancesData));
 
   // Filter allowances to only include those granted by current authorities
   applicableAllowanceResponse = applicableAllowanceResponse.filter((allowance) =>
@@ -132,8 +187,14 @@ export async function mintToken(
   // Start from the larger of the class total and the request records, then add this mint.
   tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
 
-  // check that mint is valid based on max supply, max capacity, etc
-  ensureQuantityCanBeMinted(tokenClass, quantity);
+  // Keep the request checkpoint on the same reconciled baseline. Recording only the request-only
+  // total would leave a baseline below a class-leading supply for a migrated class.
+  const reconciledSupplyBeforeMint = tokenClass.totalSupply;
+
+  // check that mint is valid based on max supply, max capacity, etc.
+  // Pass the known minted supply so the max capacity check reconciles the cumulative
+  // issuance as a backstop, instead of comparing only this single mint quantity.
+  ensureQuantityCanBeMinted(tokenClass, quantity, tokenClass.totalSupply);
 
   // if possible, spend allowances
   const allowancesUsed: boolean = await useAllowances(
@@ -215,7 +276,7 @@ export async function mintToken(
       callingUser: callingOnBehalf,
       owner,
       quantity,
-      knownTotalSupply: knownTotalSupply
+      knownTotalSupply: knownTotalSupply ?? reconciledSupplyBeforeMint
     });
 
     return returnKeys;
@@ -237,7 +298,7 @@ export async function mintToken(
       callingUser: callingOnBehalf,
       owner,
       quantity,
-      knownTotalSupply
+      knownTotalSupply: knownTotalSupply ?? reconciledSupplyBeforeMint
     });
 
     return [dtoInstanceKey];

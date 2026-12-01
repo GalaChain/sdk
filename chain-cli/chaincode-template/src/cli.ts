@@ -20,8 +20,10 @@ import "dotenv/config";
 import type { ContractAPI } from "@gala-chain/api";
 import type { GalaContract } from "@gala-chain/chaincode";
 import fs from "fs";
+import os from "os";
+import path from "path";
 
-const [, , customCommand] = process.argv;
+const [, , customCommand, customOutputPath] = process.argv;
 
 async function bootstrap(): Promise<void> {
   if (customCommand === "get-contract-names") {
@@ -30,7 +32,11 @@ async function bootstrap(): Promise<void> {
   }
 
   if (customCommand === "get-contract-api") {
-    saveContractAPI("/tmp/contract-api.json");
+    const outputPath =
+      customOutputPath ??
+      path.join(fs.mkdtempSync(path.join(os.tmpdir(), "contract-api-")), "contract-api.json");
+    saveContractAPI(outputPath);
+    console.log(outputPath);
     return;
   }
 
@@ -38,6 +44,12 @@ async function bootstrap(): Promise<void> {
     const { verifyOtelConnection } = await import("@gala-chain/chaincode");
     const ok = await verifyOtelConnection();
     process.exit(ok ? 0 : 1);
+  }
+
+  if (process.env.GC_CHAINCODE_ID) {
+    console.warn(
+      "GC_CHAINCODE_ID is set but ignored; the chaincode id is read from the signed proposal."
+    );
   }
 
   // Chaincode start: verify OTEL (no-op when endpoint unset), then hand off to fabric-shim.
@@ -69,13 +81,13 @@ function printContractNames() {
   console.log(JSON.stringify(response));
 }
 
-function saveContractAPI(path: string) {
+function saveContractAPI(outputPath: string) {
   const response = getContractInstances()
     .map((c) => c.getContractAPI())
     .filter((api: ContractAPI) => api !== undefined)
     .sort((a, b) => a.contractName.localeCompare(b.contractName));
 
-  fs.writeFileSync(path, JSON.stringify(response));
+  fs.writeFileSync(outputPath, JSON.stringify(response), { flag: "wx" });
 }
 
 bootstrap().catch((err) => {

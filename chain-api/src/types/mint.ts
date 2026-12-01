@@ -136,6 +136,11 @@ export class MintTokenWithAllowanceDto extends SubmitCallDTO {
 export class BatchMintTokenDto extends SubmitCallDTO {
   static MAX_ARR_SIZE = 1000;
 
+  // Caps the total chain writes the batch can perform, independent of MAX_ARR_SIZE
+  // and MintTokenDto.MAX_NFT_MINT_SIZE, which bound each dimension separately but
+  // allow their product when combined.
+  static MAX_AGGREGATE_WRITES = 10_000;
+
   @JSONSchema({
     description: "DTOs of tokens to mint."
   })
@@ -173,6 +178,9 @@ function EndNotBeforeStart(validationOptions?: ValidationOptions) {
   description: "Fetch MintRequest or MintAllowanceRequest objects off chain."
 })
 export class FetchMintRequestsDto extends ChainCallDTO {
+  public static DEFAULT_LIMIT = 1000;
+  public static MAX_LIMIT = 10000;
+
   @JSONSchema({
     description: "Token collection."
   })
@@ -213,6 +221,17 @@ export class FetchMintRequestsDto extends ChainCallDTO {
   @Min(0)
   @EndNotBeforeStart()
   endTimestamp: number;
+
+  @JSONSchema({
+    description:
+      "Maximum number of mint requests the time range may hold. If the range holds " +
+      "more than this many records, the call fails; narrow the time range or raise this value. " +
+      `Default: ${FetchMintRequestsDto.DEFAULT_LIMIT}. Max: ${FetchMintRequestsDto.MAX_LIMIT}.`
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
 }
 
 @JSONSchema({

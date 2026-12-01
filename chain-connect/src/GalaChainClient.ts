@@ -24,8 +24,14 @@ import { instanceToPlain, plainToInstance } from "class-transformer";
 import { BrowserProvider } from "ethers";
 
 import { eip712DomainName } from "./eip712DomainName";
-import { fetchWithTimeout } from "./fetchWithTimeout";
-import { EventEmitter, Listener, MetaMaskEvents, recoverPublicKeyFromPersonalSign } from "./helpers";
+import { FetchWithTimeoutError, fetchWithTimeout } from "./fetchWithTimeout";
+import {
+  EventEmitter,
+  Listener,
+  MetaMaskEvents,
+  recoverPublicKeyFromPersonalSign,
+  rethrowSigningError
+} from "./helpers";
 import { GalaChainResponseError, GalaChainResponseSuccess, SigningType } from "./types";
 import { ConstructorArgs } from "./types/utils";
 import { ethereumToGalaChainAddress, galaChainToEthereumAddress } from "./utils";
@@ -44,10 +50,12 @@ type NonArrayClassConstructor<T> = T extends Array<unknown>
 export interface GalaChainProviderOptions {
   /** The type of signing to use for transactions */
   signingType?: SigningType;
-  /** Milliseconds to wait for a gateway response, including its body. Defaults to 30 seconds. */
+  /** Milliseconds to wait for a gateway response, including its body. Defaults to 30 seconds. 0 means no timeout; any negative or non-finite value is rejected. */
   timeoutMs?: number;
-  /** Largest gateway response body accepted, in bytes. Defaults to 10 MB. */
+  /** Largest gateway response body accepted, in bytes. Defaults to 10 MB. Must be a positive, finite number; any other value is rejected and there is no unlimited mode. */
   maxResponseBytes?: number;
+  /** Accept remote http gateway URLs, not just https and loopback http. Off by default; set only for internal networks that terminate TLS elsewhere. */
+  allowInsecureHttp?: boolean;
   /**
    * EIP-712 domain name. Overrides network when set. chainId is left to the wallet.
    */
@@ -79,6 +87,37 @@ export abstract class GalaChainProvider {
   /** EIP-712 domain. The name selects the deployment. chainId is not set here. */
   public eip712Domain(): { name: string } {
     return { name: eip712DomainName(this.options) };
+  }
+
+  /**
+   * Adds the deployment's signing domain to a payload signed with personal_sign, so the
+   * signature is valid only on that deployment. Mainnet accepts payloads without it, so
+   * mainnet payloads stay unchanged, as does a payload that already names a domain.
+   */
+  protected withSigningDomainName<T extends object>(body: T): T {
+    const name = this.signingDomainName();
+    if ((body as { domainName?: unknown }).domainName !== undefined || name === undefined) {
+      return body;
+    }
+    return { ...body, domainName: name };
+  }
+
+  /**
+   * domainName a payload names when it is not signed as EIP-712 typed data: the deployment's
+   * signing domain, or undefined on mainnet, which accepts payloads without it.
+   */
+  public signingDomainName(): string | undefined {
+    const name = this.eip712Domain().name;
+    return name === "GalaChain" ? undefined : name;
+  }
+
+  /**
+   * GalaChain address of the connected account, when the provider tracks one.
+   * Unsigned query wrappers use it to fill identity fields that otherwise
+   * default to the chaincode caller. Returns undefined when no account is known.
+   */
+  public get callingUser(): string | undefined {
+    return undefined;
   }
 
   /** Channel, chaincode, and contract used to name a signed operation. */
@@ -153,24 +192,39 @@ export abstract class GalaChainProvider {
 
     let newPayload = instanceToPlain(validated);
 
-    if (sign === true && !hasUsableSignature(validated)) {
+    if (sign === true && !hasMainSignature(validated)) {
       try {
         newPayload = await this.sign(method, newPayload, signingType);
       } catch (error: unknown) {
-        throw new Error((error as Error).message);
+        rethrowSigningError(error);
       }
     }
 
     const fullUrl = `${url}/${method}`;
-    const { response, body } = await fetchWithTimeout(
-      fullUrl,
-      {
-        method: "POST",
-        body: serialize(newPayload),
-        headers: this.requestHeaders(headers)
-      },
-      { timeoutMs: this.options?.timeoutMs, maxResponseBytes: this.options?.maxResponseBytes, signal }
-    );
+    let response: Response;
+    let body: string;
+    try {
+      ({ response, body } = await fetchWithTimeout(
+        fullUrl,
+        {
+          method: "POST",
+          body: serialize(newPayload),
+          headers: this.requestHeaders(headers)
+        },
+        {
+          timeoutMs: this.options?.timeoutMs,
+          maxResponseBytes: this.options?.maxResponseBytes,
+          allowInsecureHttp: this.options?.allowInsecureHttp,
+          signal
+        }
+      ));
+    } catch (error: unknown) {
+      if (error instanceof FetchWithTimeoutError && error.response) {
+        const failureHash = error.response.headers.get("x-transaction-id") ?? undefined;
+        throw Object.assign(new Error(error.message), { Hash: failureHash });
+      }
+      throw error;
+    }
 
     const hash = response.headers.get("x-transaction-id") ?? undefined;
 
@@ -180,12 +234,12 @@ export abstract class GalaChainProvider {
       try {
         data = JSON.parse(body);
       } catch (error) {
-        throw new Error("Invalid JSON response");
+        throw Object.assign(new Error("Invalid JSON response"), { Hash: hash });
       }
       if (!response.ok || data?.error || data?.Status === GalaChainResponseType.Error) {
-        throw new GalaChainResponseError<T>(data);
+        throw new GalaChainResponseError<T>(data, hash);
       } else if (data?.Status !== GalaChainResponseType.Success) {
-        throw new Error("Chain response is missing a status");
+        throw Object.assign(new Error("Chain response is missing a status"), { Hash: hash });
       } else {
         const transformedDataResponse = responseConstructor
           ? plainToInstance(responseConstructor, data.Data)
@@ -193,7 +247,9 @@ export abstract class GalaChainProvider {
         return new GalaChainResponseSuccess<T>({ ...data, Data: transformedDataResponse }, hash);
       }
     }
-    throw new Error(`Unable to get data. Received response: ${JSON.stringify(response)}`);
+    throw Object.assign(new Error(`Unable to get data. Received response: ${JSON.stringify(response)}`), {
+      Hash: hash
+    });
   }
 }
 
@@ -222,6 +278,11 @@ export abstract class CustomClient extends GalaChainProvider {
   /** The GalaChain address associated with this client */
   abstract galaChainAddress: string;
 
+  /** GalaChain address of the connected account, or undefined when none is set. */
+  public get callingUser(): string | undefined {
+    return this.galaChainAddress || undefined;
+  }
+
   /**
    * Calculates the personal sign prefix for a given payload.
    * This is used for Ethereum personal_sign compatibility.
@@ -231,14 +292,6 @@ export abstract class CustomClient extends GalaChainProvider {
   public calculatePersonalSignPrefix(payload: object): string {
     return signatures.ethereumPersonalSignPrefix(signatures.personalSignMessage(payload));
   }
-}
-
-function hasUsableSignature(value: object): boolean {
-  if (!("signature" in value)) {
-    return false;
-  }
-  const signature = (value as { signature?: unknown }).signature;
-  return typeof signature === "string" && signature.length > 0;
 }
 
 /**
@@ -330,10 +383,46 @@ export abstract class WebSigner extends CustomClient {
   }
 
   /**
+   * Confirms the wallet's signer is the account this client reports as connected. A
+   * provider's default signer (index 0) is not guaranteed to be that account, so an
+   * explicit check keeps a signature from being attributed to the wrong address.
+   * @throws {Error} If the signer's address does not match the connected account
+   */
+  protected async requireConnectedSigner(signer: { getAddress(): Promise<string> }): Promise<void> {
+    const signerAddress = await signer.getAddress();
+    if (signerAddress.toLowerCase() !== this.address.toLowerCase()) {
+      throw new Error("Wallet signer does not match the connected account");
+    }
+  }
+
+  /**
+   * Identifies the connected account when a signing request starts. Subclasses that track
+   * account changes in more detail (for example a connection generation) extend it.
+   */
+  protected signingSession(): string {
+    return this.address;
+  }
+
+  /**
+   * Confirms the connected account did not change while the wallet was signing, so a
+   * signature made by the earlier account is not returned while the client already
+   * reports another one.
+   * @throws {Error} If the connected account changed after `session` was taken
+   */
+  protected requireSameSigningSession(session: string): void {
+    if (this.signingSession() !== session) {
+      throw new Error(
+        "The connected account changed while the wallet was signing. Sign again with the current account."
+      );
+    }
+  }
+
+  /**
    * Signs a message using the connected wallet.
    * @param message - The message to sign
    * @returns Promise resolving to the signature
-   * @throws {Error} If no provider is found or no account is connected
+   * @throws {Error} If no provider is found, no account is connected, or the account changed
+   *   while signing
    */
   public async signMessage(message: string) {
     if (!this.provider) {
@@ -342,12 +431,32 @@ export abstract class WebSigner extends CustomClient {
     if (!this.address) {
       throw new Error("No account connected");
     }
+    const session = this.signingSession();
     try {
       const signer = await this.provider.getSigner();
+      await this.requireConnectedSigner(signer);
       const signature = await signer.signMessage(message);
+      this.requireSameSigningSession(session);
       return signature;
     } catch (error: unknown) {
-      throw new Error((error as Error).message);
+      rethrowSigningError(error);
     }
   }
+}
+
+/**
+ * True when the payload already carries the caller's signature or a multisig set, so signing
+ * again before submit would replace or duplicate it. A public key proof alone (from
+ * withPublicKeySignedBy) is not the caller's signature: RegisterUser and UpdatePublicKey carry
+ * one and still need to be signed.
+ */
+function hasMainSignature(value: unknown): boolean {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  const record = value as { signature?: unknown; multisig?: unknown };
+  if (typeof record.signature === "string" && record.signature.length > 0) {
+    return true;
+  }
+  return Array.isArray(record.multisig) && record.multisig.length > 0;
 }

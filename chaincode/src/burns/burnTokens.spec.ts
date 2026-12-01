@@ -76,7 +76,8 @@ describe("BurnTokens", () => {
       writesMap(
         plainToInstance(TokenBalance, { ...tokenBalance, quantity: new BigNumber(0), instanceIds: [] }),
         nftTokenBurn,
-        nftTokenBurnCounter
+        nftTokenBurnCounter,
+        { key: nftInstance.getCompositeKey(), isDelete: true }
       )
     );
   });
@@ -191,6 +192,7 @@ describe("BurnTokens", () => {
     const burnQty = new BigNumber("1");
     const tokenBurnAllowance = currency.tokenBurnAllowance();
     tokenBurnAllowance.quantity = new BigNumber(Infinity);
+    tokenBurnAllowance.uses = new BigNumber(Infinity);
     delete tokenBurnAllowance.usesSpent;
     delete tokenBurnAllowance.quantitySpent;
 
@@ -463,66 +465,23 @@ describe("BurnTokens", () => {
     expect(getWrites()).toEqual({});
   });
 
-  it(
-    "should increment the total when multiple quantities " +
-      "with identical parameters are passed to burnTokens()",
-    async () => {
-      // Given
-      const currencyInstance = currency.tokenInstance();
-      const currencyInstanceKey = currency.tokenInstanceKey();
-      const currencyClass = currency.tokenClass();
-      const tokenBalance = currency.tokenBalance();
-      const burnQty = new BigNumber("1");
-      const burn2Qty = new BigNumber("2");
+  it("should reject BurnTokensDto when the same token instance is passed more than once", async () => {
+    // Given
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const burnQty = new BigNumber("1");
+    const burn2Qty = new BigNumber("2");
 
-      const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
-        .registeredUsers(users.testUser1)
-        .savedState(currencyClass, currencyInstance, tokenBalance)
-        .savedRangeState([]);
-
-      const dto = await createValidSubmitDTO(BurnTokensDto, {
+    // When & Then
+    await expect(
+      createValidSubmitDTO(BurnTokensDto, {
         tokenInstances: [
           { tokenInstanceKey: currencyInstanceKey, quantity: burnQty },
           { tokenInstanceKey: currencyInstanceKey, quantity: burn2Qty }
         ],
         owner: users.testUser1.identityKey
       })
-        .withOperation("asset-channel_basic-asset_GalaChainToken:BurnTokens")
-        .signed(users.testUser1.privateKey);
-
-      const tokenBurn = currency.tokenBurn();
-      tokenBurn.created = ctx.txUnixTime;
-      tokenBurn.quantity = burnQty.plus(burn2Qty);
-
-      const tokenBurnCounter = plainToInstance(
-        TokenBurnCounter,
-        currency.tokenBurnCounterPlain(
-          ctx.txUnixTime,
-          inverseTime(ctx, 0),
-          inverseEpoch(ctx, 0),
-          new BigNumber("0")
-        )
-      );
-      tokenBurnCounter.referenceId = tokenBurnCounter.referencedBurnId();
-      tokenBurnCounter.quantity = burnQty.plus(burn2Qty);
-
-      // When
-      const response = await contract.BurnTokens(ctx, dto);
-
-      // Then
-      expect(response).toEqual(GalaChainResponse.Success([tokenBurn]));
-      expect(getWrites()).toEqual(
-        writesMap(
-          plainToInstance(TokenBalance, {
-            ...currency.tokenBalance(),
-            quantity: tokenBalance.getQuantityTotal().minus(burnQty).minus(burn2Qty)
-          }),
-          tokenBurn,
-          tokenBurnCounter
-        )
-      );
-    }
-  );
+    ).rejects.toThrow("All tokenInstances's elements must be unique");
+  });
 
   it(
     "should increment the total when burnTokens() is called multiple times with identical " +

@@ -13,10 +13,33 @@
  * limitations under the License.
  */
 import { UserAlias } from "@gala-chain/api";
+import BigNumber from "bignumber.js";
 import { plainToInstance } from "class-transformer";
 
 export function alias(id: string): UserAlias {
   return id as UserAlias;
+}
+
+/**
+ * Creates an independent deep copy of a fixture seed, preserving BigNumber
+ * values and the prototypes of nested class instances. Used so factories never
+ * hand out a shared mutable object.
+ */
+function deepCopy<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => deepCopy(item)) as unknown as T;
+  }
+  if (value instanceof BigNumber) {
+    return new BigNumber(value) as unknown as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const copy = Object.create(Object.getPrototypeOf(value)) as Record<string, unknown>;
+    for (const key of Object.keys(value)) {
+      copy[key] = deepCopy((value as Record<string, unknown>)[key]);
+    }
+    return copy as T;
+  }
+  return value;
 }
 
 export interface ClassConstructor<T> {
@@ -47,8 +70,10 @@ export function createInstanceFn<T>(
   cls: ClassConstructor<T>,
   plain: NonFunctionProperties<T>
 ): CreateInstanceFn<T> {
-  return (override) =>
-    plainToInstance<T, NonFunctionProperties<T>>(cls, !override ? plain : override(plain)) as T;
+  return (override) => {
+    const copy = deepCopy(plain);
+    return plainToInstance<T, NonFunctionProperties<T>>(cls, !override ? copy : override(copy)) as T;
+  };
 }
 
 /**
@@ -65,5 +90,5 @@ export function createInstanceFn<T>(
  * ```
  */
 export function createPlainFn<T extends Record<string, unknown>>(t: T): () => T {
-  return () => t;
+  return () => deepCopy(t);
 }

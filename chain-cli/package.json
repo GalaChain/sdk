@@ -24,6 +24,7 @@
     "fablo": "2.0.0",
     "js-sha3": "^0.9.3",
     "json-stringify-deterministic": "1.0.12",
+    "lodash": "^4.17.21",
     "secp256k1": "^5.0.1",
     "nanoid": "^3.3.6",
     "tslib": "^2.6.2"

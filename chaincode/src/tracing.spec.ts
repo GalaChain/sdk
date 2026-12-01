@@ -12,20 +12,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { DiagLogLevel, diag } from "@opentelemetry/api";
+import { DiagLogLevel, Span, SpanStatusCode, diag } from "@opentelemetry/api";
 
 import {
   _resetTracingForTests,
+  endChildSpan,
   endTransactionSpan,
   formatOtelStateKey,
   isTracingEnabled,
   recordTransactionSpanError,
   runInSpanContext,
+  setSpanFailed,
+  startChildSpan,
   startTransactionSpan,
   verifyOtelConnection,
   withSpan
 } from "./tracing";
 import { GalaChainContext } from "./types";
+
+function spanStatusCode(span: Span | undefined): SpanStatusCode | undefined {
+  return (span as unknown as { status?: { code?: SpanStatusCode } } | undefined)?.status?.code;
+}
+
+function spanStatusMessage(span: Span | undefined): string | undefined {
+  return (span as unknown as { status?: { message?: string } } | undefined)?.status?.message;
+}
 
 describe("tracing", () => {
   const previousEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
@@ -37,6 +48,8 @@ describe("tracing", () => {
     } else {
       process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previousEndpoint;
     }
+    delete process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+    delete process.env.OTEL_TRACES_SAMPLER;
   });
 
   it("should be disabled when OTEL_EXPORTER_OTLP_ENDPOINT is unset", async () => {
@@ -49,6 +62,51 @@ describe("tracing", () => {
     expect(startTransactionSpan("Test:Method", undefined)).toBeUndefined();
   });
 
+  it("should disable tracing when an unsupported OTLP protocol is configured", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "grpc";
+    await _resetTracingForTests();
+
+    // When & Then
+    expect(isTracingEnabled()).toBe(false);
+  });
+
+  it("should fail the startup check when an unsupported OTLP protocol is configured", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "grpc";
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("should fail the startup check when the sampler drops the probe span", async () => {
+    // Given — a sampler that drops every span, and a reachable endpoint for the HTTP probe
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    process.env.OTEL_TRACES_SAMPLER = "always_off";
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 200 }));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then — a dropped probe exports nothing, so delivery must not be claimed
+    expect(ok).toBe(false);
+
+    fetchSpy.mockRestore();
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    delete process.env.OTEL_TRACES_SAMPLER;
+  });
+
   it("should skip startup check when endpoint is unset", async () => {
     // Given
     delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
@@ -59,6 +117,19 @@ describe("tracing", () => {
 
     // Then
     expect(ok).toBe(false);
+  });
+
+  it("should initialize when the endpoint is configured after an earlier call with none", async () => {
+    // Given — first call happens (as on barrel import) before the endpoint is set
+    delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    await _resetTracingForTests();
+    expect(isTracingEnabled()).toBe(false);
+
+    // When — the endpoint is configured later in the same process
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+
+    // Then — a later call still creates the provider
+    expect(isTracingEnabled()).toBe(true);
   });
 
   it("should fail startup check when endpoint is unreachable", async () => {
@@ -103,6 +174,119 @@ describe("tracing", () => {
     expect(seen).toContain("after probe");
   });
 
+  it("should restore the diagnostic logger after overlapping startup probes", async () => {
+    // Given
+    const seen: string[] = [];
+    diag.setLogger(
+      {
+        error: (message) => {
+          seen.push(String(message));
+        },
+        warn: () => undefined,
+        info: () => undefined,
+        debug: () => undefined,
+        verbose: () => undefined
+      },
+      { logLevel: DiagLogLevel.ERROR, suppressOverrideMessage: true }
+    );
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    // Hold the second probe's HTTP check until the first probe has installed its capture
+    // logger, so without serialization the second probe would save that logger and restore it.
+    let releaseSecondProbe: () => void = () => undefined;
+    const secondProbeReleased = new Promise<void>((resolve) => (releaseSecondProbe = resolve));
+    const realSetLogger = diag.setLogger.bind(diag);
+    const setLoggerSpy = jest.spyOn(diag, "setLogger").mockImplementation((logger, options) => {
+      const result = realSetLogger(logger, options);
+      releaseSecondProbe();
+      return result;
+    });
+    let fetchCalls = 0;
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      fetchCalls += 1;
+      if (fetchCalls === 2) {
+        await secondProbeReleased;
+      }
+      return new Response("", { status: 200 });
+    });
+    await _resetTracingForTests();
+
+    // When
+    await Promise.all([verifyOtelConnection(), verifyOtelConnection()]);
+    fetchSpy.mockRestore();
+    setLoggerSpy.mockRestore();
+    diag.error("after probes");
+
+    // Then
+    expect(seen).toContain("after probes");
+  });
+
+  it("should not log endpoint credentials or token characters during the startup check", async () => {
+    // Given — endpoint carries userinfo and a query secret, header carries a Bearer token
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT =
+      "http://user:s3cr3tpass@otel.example.com:4318?apikey=qsecret987";
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Bearer tok-abcdef-123456789";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    const logged: string[] = [];
+    const record = (...args: unknown[]) => logged.push(args.map(String).join(" "));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(record);
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(record);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(record);
+    // 401 short-circuits before the SDK export so only our own logging runs.
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 401 }));
+    await _resetTracingForTests();
+
+    // When
+    await verifyOtelConnection();
+    const output = logged.join("\n");
+    logSpy.mockRestore();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+    fetchSpy.mockRestore();
+    delete process.env.OTEL_EXPORTER_OTLP_HEADERS;
+
+    // Then — no credential material appears in any logged line
+    expect(output).not.toContain("s3cr3tpass");
+    expect(output).not.toContain("qsecret987");
+    expect(output).not.toContain("tok-abcdef");
+    // ...but a nonsecret endpoint component is still reported for diagnostics
+    expect(output).toContain("otel.example.com:4318");
+  });
+
+  it("should bound body reading and cancel the rest during the startup check", async () => {
+    // Given — a probe response whose body never ends; reading it in full would hang
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const endlessBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode("x".repeat(1024)));
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    // 401 short-circuits before the SDK export so only the HTTP probe runs.
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(endlessBody, { status: 401 }));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await _resetTracingForTests();
+
+    // When
+    const ok = await verifyOtelConnection();
+
+    // Then — verification completes without consuming the whole body
+    expect(ok).toBe(false);
+    expect(cancelled).toBe(true);
+
+    fetchSpy.mockRestore();
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
   it("should start and end a span when endpoint is configured", async () => {
     // Given
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
@@ -122,6 +306,99 @@ describe("tracing", () => {
     recordTransactionSpanError(span, new Error("boom"));
     await endTransactionSpan(span, true);
     expect(span?.isRecording()).toBe(false);
+  });
+
+  it("should set an error status when ending a failed transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Failed", undefined);
+
+    // When
+    await endTransactionSpan(span, true);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(span?.isRecording()).toBe(false);
+  });
+
+  it("should keep a recorded error when ending a failed transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Failed", undefined);
+    recordTransactionSpanError(span, new Error("boom"));
+
+    // When
+    await endTransactionSpan(span, true);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("boom");
+  });
+
+  it("should set OK when ending a successful transaction span", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startTransactionSpan("TestContract:Ok", undefined);
+
+    // When
+    await endTransactionSpan(span, false);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.OK);
+  });
+
+  it("should keep an error status reported on an operation and not downgrade it to OK", async () => {
+    // Given — an operation reports failure via status without throwing
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const span = startChildSpan("batch.operation", {});
+    setSpanFailed(span, "op failed");
+
+    // When
+    endChildSpan(span);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("op failed");
+  });
+
+  it("should not mark the SERVER span failed for an error recorded during a dry run", async () => {
+    // Given — a dry run simulates a failing method on the shared SERVER span
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const ctx = new GalaChainContext({});
+    ctx.stub = { setActiveOtelSpan: () => undefined } as unknown as GalaChainContext["stub"];
+    ctx.otel.start("TestContract:DryRun", undefined, {});
+    ctx.isDryRun = true;
+    const span = ctx.otel.current;
+
+    // When — the simulated method fails, then the dry run itself succeeds
+    ctx.otel.recordError(new Error("simulated failure"));
+    await ctx.otel.end(false);
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.OK);
+  });
+
+  it("should mark the SERVER span failed for an error recorded outside a dry run", async () => {
+    // Given
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    await _resetTracingForTests();
+    const ctx = new GalaChainContext({});
+    ctx.stub = { setActiveOtelSpan: () => undefined } as unknown as GalaChainContext["stub"];
+    ctx.otel.start("TestContract:Method", undefined, {});
+    const span = ctx.otel.current;
+
+    // When
+    ctx.otel.recordError(new Error("boom"));
+
+    // Then
+    expect(spanStatusCode(span)).toBe(SpanStatusCode.ERROR);
+    expect(spanStatusMessage(span)).toBe("boom");
+    await ctx.otel.end(true);
   });
 
   it("should nest withSpan children under the active transaction span", async () => {
@@ -322,5 +599,58 @@ describe("tracing", () => {
     expect(parentIds[0]).not.toBe("");
 
     await ctx.otel.end();
+  });
+
+  it("should parent a nested transaction span to the active operation, not the caller trace", async () => {
+    // Given — an enclosing batch.operation span is active and caller trace metadata is supplied
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    await _resetTracingForTests();
+
+    const callerTrace = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7"
+    };
+    const operation = startChildSpan("batch.operation", {});
+    expect(operation?.isRecording()).toBe(true);
+
+    // When — a nested method starts its SERVER span while the operation is active
+    let nested: Span | undefined;
+    await runInSpanContext(operation, async () => {
+      nested = startTransactionSpan("TestContract:Nested", callerTrace);
+    });
+
+    // Then — the nested span is a child of the operation, not a sibling under the caller
+    const parentSpanId = (nested as unknown as { parentSpanContext?: { spanId?: string } })?.parentSpanContext
+      ?.spanId;
+    expect(nested?.spanContext().traceId).toBe(operation?.spanContext().traceId);
+    expect(parentSpanId).toBe(operation?.spanContext().spanId);
+    expect(nested?.spanContext().traceId).not.toBe(callerTrace.traceId);
+
+    endChildSpan(operation);
+    await endTransactionSpan(nested);
+  });
+
+  it("should parent the outer transaction span to the caller trace when no span is active", async () => {
+    // Given — the outer transaction boundary: no local span is active yet
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    await _resetTracingForTests();
+
+    const callerTrace = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7"
+    };
+
+    // When
+    const span = startTransactionSpan("TestContract:Outer", callerTrace);
+
+    // Then — the SERVER span links to the caller trace
+    const parentSpanId = (span as unknown as { parentSpanContext?: { spanId?: string } })?.parentSpanContext
+      ?.spanId;
+    expect(span?.spanContext().traceId).toBe(callerTrace.traceId);
+    expect(parentSpanId).toBe(callerTrace.spanId);
+
+    await endTransactionSpan(span);
   });
 });

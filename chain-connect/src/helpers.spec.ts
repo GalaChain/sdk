@@ -18,7 +18,8 @@ import { Wallet } from "ethers";
 import {
   PUBLIC_KEY_RECOVERY_MESSAGE,
   calculatePersonalSignPrefix,
-  recoverPublicKeyFromPersonalSign
+  recoverPublicKeyFromPersonalSign,
+  rethrowSigningError
 } from "./helpers";
 
 describe("calculatePersonalSignPrefix", () => {
@@ -65,5 +66,38 @@ describe("recoverPublicKeyFromPersonalSign", () => {
     expect(signedMessage).toBe(PUBLIC_KEY_RECOVERY_MESSAGE);
     expect(result.recoveredAddress).toEqual(wallet.address);
     expect(result.publicKey.startsWith("0x04")).toBe(true);
+  });
+});
+
+describe("rethrowSigningError", () => {
+  it("rethrows an Error instance as-is, keeping its type and fields", () => {
+    // Given
+    class WalletRejectionError extends Error {
+      code = 4001;
+    }
+    const error = new WalletRejectionError("User rejected the request");
+
+    // When & Then
+    expect(() => rethrowSigningError(error)).toThrow(WalletRejectionError);
+    try {
+      rethrowSigningError(error);
+    } catch (thrown) {
+      expect(thrown).toBe(error);
+      expect((thrown as WalletRejectionError).code).toBe(4001);
+    }
+  });
+
+  it("wraps a non-Error thrown value, keeping it as the cause", () => {
+    // Given
+    const thrown = { reason: "rejected" };
+    expect.assertions(2);
+
+    // When & Then
+    try {
+      rethrowSigningError(thrown);
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error & { cause?: unknown }).cause).toBe(thrown);
+    }
   });
 });

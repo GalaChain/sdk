@@ -14,7 +14,9 @@
  */
 import {
   ChainCallDTO,
+  ChainError,
   ChainObject,
+  ErrorCode,
   FeeAuthorizationDto,
   FeeAuthorizationResDto,
   FeePendingBalance,
@@ -26,7 +28,7 @@ import BigNumber from "bignumber.js";
 import { plainToClass as plainToInstance } from "class-transformer";
 
 import { ensureIsAuthenticatedBy } from "../contracts";
-import { UniqueTransactionService } from "../services";
+import { UniqueTransactionService, resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils";
 
@@ -61,9 +63,13 @@ export async function creditFeeBalance(
 
   const authzDto: FeeAuthorizationDto = ChainCallDTO.deserialize(FeeAuthorizationDto, authorization);
 
-  await ensureIsAuthenticatedBy(ctx, authzDto, authzDto.authority, undefined);
+  // Resolve both references to canonical aliases so channel-local spellings of the
+  // same identity stay consistent across the burn and credit phases.
+  const authorizedBy = await resolveUserAlias(ctx, authzDto.authority);
 
-  if (authority !== authzDto.authority) {
+  const authenticatedBy = await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined);
+
+  if ((await resolveUserAlias(ctx, authority)) !== authorizedBy) {
     throw new UnauthorizedError(
       `FeeVerificationDto.authority (${authority} !== FeeAuthorizationDto.authority (${authzDto.authority}))`
     );
@@ -75,34 +81,77 @@ export async function creditFeeBalance(
     );
   }
 
+  // When the authorizing user allocated the burn to a specific destination channel, the credit
+  // may only be applied on that channel. This keeps a single authorization from being credited
+  // on more than one channel, since replay markers are scoped to each channel's world state.
+  const boundChannel = authzDto.destinationChannel;
+  if (typeof boundChannel === "string" && boundChannel.length > 0) {
+    const executingChannel = ctx.stub.getChannelID();
+    if (boundChannel !== executingChannel) {
+      throw new ValidationFailedError(
+        `Fee authorization is allocated to channel ${boundChannel} and cannot be credited on channel ${executingChannel}.`
+      );
+    }
+  }
+
   const signedKey = authzDto.uniqueKey;
   if (typeof signedKey !== "string" || signedKey.length === 0) {
     throw new ValidationFailedError("Fee authorization is missing its unique key.");
   }
 
-  // The caller-supplied key and the key inside the signed authorization are both consumed.
-  if (signedKey !== feeAuthorizationKey) {
-    await UniqueTransactionService.ensureUniqueTransaction(ctx, signedKey, { global: true });
-  }
-  await UniqueTransactionService.ensureUniqueTransaction(ctx, feeAuthorizationKey, { global: true });
+  // The signed proof key and the burn-reference key are reserved under the identity that
+  // signed the authorization and kept in distinct roles, so independent authorizations that
+  // happen to share a caller-local key, or a proof key that equals another reference key, do
+  // not collide. The scope is the signing key's address, which the signature fixes, not the
+  // alias the authority resolves to now: that alias changes when the user registers, and a
+  // re-submitted authorization would then get fresh keys. A multisig authorization has no
+  // single signing key, so it is scoped by the multisig alias, which does not change. The
+  // scoped records reject a genuine duplicate of the same proof or reference, and the
+  // pre-scoping single-part records stay blocking.
+  const replayScope = authenticatedBy.ethAddress ? `eth|${authenticatedBy.ethAddress}` : authorizedBy;
+  const proofReplayKey = `fee-authorization-proof|${replayScope}|${signedKey}`;
+  const referenceReplayKey = `fee-authorization-reference|${replayScope}|${feeAuthorizationKey}`;
 
-  const userPendingAuthorizationBalanceChainKeys = [authority];
+  await UniqueTransactionService.ensureUniqueKeyNotConsumed(ctx, signedKey);
+  if (signedKey !== feeAuthorizationKey) {
+    await UniqueTransactionService.ensureUniqueKeyNotConsumed(ctx, feeAuthorizationKey);
+  }
+
+  // Both keys are flagged to roll back with the credit, so a failed outer transaction does
+  // not keep them while discarding the pending-balance increase they back.
+  await UniqueTransactionService.ensureUniqueTransaction(ctx, proofReplayKey, {
+    global: true,
+    rollbackWithEffect: true
+  });
+  await UniqueTransactionService.ensureUniqueTransaction(ctx, referenceReplayKey, {
+    global: true,
+    rollbackWithEffect: true
+  });
+
+  const userPendingAuthorizationBalanceChainKeys = [authorizedBy];
 
   const userPendingAuthorizationBalanceChainKey = ChainObject.getCompositeKeyFromParts(
     FeePendingBalance.INDEX_KEY,
     userPendingAuthorizationBalanceChainKeys
   );
 
-  const existingBalance = await getObjectByKey(
+  // Only a missing record is a legitimate first credit. A read or parse failure is not proof
+  // of absence, so propagate it instead of overwriting an existing pending balance with a
+  // fresh zero record.
+  const existingBalance: FeePendingBalance | ChainError = await getObjectByKey(
     ctx,
     FeePendingBalance,
     userPendingAuthorizationBalanceChainKey
-  ).catch(() => undefined);
+  ).catch((e) => ChainError.from(e));
+
+  if (existingBalance instanceof ChainError && existingBalance.code !== ErrorCode.NOT_FOUND) {
+    throw existingBalance;
+  }
 
   const userPendingAuthorizationBalance =
-    existingBalance ??
+    (existingBalance instanceof FeePendingBalance ? existingBalance : undefined) ??
     plainToInstance(FeePendingBalance, {
-      owner: authority,
+      owner: authorizedBy,
       quantity: new BigNumber("0"),
       created: ctx.txUnixTime
     });
@@ -117,7 +166,7 @@ export async function creditFeeBalance(
   const txId = ctx.stub.getTxID();
 
   const res = plainToInstance(FeeAuthorizationResDto, {
-    authority,
+    authority: authorizedBy,
     authorization,
     created,
     txId,

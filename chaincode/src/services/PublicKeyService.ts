@@ -18,6 +18,8 @@ import {
   NotImplementedError,
   PK_INDEX_KEY,
   PublicKey,
+  TokenAllowance,
+  TokenBalance,
   UP_INDEX_KEY,
   UnauthorizedError,
   UserAlias,
@@ -33,6 +35,7 @@ import { Context } from "fabric-contract-api";
 
 import { GalaChainContext } from "../types";
 import {
+  OrphanedStateError,
   PkExistsError,
   PkInvalidSignatureError,
   PkMissingError,
@@ -40,6 +43,19 @@ import {
   ProfileExistsError,
   UserProfileNotFoundError
 } from "./PublicKeyError";
+
+/**
+ * The payload a new-key proof covers. The proof is taken before the account's main
+ * signature is added, so the proof itself and the main signature's own fields
+ * (signature, multisig, personal sign prefix, EIP-712 types and domain) are left out.
+ */
+function newKeyProofPayload(dto: object): object {
+  const payload: Record<string, unknown> = { ...dto };
+  for (const field of ["publicKeySignature", "signature", "multisig", "prefix", "types", "domain"]) {
+    delete payload[field];
+  }
+  return payload;
+}
 
 export class PublicKeyService {
   private static PK_INDEX_KEY = PK_INDEX_KEY;
@@ -136,23 +152,24 @@ export class PublicKeyService {
     }
 
     // check if we want the profile of the admin
-    if (process.env.DEV_ADMIN_PUBLIC_KEY) {
-      const nonCompactPK = signatures.getNonCompactHexPublicKey(process.env.DEV_ADMIN_PUBLIC_KEY);
+    const adminPublicKey = ctx.config.adminPublicKey;
+    if (adminPublicKey) {
+      const nonCompactPK = signatures.getNonCompactHexPublicKey(adminPublicKey);
       const adminEthAddress = signatures.getEthAddress(nonCompactPK);
 
       if (adminEthAddress === address) {
         const message =
           `User Profile is not saved on chain for user ${adminEthAddress}. ` +
-          `But env variable DEV_ADMIN_PUBLIC_KEY is set for the user. ` +
-          `Thus, the public key from env will be used with signature quorum 1. ` +
+          `But an admin public key is configured for the user. ` +
+          `Thus, the configured public key will be used with signature quorum 1. ` +
           `It is highly recommended to register the admin user with multisig enabled.`;
         ctx.logging.getLogger().warn(message);
 
-        const alias = (process.env.DEV_ADMIN_USER_ID ?? `eth|${adminEthAddress}`) as UserAlias;
+        const alias = (ctx.config.adminUserId ?? `eth|${adminEthAddress}`) as UserAlias;
 
         if (!alias.startsWith("eth|") && !alias.startsWith("client|")) {
-          const message = `Invalid alias for user: ${alias} with public key: ${process.env.DEV_ADMIN_PUBLIC_KEY}`;
-          throw new UnauthorizedError(message, { alias, publicKey: process.env.DEV_ADMIN_PUBLIC_KEY });
+          const message = `Invalid alias for user: ${alias} with public key: ${adminPublicKey}`;
+          throw new UnauthorizedError(message, { alias, publicKey: adminPublicKey });
         }
 
         const adminProfile = new UserProfile();
@@ -185,6 +202,58 @@ export class PublicKeyService {
     return profile as UserProfileStrict;
   }
 
+  /**
+   * A role-only profile is a provisional profile created by a role update for an
+   * otherwise unregistered eth| user. It is keyed by the user's eth address,
+   * carries the self-custody eth| alias for that address, has no signers, and has
+   * no public key recorded. Such a profile does not complete registration, so it
+   * must not permanently reserve the address: registration or key rotation that
+   * proves possession of the matching key may replace it.
+   *
+   * A completed self-custody registration has the same alias/signers shape but
+   * stores a public key under its alias, so it is not role-only and keeps
+   * reserving the address against registration and key rotation.
+   */
+  public static async isRoleOnlyProfile(
+    ctx: GalaChainContext,
+    profile: UserProfileStrict,
+    address: string
+  ): Promise<boolean> {
+    const matchesShape =
+      profile.signers === undefined &&
+      profile.alias.startsWith("eth|") &&
+      profile.alias.slice(4).toLowerCase() === address.toLowerCase();
+
+    if (!matchesShape) {
+      return false;
+    }
+
+    const existingPublicKey = await PublicKeyService.getPublicKey(ctx, profile.alias);
+    return existingPublicKey === undefined;
+  }
+
+  /**
+   * When registration or key rotation replaces a provisional role-only profile,
+   * the roles already granted to that profile must be kept rather than dropped.
+   * This merges those roles into the roles of the profile being written. The
+   * base roles are returned unchanged when there is no role-only profile to
+   * merge (a fresh registration or a rotation into an unused address).
+   */
+  private static mergeRoleOnlyProfileRoles(
+    baseRoles: string[] | undefined,
+    roleOnlyProfile: UserProfileStrict | undefined
+  ): string[] | undefined {
+    if (roleOnlyProfile === undefined) {
+      return baseRoles;
+    }
+
+    if (baseRoles === undefined) {
+      return roleOnlyProfile.roles;
+    }
+
+    return Array.from(new Set([...baseRoles, ...roleOnlyProfile.roles])).sort();
+  }
+
   public static async getPublicKey(ctx: GalaChainContext, userId: UserAlias): Promise<PublicKey | undefined> {
     const key = PublicKeyService.getPublicKeyKey(ctx, userId);
     const data = await ctx.stub.getCachedState(key);
@@ -194,19 +263,107 @@ export class PublicKeyService {
       return publicKey;
     }
 
-    if (userId === process.env.DEV_ADMIN_USER_ID && process.env.DEV_ADMIN_PUBLIC_KEY !== undefined) {
+    const adminUserId = ctx.config.adminUserId;
+    const adminPublicKey = ctx.config.adminPublicKey;
+    if (adminUserId !== undefined && userId === adminUserId && adminPublicKey !== undefined) {
       const message =
         `Public key is not saved on chain for user ${userId}. ` +
-        `But env variables DEV_ADMIN_USER_ID and DEV_ADMIN_PUBLIC_KEY are set for the user. ` +
-        `Thus, the public key from env will be used.`;
+        `But an admin user id and admin public key are configured for the user. ` +
+        `Thus, the configured public key will be used.`;
       ctx.logging.getLogger().warn(message);
 
       const pk = new PublicKey();
-      pk.publicKey = process.env.DEV_ADMIN_PUBLIC_KEY;
+      pk.publicKey = adminPublicKey;
       return pk;
     }
 
     return undefined;
+  }
+
+  /**
+   * Ensures a signer entry can contribute a signature vote during multisig
+   * authentication. Unregistered Ethereum signers are supported, as a leaf
+   * signature recovers the eth| alias directly; only the zero address can never
+   * sign. Every other entry must have a single public key registered on chain
+   * so that a recovered leaf key maps back to it. This rejects service and
+   * system identities, nested multisig aliases, and unregistered client
+   * aliases, none of which can supply a matching vote.
+   */
+  public static async ensureSignerCanAuthenticate(ctx: GalaChainContext, signer: UserAlias): Promise<void> {
+    if (signer.startsWith("eth|")) {
+      const address = signer.slice(4).toLowerCase();
+      if (/^0+$/.test(address)) {
+        throw new ValidationFailedError(`Signer ${signer} cannot supply a signature`, { signer });
+      }
+      return;
+    }
+
+    const publicKey = await PublicKeyService.getPublicKey(ctx, signer);
+    if (publicKey?.publicKey === undefined) {
+      throw new ValidationFailedError(
+        `Signer ${signer} cannot supply a signature and is not allowed as a signer`,
+        { signer }
+      );
+    }
+  }
+
+  /**
+   * Rejects registering an address under a new alias while its self-custody
+   * eth| alias still holds state that would be left behind.
+   *
+   * Only token balances and allowances are checked, on purpose: these are the
+   * references that would make assets unreachable under the new alias. Other
+   * references (token class authorities, multisig rosters, and similar) are out
+   * of scope here and will be handled if they turn out to matter.
+   *
+   * The checks are bounded: the balance query and the allowance query both use
+   * the alias as the leading chain key and stop at the first match. Only
+   * allowances granted to the alias are checked; allowances granted by the
+   * alias are not indexed by grantor and are left out of this check.
+   */
+  private static async ensureAddressHoldsNoOrphanableState(
+    ctx: GalaChainContext,
+    ethAlias: UserAlias
+  ): Promise<void> {
+    if (await PublicKeyService.holdsNonEmptyBalance(ctx, ethAlias)) {
+      throw new OrphanedStateError(ethAlias);
+    }
+
+    if (await PublicKeyService.holdsAnyAllowance(ctx, ethAlias)) {
+      throw new OrphanedStateError(ethAlias);
+    }
+  }
+
+  private static async holdsNonEmptyBalance(ctx: GalaChainContext, owner: UserAlias): Promise<boolean> {
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenBalance.INDEX_KEY, [owner]);
+    for await (const res of iterator) {
+      const balance = ChainObject.deserialize<TokenBalance>(
+        TokenBalance,
+        Buffer.from(res.value).toString("utf8")
+      );
+      // Non-zero fungible quantity or any held NFT instance ids.
+      if (balance.getAllowanceCheckInstanceIds().length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static async holdsAnyAllowance(ctx: GalaChainContext, alias: UserAlias): Promise<boolean> {
+    // Only allowances granted to the alias are checked. grantedTo is the
+    // leading chain key, so the alias targets those records directly and the
+    // query stops at the first match.
+    //
+    // Allowances granted by the alias are not checked: the allowance index is
+    // keyed by grantedTo, not by grantor, so there is no bounded query for
+    // them. Walking the whole allowance table on every registration is not
+    // acceptable, so grants made by the address are left out of this check.
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, [alias]);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    for await (const _res of iterator) {
+      return true;
+    }
+    return false;
   }
 
   public static async registerUser(
@@ -238,6 +395,14 @@ export class PublicKeyService {
       throw new ValidationFailedError(`Found duplicate signers in: ${signers.join(",")}`);
     }
 
+    // Require every signer to be able to contribute a signature vote, so the
+    // quorum bound over the roster length matches the usable distinct identities
+    if (signers) {
+      for (const signer of signers) {
+        await PublicKeyService.ensureSignerCanAuthenticate(ctx, signer);
+      }
+    }
+
     // Validate public key signature when publicKey is provided (for single-signed users)
     if (publicKey && !signers && dto) {
       const publicKeySignature = dto.publicKeySignature;
@@ -246,11 +411,11 @@ export class PublicKeyService {
         throw new ValidationFailedError("Public key signature is missing");
       }
 
-      // Create DTO without signature fields for validation
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { publicKeySignature: _, ...dtoRemaining } = dto;
-
-      const isSignatureValid = signatures.isValidSignature(publicKeySignature, dtoRemaining, publicKey);
+      const isSignatureValid = signatures.isValidSignature(
+        publicKeySignature,
+        newKeyProofPayload(dto),
+        publicKey
+      );
       if (!isSignatureValid) {
         throw new ValidationFailedError(`Invalid secp256k1 public key signature`);
       }
@@ -262,19 +427,21 @@ export class PublicKeyService {
       throw new PkExistsError(userAlias);
     }
 
-    // put public key only for single signed users
-    if (publicKey && !signers) {
-      await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
-    }
-
     // If public key is used, use the address derived from the public key
     // Otherwise, for multisig, we use the provided user alias as the address
     const address = publicKey ? PublicKeyService.getUserAddress(publicKey) : userAlias;
 
-    // If user profile already exists on chain for this ethereum address,
-    // we should not allow registering the same user again
+    // If a user profile already exists on chain for this ethereum address, we
+    // should not allow registering the same user again. A provisional role-only
+    // profile is the exception: it does not complete registration, so possession
+    // of the matching key may upgrade it while keeping its assigned roles. This is
+    // determined before writing the new public key so the role-only check reflects
+    // the pre-registration state of the address.
     const existingUserProfile = await PublicKeyService.getUserProfile(ctx, address);
-    if (existingUserProfile !== undefined) {
+    const upgradeRoleOnlyProfile =
+      existingUserProfile !== undefined &&
+      (await PublicKeyService.isRoleOnlyProfile(ctx, existingUserProfile, address));
+    if (existingUserProfile !== undefined && !upgradeRoleOnlyProfile) {
       throw new ProfileExistsError(address, existingUserProfile.alias);
     }
 
@@ -285,21 +452,45 @@ export class PublicKeyService {
       throw new ProfileExistsError(userAlias, existingMultisigUserProfile.alias);
     }
 
+    // A single-signed registration moves the address from its self-custody
+    // eth| alias to the provided alias. Reject it while the eth| alias still
+    // holds state that the new alias could not reach, so the owner moves or
+    // uses it first. Only skipped when the address registers under its own
+    // eth| alias, where there is no such transition.
+    if (publicKey && !signers) {
+      const selfCustodyAlias = asValidUserAlias(`eth|${address}`);
+      if (userAlias !== selfCustodyAlias) {
+        await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, selfCustodyAlias);
+      }
+    }
+
+    // put public key only for single signed users
+    if (publicKey && !signers) {
+      await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
+    }
+
     const addressObj = signers ? {} : { ethAddress: address };
 
+    // Keep roles already assigned to a provisional profile being upgraded;
+    // otherwise assign the default roles for a fresh registration.
+    const profileRoles = PublicKeyService.mergeRoleOnlyProfileRoles(
+      undefined,
+      upgradeRoleOnlyProfile ? existingUserProfile : undefined
+    );
+
     // Create user profile for this address
-    await PublicKeyService.putUserProfile(ctx, userAlias, undefined, addressObj, signers, signatureQuorum);
+    await PublicKeyService.putUserProfile(ctx, userAlias, profileRoles, addressObj, signers, signatureQuorum);
 
     return userAlias;
   }
 
   public static async updatePublicKey(
     ctx: GalaChainContext,
-    dto: { publicKey: string; publicKeySignature?: string }
+    dto: { publicKey: string; userAlias: UserAlias; publicKeySignature?: string }
   ): Promise<void> {
     const userAlias = ctx.callingUser;
     const newPublicKey = dto.publicKey;
-    const { publicKeySignature: newPublicKeySignature, ...dtoRemaining } = dto;
+    const newPublicKeySignature = dto.publicKeySignature;
 
     if (ctx.callingUserSignedBy.length !== 1) {
       const msg =
@@ -308,11 +499,21 @@ export class PublicKeyService {
       throw new UnauthorizedError(msg);
     }
 
+    if (dto.userAlias !== userAlias) {
+      throw new UnauthorizedError(
+        `New key proof is for user ${dto.userAlias}, but the calling user is ${userAlias}`
+      );
+    }
+
     if (newPublicKeySignature === undefined) {
       throw new ValidationFailedError("Public key signature is missing");
     }
 
-    const isSignatureValid = signatures.isValidSignature(newPublicKeySignature, dtoRemaining, newPublicKey);
+    const isSignatureValid = signatures.isValidSignature(
+      newPublicKeySignature,
+      newKeyProofPayload(dto),
+      newPublicKey
+    );
     if (!isSignatureValid) {
       throw new ValidationFailedError(`Invalid public key signature`);
     }
@@ -348,23 +549,45 @@ export class PublicKeyService {
     // do it also for unregistered users (no check if profile exists)
     await PublicKeyService.invalidateUserProfile(ctx, oldAddress);
 
-    // ensure no user profile exists under new address
+    // ensure no user profile exists under new address, unless it is a
+    // provisional role-only profile that possession of the new key may replace
     const newAddress = PublicKeyService.getUserAddress(newPublicKey);
     const newUserProfile = await PublicKeyService.getUserProfile(ctx, newAddress);
-    if (newUserProfile !== undefined) {
+    const replacesRoleOnlyProfile =
+      newUserProfile !== undefined &&
+      (await PublicKeyService.isRoleOnlyProfile(ctx, newUserProfile, newAddress));
+    if (newUserProfile !== undefined && !replacesRoleOnlyProfile) {
       throw new ProfileExistsError(newAddress, newUserProfile.alias);
+    }
+
+    // Rotating the key binds the alias to a new address. If that address still
+    // has a self-custody eth| alias holding state, moving the alias onto it
+    // would leave that state unreachable under the alias, so reject the
+    // rotation until the owner moves or uses it first. Skipped when the alias
+    // is that same eth| alias, where there is no such transition.
+    const newSelfCustodyAlias = asValidUserAlias(`eth|${newAddress}`);
+    if (userAlias !== newSelfCustodyAlias) {
+      await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, newSelfCustodyAlias);
     }
 
     const newNormalizedPublicKey = PublicKeyService.normalizePublicKey(newPublicKey);
 
     const addressObj = { ethAddress: newAddress };
 
+    // Keep the roles already granted to a provisional role-only profile at the
+    // new address by merging them into the rotated profile, the same way
+    // registration does.
+    const profileRoles = PublicKeyService.mergeRoleOnlyProfileRoles(
+      userProfile?.roles,
+      replacesRoleOnlyProfile ? newUserProfile : undefined
+    );
+
     // update PublicKey, and add user profile under new eth address
     await PublicKeyService.putPublicKey(ctx, newNormalizedPublicKey, userAlias);
     await PublicKeyService.putUserProfile(
       ctx,
       userAlias,
-      userProfile?.roles,
+      profileRoles,
       addressObj,
       undefined,
       signatureQuorum
@@ -435,6 +658,8 @@ export class PublicKeyService {
       throw new ValidationFailedError("Cannot add signer to a single signed user");
     }
 
+    await PublicKeyService.ensureSignerCanAuthenticate(ctx, newSigner);
+
     const allSigners = currentUserProfile.signers ?? [];
 
     // Check if the new signer already exists
@@ -456,7 +681,11 @@ export class PublicKeyService {
     );
   }
 
-  public static async removeSigner(ctx: GalaChainContext, signerToRemove: UserAlias): Promise<void> {
+  public static async removeSigner(
+    ctx: GalaChainContext,
+    signerToRemove: UserAlias,
+    storedReference?: UserAlias
+  ): Promise<void> {
     const userAlias = ctx.callingUser;
     const currentUserProfile = await PublicKeyService.getUserProfile(ctx, userAlias);
 
@@ -465,6 +694,19 @@ export class PublicKeyService {
     }
 
     const allSigners = currentUserProfile.signers ?? [];
+
+    // Prefer removing a specifically stored eth| reference over the alias its
+    // address may have later been registered under, so a stale entry can be removed.
+    const signer =
+      storedReference !== undefined && allSigners.includes(storedReference)
+        ? storedReference
+        : signerToRemove;
+
+    // Require the signer to actually be present, so a removal cannot report
+    // success without changing the roster.
+    if (!allSigners.includes(signer)) {
+      throw new ValidationFailedError(`Signer ${signer} is not in the list of signers`);
+    }
 
     // Check if we have multiple signers (multisig setup)
     if (allSigners.length <= 1) {
@@ -477,13 +719,13 @@ export class PublicKeyService {
     }
 
     // Check if the signer to remove is the calling transaction signer
-    if (ctx.callingUserSignedBy.includes(signerToRemove)) {
-      const msg = `Cannot remove the signer ${signerToRemove} that is the calling transaction signer`;
+    if (ctx.callingUserSignedBy.includes(signer)) {
+      const msg = `Cannot remove the signer ${signer} that is the calling transaction signer`;
       throw new ValidationFailedError(msg);
     }
 
-    // Update signers list by removing the signer to remove
-    const updatedSigners = allSigners.filter((signer) => signer !== signerToRemove);
+    // Update signers list by removing the signer
+    const updatedSigners = allSigners.filter((s) => s !== signer);
     updatedSigners.sort();
 
     await PublicKeyService.putUserProfile(

@@ -14,7 +14,7 @@
  */
 import deserialize from "./deserialize";
 import { Primitive, generateResponseSchema, generateSchema } from "./generate-schema";
-import { getValidationErrorMessages } from "./getValidationErrorMessages";
+import { getValidationErrorMessages, joinValidationErrorMessages } from "./getValidationErrorMessages";
 import serialize from "./serialize";
 import signatures from "./signatures";
 
@@ -23,6 +23,7 @@ export * from "./dtoOperation";
 export * from "./error";
 export * from "../ethers/type-utils";
 export * from "./randomUniqueKey";
+export * from "./signingDomain";
 
 export { stripUnknownProperties } from "./stripUnknownProperties";
 export {
@@ -31,6 +32,7 @@ export {
   generateSchema,
   generateResponseSchema,
   getValidationErrorMessages,
+  joinValidationErrorMessages,
   Primitive,
   signatures
 };

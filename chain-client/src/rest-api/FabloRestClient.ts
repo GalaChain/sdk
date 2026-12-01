@@ -30,7 +30,8 @@ import {
   RestApiAdminCredentials,
   SetContractApiParams,
   globalRestApiConfig,
-  requireSecureRestApiUrl
+  requireSecureRestApiUrl,
+  validateContractApi
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
@@ -80,6 +81,9 @@ export class FabloRestClient extends ChainClient {
     requireSecureRestApiUrl(restApiUrl);
     this.apiUrl = restApiUrl;
     this.restApiUrl = builder.then(() => restApiUrl);
+    // Observe the derived promise so a failed builder is not reported as an
+    // unhandled rejection; callers awaiting it still receive the error.
+    void this.restApiUrl.catch(() => undefined);
   }
 
   public async isReady(): Promise<true> {
@@ -130,9 +134,13 @@ export class FabloRestClient extends ChainClient {
       Authorization: `Bearer ${await this.token}`
     };
 
-    const response = await axios
-      .post(path, payload, withRequestTimeout({ headers }, options))
-      .catch((e) => catchAxiosError(e));
+    const { config, release } = withRequestTimeout({ headers }, options);
+    let response;
+    try {
+      response = await axios.post(path, payload, config).catch((e) => catchAxiosError(e));
+    } finally {
+      release();
+    }
 
     const body = response?.data?.response ?? response?.data;
     return GalaChainResponse.deserialize<T>(responseType, body ?? {});
@@ -157,9 +165,13 @@ export class FabloRestClient extends ChainClient {
         const getApiPath = `${restApiUrl}/query/${contractPath}`;
         const payload = { method: `${contract.contractName}:GetContractAPI`, args: [] };
 
-        const apiResponse = await axios
-          .post(getApiPath, payload, withRequestTimeout({ headers }, options))
-          .catch((e) => catchAxiosError(e));
+        const { config, release } = withRequestTimeout({ headers }, options);
+        let apiResponse;
+        try {
+          apiResponse = await axios.post(getApiPath, payload, config).catch((e) => catchAxiosError(e));
+        } finally {
+          release();
+        }
 
         if (!GalaChainResponse.isSuccess<ContractAPI>(apiResponse.data.response)) {
           throw new Error(
@@ -172,7 +184,7 @@ export class FabloRestClient extends ChainClient {
           chaincodeName: contract.chaincodeName,
           contractName: contract.contractName,
           contractPath: contractPath,
-          api: apiResponse.data.response.Data
+          api: validateContractApi(apiResponse.data.response.Data, contractPath)
         });
       }
     }

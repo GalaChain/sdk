@@ -33,6 +33,12 @@ process.env.LOG_LEVEL = "error";
 // Use role-based access control (RBAC) for tests.
 process.env.USE_RBAC = "true";
 
+// The local network is a development network, so test clients sign with the GalaChainDev
+// signing domain. Set GC_NETWORK to run the tests against another network.
+if (process.env.GC_NETWORK === undefined) {
+  process.env.GC_NETWORK = "DEV";
+}
+
 /** @type {import('ts-jest/dist/types').InitialOptionsTsJest} */
 module.exports = {
   preset: "ts-jest",

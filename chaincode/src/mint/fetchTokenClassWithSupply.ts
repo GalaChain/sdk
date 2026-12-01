@@ -17,7 +17,7 @@ import { TokenClass, TokenClassKey } from "@gala-chain/api";
 import { fetchKnownBurnCount } from "../burns/fetchBurns";
 import { TokenClassNotFoundError } from "../token/TokenError";
 import { GalaChainContext } from "../types";
-import { getObjectByKey } from "../utils";
+import { getObjectByKey, readInChunks } from "../utils";
 import { fetchMintAllowanceSupply } from "./fetchMintAllowanceSupply";
 import { readMintSupply } from "./fetchMintSupply";
 
@@ -25,9 +25,7 @@ export async function fetchTokenClassesWithSupply(
   ctx: GalaChainContext,
   tokenClasses: TokenClassKey[]
 ): Promise<TokenClass[]> {
-  const fetchOps = tokenClasses.map((c) => fetchTokenClassWithKnownSupply(ctx, c));
-
-  return await Promise.all(fetchOps);
+  return readInChunks(tokenClasses, (c) => fetchTokenClassWithKnownSupply(ctx, c));
 }
 
 export async function fetchTokenClassWithKnownSupply(
@@ -42,17 +40,23 @@ export async function fetchTokenClassWithKnownSupply(
     throw new TokenClassNotFoundError(tokenClassKey.toStringKey());
   });
 
+  // The reconstruction only counts grants recorded since the first request row, so add it to
+  // the class's own baseline rather than replacing it, keeping any historical mint allowance
+  // total the class was created with.
   const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
 
-  tokenClass.knownMintAllowanceSupply = knownMintAllowanceSupply;
+  tokenClass.knownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
 
   const knownMintSupply = await readMintSupply(ctx, tokenClass);
 
   tokenClass.knownMintSupply = knownMintSupply;
 
-  const totalBurned = await fetchKnownBurnCount(ctx, tokenClass);
+  // The counter-based reconstruction only counts burns recorded since the first
+  // `TokenBurnCounter` was written, so add it to the class's own baseline rather than
+  // replacing it, keeping any historical total the class was created with.
+  const knownBurnsSinceBaseline = await fetchKnownBurnCount(ctx, tokenClass);
 
-  tokenClass.totalBurned = totalBurned;
+  tokenClass.totalBurned = tokenClass.totalBurned.plus(knownBurnsSinceBaseline);
 
   return tokenClass;
 }

@@ -69,7 +69,10 @@ export class TokenBalanceTargets {
     description:
       "Allowed transfer destinations. undefined = no restriction. Empty array = frozen (no destinations). " +
       "Non-empty = only those user aliases, stored sorted and unique. " +
-      "Burn is not a destination; empty list allows it as an edge case."
+      "Burn is not a destination; empty list allows it as an edge case. " +
+      "A non-empty list disallows burn, so a fee split with a positive burn share cannot be paid from " +
+      "this balance even if every transfer recipient of that split is allow-listed; only fee splits that " +
+      "route the whole quantity to allow-listed recipients (no burn leg) remain payable."
   })
   @IsOptional()
   @ArrayMaxSize(TARGETS_MAX_LENGTH)
@@ -137,6 +140,12 @@ export class TokenBalanceTargets {
     this.clearPending();
   }
 
+  /**
+   * A non-empty allowed list only ever allows user-alias targets, never "burn". This means a fee charged
+   * from a destination-restricted balance can only be paid when its split formula sends the whole
+   * quantity to allow-listed recipients; any split with a positive burn share is rejected, because the
+   * burn is itself a disallowed destination for that balance.
+   */
   public allows(target: TokenBalanceSpendTarget, currentTime: number): boolean {
     this.promoteDue(currentTime);
     const allowed = this.allowed;

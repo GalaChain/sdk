@@ -40,12 +40,12 @@ export interface RegisterChaincodeDto {
 }
 
 export interface ChaincodeInfoDto {
-  network: string;
+  network?: string;
   channel: string;
   chaincode: string;
-  imageName: string;
+  imageName: string | null;
   imageDigest?: string;
-  sequence: number;
+  sequence?: number;
   status: string;
   adminPublicKey: string;
   lastUpdated: string;

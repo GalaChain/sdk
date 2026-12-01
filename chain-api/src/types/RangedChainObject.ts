@@ -20,6 +20,7 @@ import {
   ChainKeyMetadata,
   ValidationFailedError,
   deserialize,
+  getOwnChainKeys,
   serialize,
   stripUnknownProperties
 } from "../utils";
@@ -53,6 +54,13 @@ export abstract class RangedChainObject {
     return instanceToPlain(this);
   }
 
+  /**
+   * Deserializes a stored value into a class instance, removing properties that are
+   * not declared on the class. A persisted field is kept only when it has validator
+   * metadata (for example an `@Allow` or `@IsOptional` decorator), `@ChainKey`
+   * metadata, or is assigned by the zero-argument constructor; a bare TypeScript
+   * field declaration alone may not retain its value.
+   */
   public static deserialize<T>(
     constructor: ClassConstructor<Inferred<T, RangedChainObject>>,
     object: string | Record<string, unknown> | Record<string, unknown>[]
@@ -72,7 +80,7 @@ export abstract class RangedChainObject {
     }
 
     const target = Object.getPrototypeOf(this);
-    const fields: ChainKeyMetadata[] = Reflect.getOwnMetadata("galachain:chainkey", target) || [];
+    const fields: ChainKeyMetadata[] = getOwnChainKeys(target);
 
     const plain = instanceToPlain(this);
     const keyParts = fields
@@ -87,6 +95,9 @@ export abstract class RangedChainObject {
   }
 
   public static getRangedKeyFromParts(indexKey: string, parts: unknown[]): string {
+    if (indexKey.length === 0) {
+      throw new InvalidRangedKeyError("index key must not be empty");
+    }
     const index = ChainObject.rejectEmbeddedNul(indexKey, "index key");
     const texts = parts.map((part) => ChainObject.keyPartToString(part));
 

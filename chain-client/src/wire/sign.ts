@@ -12,9 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { signatures } from "@gala-chain/api";
 import { randomBytes } from "crypto";
-import { keccak256 } from "js-sha3";
-import * as secp256k1 from "secp256k1";
 
 import { normalizePrivateKey } from "../generic/keys";
 import { serialize } from "./serialize";
@@ -32,12 +31,13 @@ export function signPlain(
   const payload = { ...plain };
   delete payload.signature;
   delete payload.multisig;
-  const hash = Buffer.from(keccak256.digest(Buffer.from(serialize(payload))));
+  // Build the signed bytes with the same canonicalization the verifier uses
+  // (trace exclusion, prefix and typed-data handling) so signing and
+  // verification agree on the preimage.
   const key = normalizePrivateKey(privateKey);
-  const sig = secp256k1.ecdsaSign(new Uint8Array(hash), new Uint8Array(key));
-  const r = Buffer.from(sig.signature.slice(0, 32)).toString("hex");
-  const s = Buffer.from(sig.signature.slice(32, 64)).toString("hex");
-  const v = (sig.recid === 1 ? 28 : 27).toString(16).padStart(2, "0");
-  const signed = { ...payload, signature: `${r}${s}${v}` };
-  return Object.assign(signed, { serialize: () => serialize(signed) });
+  const signature = signatures.getSignature(payload, key);
+  const signed = { ...payload, signature };
+  // Serialize the plain signed data directly instead of dispatching back
+  // through the returned object's own serialize method, which would recurse.
+  return Object.assign({ ...signed }, { serialize: () => serialize(signed) });
 }

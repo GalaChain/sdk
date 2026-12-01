@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { configuredDtoOperation } from "@gala-chain/api";
+import { configuredDtoOperation, hasApproval } from "@gala-chain/api";
 
 import { ChainClient, ChainUser, UserAlias } from "../generic";
 
@@ -39,11 +39,26 @@ export function buildChainUserAPI(user: ChainUser): (c: ChainClient) => ChainUse
     sign: (dto, useDer) => user.sign(dto, useDer),
     signFor: (method, dto, useDer) => {
       const operation = configuredDtoOperation(client.contractConfig, method);
-      if (operation === undefined || (typeof dto.dtoOperation === "string" && dto.dtoOperation.length > 0)) {
+      const operationAlreadySet = typeof dto.dtoOperation === "string" && dto.dtoOperation.length > 0;
+      if (operation !== undefined && !operationAlreadySet && hasNewKeyProof(dto)) {
+        throw new Error(
+          `The new-key proof does not cover dtoOperation. Set dtoOperation to ${operation} ` +
+            "before creating the new-key proof."
+        );
+      }
+      if (operation === undefined || operationAlreadySet || hasApproval(dto)) {
         return user.sign(dto, useDer);
       }
       return user.sign(dto.withOperation(operation), useDer);
     },
     signInPlace: (dto, useDer) => user.signInPlace(dto, useDer)
   });
+}
+
+/**
+ * A new-key proof covers the whole payload, so dtoOperation cannot be added once it exists.
+ */
+function hasNewKeyProof(dto: object): boolean {
+  const proof = (dto as { publicKeySignature?: unknown }).publicKeySignature;
+  return typeof proof === "string" && proof.length > 0;
 }

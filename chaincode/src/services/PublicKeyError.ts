@@ -35,6 +35,16 @@ export class ProfileNotFoundError extends NotFoundError {
   }
 }
 
+export class OrphanedStateError extends ConflictError {
+  constructor(ethAlias: string) {
+    super(
+      `Address already holds assets or allowances under ${ethAlias}. ` +
+        `They must be moved or used before registering the address under a new alias.`,
+      { ethAlias }
+    );
+  }
+}
+
 export class PkMismatchError extends ConflictError {
   constructor(user: string) {
     super(`Public key does not match existing publicKey on chain for user ${user}`, { user });

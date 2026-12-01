@@ -12,7 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainObject, FeePendingBalance, FeeReceiptStatus, PaymentRequiredError } from "@gala-chain/api";
+import {
+  ChainError,
+  ChainObject,
+  ErrorCode,
+  FeePendingBalance,
+  FeeReceiptStatus,
+  PaymentRequiredError
+} from "@gala-chain/api";
 import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
@@ -34,13 +41,19 @@ export async function payFeeFromCrossChannelAuthorization(ctx: GalaChainContext,
     [owner]
   );
 
-  const pendingBalance = await getObjectByKey(
+  // Only a missing record means there is no pending balance to debit. A read or parse failure
+  // is not proof of absence, so propagate it instead of reporting the balance as unfunded.
+  const pendingBalance: FeePendingBalance | ChainError = await getObjectByKey(
     ctx,
     FeePendingBalance,
     userPendingAuthorizationBalanceChainKey
-  ).catch(() => undefined);
+  ).catch((e) => ChainError.from(e));
 
-  if (!pendingBalance) {
+  if (pendingBalance instanceof ChainError && pendingBalance.code !== ErrorCode.NOT_FOUND) {
+    throw pendingBalance;
+  }
+
+  if (!(pendingBalance instanceof FeePendingBalance)) {
     throw new PaymentRequiredError(
       `Payment Required: Transaction requires fee of ${paymentRequired.toString()}. ` +
         `FeePendingBalance not found on chain for user: ${owner}`,

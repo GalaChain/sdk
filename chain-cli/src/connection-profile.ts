@@ -50,6 +50,15 @@ const usersConfig: CaConfig = {
   caPort: 7080
 };
 
+let warnedAboutDisabledCAVerification = false;
+
+/**
+ * `asLocalhost` is the explicit development opt-in for connection profiles: it redirects CA
+ * and peer traffic to `localhostName` instead of the real org hostnames. Because the CA
+ * hostname is replaced this way, a certificate issued for the real host would fail hostname
+ * checks, so `caConfig` keeps CA certificate verification disabled whenever `asLocalhost` is
+ * set. Only pass `asLocalhost: true` for local development profiles.
+ */
 function caConfig(
   cfg: CaConfig,
   cryptoConfigRoot: string,
@@ -70,9 +79,20 @@ function caConfig(
           path: path.resolve(cryptoConfigRoot, "peerOrganizations", orgDomain, "ca", `${host}-cert.pem`)
         }
       };
+  if (useTls && asLocalhost && !warnedAboutDisabledCAVerification) {
+    warnedAboutDisabledCAVerification = true;
+    console.warn(
+      "Warning: CA certificate verification is disabled because asLocalhost is set. " +
+        "This is the development opt-in for connection profiles: asLocalhost replaces the CA " +
+        "hostname with a localhost address, which would otherwise fail certificate checks. " +
+        "Do not set asLocalhost for a connection profile used outside local development."
+    );
+  }
   const httpOptions = {
     httpOptions: {
-      verify: false
+      // asLocalhost swaps the CA hostname for localhostName, which would fail certificate
+      // hostname checks, so verification only applies when connecting to the real CA host.
+      verify: useTls && !asLocalhost
     }
   };
   return {
@@ -284,6 +304,7 @@ export function cppForUsers(
       },
       UsersOrg1: {
         mspid: "UsersOrg1",
+        peers: [],
         certificateAuthorities: [usersConfig.caHost]
       }
     },

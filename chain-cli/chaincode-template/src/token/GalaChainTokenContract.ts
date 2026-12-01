@@ -20,6 +20,7 @@ import {
   CreateTokenClassDto,
   CreateVestingTokenDto,
   DeleteAllowancesDto,
+  DeleteFeeScheduleDto,
   DeleteTokenInstanceMetadataDto,
   FeeAuthorizationResDto,
   FeeCodeDefinition,
@@ -100,6 +101,7 @@ import {
   defineFeeSchedule,
   defineFeeSplitFormula,
   deleteAllowances,
+  deleteFeeSchedule,
   deleteTokenInstanceMetadata,
   fetchAllowancesWithPagination,
   fetchBalancesWithPagination,
@@ -510,7 +512,13 @@ export default class GalaChainTokenContract extends GalaContract {
       additionalKey: dto.additionalKey
     });
 
-    return mintRequestsByTimeRange(ctx, mintRequestsClassKey, dto.startTimestamp, dto.endTimestamp);
+    return mintRequestsByTimeRange(
+      ctx,
+      mintRequestsClassKey,
+      dto.startTimestamp,
+      dto.endTimestamp,
+      dto.limit
+    );
   }
 
   /**
@@ -705,6 +713,18 @@ export default class GalaChainTokenContract extends GalaContract {
   }
 
   @Submit({
+    in: DeleteFeeScheduleDto,
+    out: FeeCodeDefinition,
+    ...requireCuratorAuth
+  })
+  public async DeleteFeeSchedule(
+    ctx: GalaChainContext,
+    dto: DeleteFeeScheduleDto
+  ): Promise<GalaChainResponse<FeeCodeDefinition>> {
+    return GalaChainResponse.Wrap(deleteFeeSchedule(ctx, dto));
+  }
+
+  @Submit({
     in: FeeCodeSplitFormulaDto,
     out: FeeCodeSplitFormula,
     ...requireCuratorAuth
@@ -788,7 +808,7 @@ export default class GalaChainTokenContract extends GalaContract {
     return createVestingToken(ctx, {
       network: dto.tokenClass.network ?? CreateTokenClassDto.DEFAULT_NETWORK,
       tokenClass: dto.tokenClass.tokenClass,
-      isNonFungible: false, // remove from dto?
+      isNonFungible: !!dto.tokenClass.isNonFungible,
       decimals: dto.tokenClass.decimals ?? CreateTokenClassDto.DEFAULT_DECIMALS,
       name: dto.tokenClass.name,
       symbol: dto.tokenClass.symbol,
@@ -819,7 +839,9 @@ export default class GalaChainTokenContract extends GalaContract {
     dto: FetchVestingTokenDto
   ): Promise<VestingTokenInfo> {
     return fetchVestingToken(ctx, {
-      tokenClass: dto.tokenClasses
+      tokenClass: dto.tokenClasses,
+      bookmark: dto.bookmark,
+      limit: dto.limit
     });
   }
 

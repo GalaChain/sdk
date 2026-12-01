@@ -18,10 +18,18 @@ import path from "path";
 
 import {
   SingleArg,
+  assertApiConfigMatchesNetwork,
   assertNetworkUpPlatform,
+  backupFiles,
   chaincodeDirsForChannels,
+  clientProfilePaths,
+  configtxProfileName,
+  copyEnvFile,
   createConfigtxProfiles,
-  customValidation
+  customValidation,
+  restoreFiles,
+  watchEnv,
+  watchModeCommand
 } from "./index";
 
 function flags(overrides: Record<string, unknown> = {}): {
@@ -82,6 +90,7 @@ describe("network path checks", () => {
     // Given
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
     fs.writeFileSync(path.join(project, ".dockerignore"), "lib\n/test-network/\n");
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
 
     // When & Then
     expect(() =>
@@ -96,6 +105,11 @@ describe("network path checks", () => {
       )
     ).not.toThrow();
 
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/only applies to the Docker image build.*does not read ".dockerignore"/s)
+    );
+
+    warnSpy.mockRestore();
     fs.rmSync(project, { recursive: true, force: true });
   });
 
@@ -116,6 +130,111 @@ describe("network path checks", () => {
         })
       )
     ).toThrow(/Add "net" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('rejects a network directory whose .dockerignore exclusion is undone by a later "!" rule', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-network\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('rejects a network directory when a later "!" rule re-includes part of it', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-network/keep\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('rejects a network directory when a later "!" glob re-includes files inside it', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!**/*.pem\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('rejects a network directory when a later "!" glob re-includes the root itself', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!test-*\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('allows a "!" glob that cannot match inside the network root', () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "test-network\n!*.pem\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).not.toThrow();
 
     fs.rmSync(project, { recursive: true, force: true });
   });
@@ -157,6 +276,252 @@ describe("network path checks", () => {
       )
     ).toThrow(networkRoot);
   });
+
+  it("treats a channel named like an inherited object property as an ordinary key", () => {
+    // Given
+    const networkFlags = flags({
+      channel: ["constructor", "constructor"],
+      channelType: ["curator", "curator"],
+      chaincodeName: ["product", "asset"]
+    });
+
+    // When & Then
+    expect(() => customValidation(networkFlags)).not.toThrow();
+  });
+
+  it("still rejects an inconsistent channel type for a channel named like an inherited object property", () => {
+    // Given
+    const networkFlags = flags({
+      channel: ["constructor", "constructor"],
+      channelType: ["curator", "partner"],
+      chaincodeName: ["product", "asset"]
+    });
+
+    // When & Then
+    expect(() => customValidation(networkFlags)).toThrow(
+      /Channel constructor is provided both as curator and partner/
+    );
+  });
+});
+
+describe("copyEnvFile", () => {
+  it("writes the destination .env readable only by the owner", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+
+    // When
+    copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+    // Then
+    const mode = fs.statSync(path.join(chaincodeDir, ".env")).mode & 0o777;
+    expect(mode).toBe(0o600);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("tightens an existing destination's permissions instead of keeping them", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+    const envPath = path.join(chaincodeDir, ".env");
+    fs.writeFileSync(envPath, "OLD=1\n", { mode: 0o644 });
+
+    // When
+    copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+    // Then
+    const mode = fs.statSync(envPath).mode & 0o777;
+    expect(mode).toBe(0o600);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("tightens an existing destination before writing its contents", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".dev-env"), "SECRET=1\n");
+    const chaincodeDir = path.join(root, "chaincode");
+    fs.mkdirSync(chaincodeDir);
+    const envPath = path.join(chaincodeDir, ".env");
+    fs.writeFileSync(envPath, "OLD=1\n", { mode: 0o644 });
+
+    const calls: string[] = [];
+    const chmodSpy = jest.spyOn(fs, "chmodSync").mockImplementation((() => {
+      calls.push("chmod");
+    }) as typeof fs.chmodSync);
+    const writeSpy = jest.spyOn(fs, "writeFileSync").mockImplementation((() => {
+      calls.push("write");
+    }) as typeof fs.writeFileSync);
+
+    try {
+      // When
+      copyEnvFile(fabloRoot, ".dev-env", [chaincodeDir]);
+
+      // Then
+      expect(calls).toEqual(["chmod", "write"]);
+    } finally {
+      chmodSpy.mockRestore();
+      writeSpy.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("assertApiConfigMatchesNetwork", () => {
+  function apiConfig(pairs: { channel: string; chaincode: string }[]): unknown {
+    return {
+      channels: pairs.map(({ channel, chaincode }) => ({
+        pathFragment: channel,
+        channelName: channel,
+        asLocalHost: true,
+        contracts: [{ contractName: "Product", chaincodeName: chaincode, pathFragment: "Product" }]
+      }))
+    };
+  }
+
+  function withConfigFile(content: string | undefined, run: (apiConfigPath: string) => void): void {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-api-config-"));
+    const apiConfigPath = path.join(root, "api-config.json");
+    if (content !== undefined) {
+      fs.writeFileSync(apiConfigPath, content);
+    }
+    try {
+      run(apiConfigPath);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("accepts a config describing exactly the requested channels and chaincodes", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "product-channel", chaincode: "product" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() =>
+          assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])
+        ).not.toThrow();
+      }
+    );
+  });
+
+  it("rejects a missing config before provisioning", () => {
+    // Given
+    withConfigFile(undefined, (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /REST API startup requires an API configuration/
+      );
+    });
+  });
+
+  it("rejects a config left over from a different network", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "old-channel", chaincode: "old" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+          /does not match the requested network/
+        );
+      }
+    );
+  });
+
+  it("rejects a config missing a requested channel-chaincode pair", () => {
+    // Given
+    withConfigFile(
+      JSON.stringify(apiConfig([{ channel: "product-channel", chaincode: "product" }])),
+      (apiConfigPath) => {
+        // When & Then
+        expect(() =>
+          assertApiConfigMatchesNetwork(
+            apiConfigPath,
+            ["product-channel", "asset-channel"],
+            ["product", "asset"]
+          )
+        ).toThrow(/does not match the requested network/);
+      }
+    );
+  });
+
+  it("rejects a malformed config file", () => {
+    // Given
+    withConfigFile("{ not json", (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /is not valid JSON/
+      );
+    });
+  });
+});
+
+describe("backupFiles and restoreFiles", () => {
+  it("restores a pre-existing file's previous content after it is overwritten", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-profile-backup-"));
+    const filePath = path.join(root, "cpp-curator.json");
+    fs.writeFileSync(filePath, "old-tls-profile");
+    const backup = backupFiles([filePath]);
+    fs.writeFileSync(filePath, "new-non-tls-profile");
+
+    // When
+    restoreFiles(backup);
+
+    // Then
+    expect(fs.readFileSync(filePath, "utf-8")).toBe("old-tls-profile");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("removes a file that did not exist before the backup", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-profile-backup-"));
+    const filePath = path.join(root, "api-config.json");
+    const backup = backupFiles([filePath]);
+    fs.writeFileSync(filePath, "generated-for-replacement-network");
+
+    // When
+    restoreFiles(backup);
+
+    // Then
+    expect(fs.existsSync(filePath)).toBe(false);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("clientProfilePaths", () => {
+  it("lists the API config and every connection profile file", () => {
+    // Given
+    const fabloRoot = "/tmp/gala-network-root";
+    const apiConfigPath = path.resolve(fabloRoot, "api-config.json");
+
+    // When
+    const paths = clientProfilePaths(fabloRoot, apiConfigPath);
+
+    // Then
+    expect(paths).toEqual([
+      apiConfigPath,
+      path.resolve(fabloRoot, "connection-profiles/cpp-curator.json"),
+      path.resolve(fabloRoot, "connection-profiles/cpp-partner.json"),
+      path.resolve(fabloRoot, "connection-profiles/cpp-users.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-curator.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-partner.json"),
+      path.resolve(fabloRoot, "connection-profiles-docker/cpp-users.json")
+    ]);
+  });
 });
 
 function arg(channel: string, channelType: SingleArg["channelType"] = "curator"): SingleArg {
@@ -168,6 +533,113 @@ function arg(channel: string, channelType: SingleArg["channelType"] = "curator")
   };
 }
 
+describe("watchModeCommand", () => {
+  it("passes the selected network root to the watch helper", () => {
+    // Given
+    const fabloRoot = "/tmp/custom-network-root";
+
+    // When
+    const command = watchModeCommand(fabloRoot, "product");
+
+    // Then
+    expect(command).toContain(`./chaincode-dev-start.sh "watch" "product" "${fabloRoot}"`);
+  });
+});
+
+describe("watchEnv", () => {
+  it("replaces a preloaded stale value with the selected file's value", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      USE_RBAC: "false",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "USE_RBAC"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.USE_RBAC).toBe("true");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps a real shell override instead of the selected file's value", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      USE_RBAC: "false",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: ""
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.USE_RBAC).toBe("false");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("drops a preloaded key the selected file no longer sets", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "USE_RBAC=true\n");
+    const processEnv = {
+      DEV_ADMIN_KEY: "stale-key",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "DEV_ADMIN_KEY"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, ".new-env", processEnv);
+
+    // Then
+    expect(env.DEV_ADMIN_KEY).toBeUndefined();
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps a preloaded key when no config file is selected", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    const processEnv = {
+      DEV_ADMIN_KEY: "preloaded-key",
+      GALACHAIN_CLI_PRELOADED_ENV_KEYS: "DEV_ADMIN_KEY"
+    };
+
+    // When
+    const env = watchEnv(fabloRoot, undefined, processEnv);
+
+    // Then
+    expect(env.DEV_ADMIN_KEY).toBe("preloaded-key");
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("configtxProfileName", () => {
+  it.each([
+    ["product-channel", "ProductChannel"],
+    ["foo1bar", "Foo1Bar"],
+    ["test1channel", "Test1Channel"],
+    ["my--multi--hyphen", "MyMultiHyphen"],
+    ["partner--channel", "PartnerChannel"]
+  ])("normalizes %s the same way Fablo does", (channel, expected) => {
+    // When & Then
+    expect(configtxProfileName(channel)).toEqual(expected);
+  });
+});
+
 describe("createConfigtxProfiles", () => {
   it("keeps profile names unique for distinct channels", () => {
     const yaml = createConfigtxProfiles([arg("product-channel"), arg("other-channel", "partner")]);
@@ -176,13 +648,29 @@ describe("createConfigtxProfiles", () => {
     expect(yaml).toContain("  OtherChannel:\n    <<: *PartnerChannelDefaults");
   });
 
+  it("names digit-containing and repeated-hyphen channels like Fablo", () => {
+    // When
+    const yaml = createConfigtxProfiles([arg("foo1bar"), arg("my--multi--hyphen", "partner")]);
+
+    // Then
+    expect(yaml).toContain("  Foo1Bar:\n    <<: *CuratorChannelDefaults");
+    expect(yaml).toContain("  MyMultiHyphen:\n    <<: *PartnerChannelDefaults");
+  });
+
+  it("rejects digit-containing channel names that would share a configtx profile", () => {
+    // When & Then
+    expect(() => createConfigtxProfiles([arg("foo1bar"), arg("foo-1-bar", "partner")])).toThrow(
+      'produce the same configtx profile "Foo1Bar"'
+    );
+  });
+
   it("rejects channel names that would share a configtx profile", () => {
     expect(() => createConfigtxProfiles([arg("foo-bar"), arg("fooBar", "partner")])).toThrow(
       'Channel names "foo-bar" and "fooBar" produce the same configtx profile "FooBar".'
     );
   });
 
-  it.each(["curator-channel", "partner-channel", "CuratorChannel"])(
+  it.each(["curator-channel", "partner-channel", "partner--channel", "CuratorChannel"])(
     "rejects channel %s that would override a built-in configtx profile",
     (channel) => {
       // When & Then

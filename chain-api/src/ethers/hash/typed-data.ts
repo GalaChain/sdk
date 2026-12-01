@@ -185,6 +185,14 @@ function getBaseEncoder(type: string): null | ((value: any) => string) {
           "value",
           value
         );
+        // Reject a wrong-width hex string by its length before decoding it, so an
+        // oversized value cannot force decode work ahead of the fixed-width check below.
+        assertArgument(
+          typeof value !== "string" || value.length === 2 + width * 2,
+          `invalid length for ${type}`,
+          "value",
+          value
+        );
         const bytes = getBytes(value);
         assertArgument(bytes.length === width, `invalid length for ${type}`, "value", value);
         return hexPadRight(value);
@@ -462,12 +470,16 @@ export class TypedDataEncoder {
       const subtype = array.prefix;
       const subEncoder = this.getEncoder(subtype);
       return (value: Array<any>) => {
+        assertArgument(Array.isArray(value), `invalid array value`, "value", value);
         assertArgument(
           array.count === -1 || array.count === value.length,
           `array length mismatch; expected length ${array.count}`,
           "value",
           value
         );
+        for (let i = 0; i < value.length; i++) {
+          assertArgument(i in value, `missing array element at index ${i}`, "value", value);
+        }
 
         let result = value.map(subEncoder);
         if (this.#fullTypes.has(subtype)) {
@@ -483,6 +495,15 @@ export class TypedDataEncoder {
     if (fields) {
       const encodedType = id(this.#fullTypes.get(type) as string);
       return (value: Record<string, any>) => {
+        assertArgument(
+          value !== null &&
+            typeof value === "object" &&
+            !Array.isArray(value) &&
+            !(value instanceof Uint8Array),
+          `invalid value for struct ${type}`,
+          "value",
+          value
+        );
         const values = fields.map(({ name, type }) => {
           const result = this.getEncoder(type)(value[name]);
           if (this.#fullTypes.has(type)) {
@@ -550,12 +571,16 @@ export class TypedDataEncoder {
     // Array
     const array = splitArray(type).array;
     if (array) {
+      assertArgument(Array.isArray(value), `invalid array value`, "value", value);
       assertArgument(
         array.count === -1 || array.count === value.length,
         `array length mismatch; expected length ${array.count}`,
         "value",
         value
       );
+      for (let i = 0; i < value.length; i++) {
+        assertArgument(i in value, `missing array element at index ${i}`, "value", value);
+      }
       return value.map((v: any) => this._visit(array.prefix, v, callback));
     }
 

@@ -45,12 +45,16 @@ export async function terminateTokenSwap(
   }
 
   for (const instanceQuantity of tokenSwap.offered) {
-    // unlockToken will need one of a) callingUser owns token b) callingUser is lockAuthority
+    // unlockToken will need one of a) callingUser owns token b) callingUser is lockAuthority.
+    // The swap reservation is held under the swap's own lock authority (offeredBy), so release
+    // only matching holds and do not fall back to the token class authority bypass, which could
+    // otherwise free an unrelated same-name hold and leave the reservation in place.
     await unlockToken(ctx, {
       tokenInstanceKey: instanceQuantity.tokenInstance,
       name: tokenSwap.getCompositeKey(),
       quantity: instanceQuantity.quantity.times(tokenSwap.uses.minus(tokenSwap.usesSpent)),
-      owner: tokenSwap.offeredBy
+      owner: tokenSwap.offeredBy,
+      useTokenAuthority: false
     }).catch((e) => {
       chainValidationErrors.push(
         `UnlockToken() failed for token ${instanceQuantity.tokenInstance.toStringKey()}, ` +

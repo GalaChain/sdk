@@ -17,7 +17,11 @@ import BigNumber from "bignumber.js";
 
 import { GalaChainContext } from "../types";
 import { getObjectByKey, putChainObject } from "../utils/state";
-import { NotATokenAuthorityError, TokenClassNotFoundError } from "./TokenError";
+import {
+  NonFungibleQuantityLimitError,
+  NotATokenAuthorityError,
+  TokenClassNotFoundError
+} from "./TokenError";
 
 export interface UpdateTokenClassParams {
   tokenClass: TokenClassKey;
@@ -52,6 +56,11 @@ export async function updateTokenClass(
 
   if (!existingToken.authorities.includes(ctx.callingUser)) {
     throw new NotATokenAuthorityError(ctx.callingUser, compositeKey, existingToken.authorities);
+  }
+
+  // A quantity limit applies only to fungible subtractions; reject it for NFT classes.
+  if (existingToken.isNonFungible && params.quantityLimit !== undefined) {
+    throw new NonFungibleQuantityLimitError();
   }
 
   const updatedToken = existingToken.updatedWith(params);

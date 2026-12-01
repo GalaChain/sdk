@@ -20,6 +20,7 @@ import { JSONSchema } from "class-validator-jsonschema";
 import { ChainKey } from "../utils";
 import {
   BigNumberIsInteger,
+  BigNumberIsIntegerOrInfinity,
   BigNumberIsNotNegative,
   BigNumberProperty,
   EnumProperty,
@@ -77,8 +78,11 @@ export class TokenAllowance extends ChainObject {
   @IsInt()
   public created: number;
 
+  // Integral or Infinity required. Some stored records predate this check and hold fractional
+  // uses; those are a data bug and will fail validation on their next write.
   @IsNotEmpty()
   @BigNumberIsNotNegative()
+  @BigNumberIsIntegerOrInfinity()
   @BigNumberProperty({ allowInfinity: true })
   public uses: BigNumber;
 

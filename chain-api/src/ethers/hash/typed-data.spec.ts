@@ -12,7 +12,55 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import * as dataUtils from "../utils/data";
 import { TypedDataEncoder } from "./typed-data";
+
+describe("TypedDataEncoder domain.salt", () => {
+  it("accepts a 32-byte hex salt", () => {
+    // Given
+    const salt = `0x${"ab".repeat(32)}`;
+
+    // When
+    const hash = TypedDataEncoder.hashDomain({ name: "d", salt });
+
+    // Then
+    expect(hash).toEqual(expect.any(String));
+  });
+
+  it("rejects an over-width salt before decoding it", () => {
+    // Given
+    const oversizedSalt = `0x${"ab".repeat(32)}cd`; // 33 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: oversizedSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+  });
+
+  it("rejects an under-width salt", () => {
+    // Given
+    const shortSalt = `0x${"ab".repeat(31)}`; // 31 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: shortSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+  });
+
+  it("rejects a wrong-width salt without decoding it", () => {
+    // Given
+    const getBytesSpy = jest.spyOn(dataUtils, "getBytes");
+    const oversizedSalt = `0x${"ab".repeat(40)}`; // 40 bytes
+
+    // When & Then
+    expect(() => TypedDataEncoder.hashDomain({ name: "d", salt: oversizedSalt })).toThrow(
+      /invalid length for bytes32/
+    );
+    expect(getBytesSpy.mock.calls.some((call) => call[0] === oversizedSalt)).toEqual(false);
+
+    getBytesSpy.mockRestore();
+  });
+});
 
 describe("TypedDataEncoder type graph", () => {
   it("keeps shared descendants on every parent", () => {
@@ -68,5 +116,60 @@ describe("TypedDataEncoder type graph", () => {
     expect(Date.now() - started).toBeLessThan(1000);
     expect(encoder.primaryType).toBe("Root");
     expect(encoder.encodeType("B1")).toContain(`B${levels}(string v)`);
+  });
+});
+
+describe("TypedDataEncoder array values", () => {
+  const types = {
+    Root: [{ name: "values", type: "uint256[]" }]
+  };
+
+  it("encodes a dense array", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+
+    // When
+    const result = encoder.encode({ values: [10, 20] });
+
+    // Then
+    expect(result).toMatch(/^0x[0-9a-f]+$/);
+  });
+
+  it("rejects a sparse array with a missing position", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [10, , 20];
+
+    // When & Then
+    expect(() => encoder.encode({ values: sparse })).toThrow(/missing array element at index 1/);
+  });
+
+  it("rejects a non-array value for an array field", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+
+    // When & Then
+    expect(() => encoder.encode({ values: "not-an-array" })).toThrow(/invalid array value/);
+  });
+
+  it("rejects a fixed-length array with the wrong length", () => {
+    // Given
+    const encoder = TypedDataEncoder.from({ Root: [{ name: "values", type: "uint256[3]" }] });
+
+    // When & Then
+    expect(() => encoder.encode({ values: [1, 2] })).toThrow(/array length mismatch/);
+  });
+
+  it("rejects a sparse array while visiting values", () => {
+    // Given
+    const encoder = TypedDataEncoder.from(types);
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [10, , 20];
+
+    // When & Then
+    expect(() => encoder.visit({ values: sparse }, (_type, value) => value)).toThrow(
+      /missing array element at index 1/
+    );
   });
 });

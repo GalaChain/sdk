@@ -29,8 +29,12 @@ import BigNumber from "bignumber.js";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { MissingRoleError } from "../contracts";
-import { currency } from "../testdata/index";
-import { NotATokenAuthorityError, TokenClassNotFoundError } from "./TokenError";
+import { currency, nft } from "../testdata/index";
+import {
+  NonFungibleQuantityLimitError,
+  NotATokenAuthorityError,
+  TokenClassNotFoundError
+} from "./TokenError";
 
 it("should update token class", async () => {
   // Given
@@ -290,6 +294,31 @@ it("should apply a lowered class quantityLimit against spend already in the wind
       )
     )
   );
+});
+
+it("should reject a quantity limit update for a non-fungible token class", async () => {
+  // Given
+  const savedTokenClass = nft.tokenClass();
+  const savedTokenClassKey = await savedTokenClass.getKey();
+
+  const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+    .caClientIdentity("curator", "CuratorOrg")
+    .registeredUsers(users.admin)
+    .savedState(savedTokenClass);
+
+  const dto: UpdateTokenClassDto = await createValidSubmitDTO(UpdateTokenClassDto, {
+    tokenClass: savedTokenClassKey,
+    quantityLimit: new BigNumber("10")
+  })
+    .withOperation("asset-channel_basic-asset_GalaChainToken:UpdateTokenClass")
+    .signed(users.admin.privateKey);
+
+  // When
+  const response = await contract.UpdateTokenClass(ctx, dto);
+
+  // Then
+  expect(response).toEqual(GalaChainResponse.Error(new NonFungibleQuantityLimitError()));
+  expect(getWrites()).toEqual({});
 });
 
 function defaultUpdate() {

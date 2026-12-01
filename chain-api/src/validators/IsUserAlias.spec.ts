@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { ChainCallDTO, UserAlias, createValidDTO } from "../types";
-import { generateSchema } from "../utils";
+import { generateSchema, signatures } from "../utils";
 import { IsUserAlias } from "./IsUserAlias";
 
 class TestDto extends ChainCallDTO {
@@ -38,6 +38,9 @@ const invalidChecksumEth = validEthAddress.replace("a", "A");
 test.each<[string, string, string]>([
   ["valid legacy alias", "client|123", "client|123"],
   ["valid legacy service alias", "service|123", "service|123"],
+  ["valid legacy alias ($ in id)", "client|12$34", "client|12$34"],
+  ["valid service alias ($ in id)", "service|12$34", "service|12$34"],
+  ["valid client alias (astral character in id)", "client|12\u{1F600}34", "client|12\u{1F600}34"],
   ["valid eth alias", `eth|${validEthAddress}`, `eth|${validEthAddress}`],
   ["valid bridge (eth)", `EthereumBridge`, `EthereumBridge`],
   ["valid bridge (ton)", `TonBridge`, `TonBridge`],
@@ -57,6 +60,28 @@ test.each<[string, string, string]>([
 test.each<[string, string, string]>([
   ["invalid client alias (multiple |)", "client|123|45", "Expected string following the format"],
   ["invalid client alias (empty id)", "client|", "Expected string following the format"],
+  ["invalid client alias (NUL in id)", `client|12\u000034`, "Expected string following the format"],
+  ["invalid client alias (U+10FFFF in id)", `client|12\u{10FFFF}34`, "Expected string following the format"],
+  [
+    "invalid service alias (U+10FFFF in id)",
+    `service|12\u{10FFFF}34`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid client alias (lone high surrogate in id)",
+    `client|12\uD80034`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid client alias (lone low surrogate in id)",
+    `client|12\uDC0034`,
+    "Expected string following the format"
+  ],
+  [
+    "invalid service alias (lone high surrogate in id)",
+    `service|12\uD80034`,
+    "Expected string following the format"
+  ],
   ["invalid eth alias (lower-cased eth)", `eth|${lowerCasedEth}`, "'eth|' must end with valid checksumed"],
   ["invalid eth alias (0x prefix)", `eth|0x${validEthAddress}`, "'eth|' must end with valid checksumed"],
   ["invalid eth alias (invalid eth)", "eth|123", "'eth|' must end with valid checksumed"],
@@ -91,6 +116,60 @@ it("should validate array of user aliases", async () => {
   // Then
   expect(valid.users).toEqual(validPlain.users);
   await expect(invalid).rejects.toThrow(`users property with values eth|${invalidChecksumEth} are not valid`);
+});
+
+it("should bound an oversized value in the error message", async () => {
+  // Given
+  const oversizedValue = "a".repeat(200);
+  const plain = { user: oversizedValue as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+
+  // Then
+  await expect(failed).rejects.toThrow(`${"a".repeat(64)}...`);
+  await expect(failed).rejects.not.toThrow(oversizedValue);
+});
+
+it("should escape a control character in the error message", async () => {
+  // Given
+  const valueWithControlChar = "client|12" + String.fromCharCode(0) + "34";
+  const plain = { user: valueWithControlChar as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+
+  // Then
+  await expect(failed).rejects.toThrow("client|12\\x0034");
+  await expect(failed).rejects.not.toThrow(valueWithControlChar);
+});
+
+it("should cap the number of invalid values listed for an array", async () => {
+  // Given
+  const invalidPlain = {
+    users: ["bad1", "bad2", "bad3", "bad4", "bad5", "bad6", "bad7"] as UserAlias[]
+  };
+
+  // When
+  const failed = createValidDTO(TestArrayDto, invalidPlain);
+
+  // Then
+  await expect(failed).rejects.toThrow("bad1, bad2, bad3, bad4, bad5, and 2 more");
+  await expect(failed).rejects.not.toThrow("bad6");
+});
+
+it("should check the eth alias format only once when building the error message", async () => {
+  // Given
+  const checksumSpy = jest.spyOn(signatures, "isChecksumedEthAddress");
+  const plain = { user: `eth|${lowerCasedEth}` as UserAlias };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+  await expect(failed).rejects.toThrow("'eth|' must end with valid checksumed");
+
+  // Then
+  expect(checksumSpy).toHaveBeenCalledTimes(1);
+  checksumSpy.mockRestore();
 });
 
 it("should validate client alias only", async () => {

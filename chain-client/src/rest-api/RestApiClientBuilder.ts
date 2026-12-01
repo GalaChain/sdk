@@ -47,14 +47,17 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   private ensureInitializedRestApi(): Promise<void> {
-    const initialization = globalRestApiConfig.initialize(this.restApiUrl, (signal) =>
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const initialization = globalRestApiConfig.initialize(this.restApiUrl, scope, (signal) =>
       this.loadContractApis(signal)
     );
-    return waitForInitialization(initialization, this.restApiUrl, REST_API_INIT_WAIT_MS).then(async () => {
-      if (globalRestApiConfig.getStatus(this.restApiUrl) === RestApiStatus.INITIALIZED) {
-        await this.publishBuilderApis();
+    return waitForInitialization(initialization, this.restApiUrl, scope, REST_API_INIT_WAIT_MS).then(
+      async () => {
+        if (globalRestApiConfig.getStatus(this.restApiUrl) === RestApiStatus.INITIALIZED) {
+          await this.publishBuilderApis();
+        }
       }
-    });
+    );
   }
 
   private async loadContractApis(signal: AbortSignal): Promise<void> {
@@ -63,17 +66,15 @@ export class RestApiClientBuilder extends ChainClientBuilder {
 
   private async publishBuilderApis(signal?: AbortSignal): Promise<void> {
     const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
-    if (globalRestApiConfig.hasPublishedBuilderScope(scope)) {
-      return;
-    }
+    await globalRestApiConfig.publishBuilderScope(scope, async () => {
+      const apis = await this.getContractApisFromGCRestApi(signal);
 
-    const apis = await this.getContractApisFromGCRestApi(signal);
+      for (const api of apis) {
+        globalRestApiConfig.setContractApi(this.restApiUrl, api, scope);
+      }
 
-    for (const api of apis) {
-      globalRestApiConfig.setContractApi(this.restApiUrl, api);
-    }
-
-    globalRestApiConfig.markBuilderScopePublished(scope);
+      globalRestApiConfig.markBuilderScopePublished(scope);
+    });
   }
 
   private async getContractApisFromGCRestApi(signal?: AbortSignal): Promise<SetContractApiParams[]> {
@@ -82,31 +83,69 @@ export class RestApiClientBuilder extends ChainClientBuilder {
     });
   }
 
+  public async refreshContractApis(): Promise<void> {
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    globalRestApiConfig.invalidateBuilderScope(scope);
+    await this.publishBuilderApis();
+  }
+
   public forContract(config: ContractConfig): ChainClient {
-    const readyBuilder = this.ensureInitializedRestApi().then(() => this);
-    return new AsyncProxyClient(readyBuilder, this.credentials.adminKey, config, this.orgMsp);
+    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    return new AsyncProxyClient(
+      this,
+      () => this.ensureInitializedRestApi(),
+      this.credentials.adminKey,
+      config,
+      this.orgMsp,
+      scope
+    );
   }
 }
 
 class AsyncProxyClient extends ChainClient {
-  private clientPromise: Promise<ChainClient>;
+  private clientPromise?: Promise<ChainClient>;
 
   constructor(
-    private readonly readyBuilder: Promise<RestApiClientBuilder>,
+    private readonly restApiBuilder: RestApiClientBuilder,
+    private readonly ensureReady: () => Promise<void>,
     adminKey: string,
     contractConfig: ContractConfig,
-    orgMsp: string
+    orgMsp: string,
+    private readonly scope: string
   ) {
-    super(readyBuilder, adminKey, contractConfig, orgMsp);
-    this.clientPromise = readyBuilder.then((b) => this.createClient(b, contractConfig));
+    super(Promise.resolve(restApiBuilder), adminKey, contractConfig, orgMsp);
+    // Start initialization eagerly; a failed attempt is retried on the next call.
+    void this.getClient();
+  }
+
+  private getClient(): Promise<ChainClient> {
+    if (this.clientPromise === undefined) {
+      const pending = this.ensureReady().then(() =>
+        this.createClient(this.restApiBuilder, this.contractConfig)
+      );
+      // Drop a failed attempt so a later call can retry; concurrent calls share this one.
+      pending.catch(() => {
+        if (this.clientPromise === pending) {
+          this.clientPromise = undefined;
+        }
+      });
+      this.clientPromise = pending;
+    }
+    return this.clientPromise;
   }
 
   private createClient(builder: RestApiClientBuilder, contractConfig: ContractConfig): ChainClient {
-    return new RestApiClient(Promise.resolve(builder), builder.restApiUrl, contractConfig, this.orgMsp);
+    return new RestApiClient(
+      Promise.resolve(builder),
+      builder.restApiUrl,
+      contractConfig,
+      this.orgMsp,
+      this.scope
+    );
   }
 
   public async disconnect(): Promise<void> {
-    const client = await this.clientPromise;
+    const client = await this.getClient();
     await client.disconnect();
   }
 
@@ -116,8 +155,8 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.clientPromise;
-    return await client.evaluateTransaction(method, dtoOrResp, resp, options);
+    const { client, options: remaining } = await awaitClientWithDeadline(this.getClient(), options);
+    return await client.evaluateTransaction(method, dtoOrResp, resp, remaining);
   }
 
   public async submitTransaction<T>(
@@ -126,8 +165,8 @@ class AsyncProxyClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const client = await this.clientPromise;
-    return await client.submitTransaction(method, dtoOrResp, resp, options);
+    const { client, options: remaining } = await awaitClientWithDeadline(this.getClient(), options);
+    return await client.submitTransaction(method, dtoOrResp, resp, remaining);
   }
 }
 
@@ -146,10 +185,95 @@ function builderScopeKey(
   ]);
 }
 
-function waitForInitialization(initialization: Promise<void>, apiUrl: string, waitMs: number): Promise<void> {
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error(typeof reason === "string" ? reason : "The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+// Bounds the caller's wait on the shared client readiness promise by the caller's own
+// timeout and abort signal, without cancelling that shared readiness for other callers
+// still waiting on it. The timeout budget already spent waiting on readiness is deducted
+// before the remaining options are forwarded to the transport call.
+async function awaitClientWithDeadline(
+  clientPromise: Promise<ChainClient>,
+  options?: ChainClientRequestOptions
+): Promise<{ client: ChainClient; options?: ChainClientRequestOptions }> {
+  const { signal, timeoutMs } = options ?? {};
+
+  if (signal?.aborted) {
+    throw abortError(signal);
+  }
+
+  if (timeoutMs === undefined && signal === undefined) {
+    return { client: await clientPromise, options };
+  }
+
+  const start = Date.now();
+
+  const client = await new Promise<ChainClient>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (settle: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (signal !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+      }
+      settle();
+    };
+
+    function onAbort() {
+      finish(() => reject(abortError(signal as AbortSignal)));
+    }
+
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(
+        () => finish(() => reject(new Error(`Request timed out after ${timeoutMs} ms`))),
+        timeoutMs
+      );
+    }
+    if (signal !== undefined) {
+      signal.addEventListener("abort", onAbort);
+    }
+
+    clientPromise.then(
+      (result) => finish(() => resolve(result)),
+      (error: unknown) => finish(() => reject(error))
+    );
+  });
+
+  if (timeoutMs === undefined) {
+    return { client, options };
+  }
+
+  const remainingMs = timeoutMs - (Date.now() - start);
+  if (remainingMs <= 0) {
+    throw new Error(`Request timed out after ${timeoutMs} ms`);
+  }
+
+  return { client, options: { ...options, timeoutMs: remainingMs } };
+}
+
+function waitForInitialization(
+  initialization: Promise<void>,
+  apiUrl: string,
+  scope: string,
+  waitMs: number
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      globalRestApiConfig.abortInitialization(apiUrl);
+      globalRestApiConfig.abortInitialization(apiUrl, scope);
       reject(new Error(`Failed to initialize Rest API at ${apiUrl} after 50 retries`));
     }, waitMs);
 

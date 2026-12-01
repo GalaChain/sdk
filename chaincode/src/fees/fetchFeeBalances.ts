@@ -17,11 +17,13 @@ import {
   ErrorCode,
   FeePendingBalance,
   FeePendingBalanceKeyValueResult,
+  FetchFeePendingBalancesDto,
   FetchFeePendingBalancesResDto,
   NotFoundError
 } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
+import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
 
@@ -57,7 +59,12 @@ export async function fetchFeePendingBalances(
   ctx: GalaChainContext,
   data: FetchFeePendingBalancesParams
 ): Promise<FetchFeePendingBalancesResDto> {
-  const queryParams: Array<string> = takeUntilUndefined(data.owner);
+  // Resolve the queried user reference to its canonical alias before building
+  // the index prefix, so a non-canonical reference matches records stored
+  // under the canonical alias.
+  const owner = data.owner !== undefined ? await resolveUserAlias(ctx, data.owner) : undefined;
+
+  const queryParams: Array<string> = takeUntilUndefined(owner);
 
   const lookup = await getObjectsByPartialCompositeKeyWithPagination(
     ctx,
@@ -65,7 +72,7 @@ export async function fetchFeePendingBalances(
     queryParams,
     FeePendingBalance,
     data.bookmark,
-    data.limit
+    data.limit ?? FetchFeePendingBalancesDto.DEFAULT_LIMIT
   );
 
   const response = new FetchFeePendingBalancesResDto();

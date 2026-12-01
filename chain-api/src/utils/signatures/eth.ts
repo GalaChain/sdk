@@ -32,21 +32,24 @@ const CURVE_ORDER = new BN("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD2
 
 const secpPrivKeyLength = {
   secpBase64: 44,
-  secpHex1: 62,
-  secpHex2: 64,
-  secpHex3: 66,
+  secpHexMin: 61,
+  secpHexMax: 64,
 
-  isHex: (length: number) => length >= secpPrivKeyLength.secpHex1 - 1 && length <= secpPrivKeyLength.secpHex3,
-
-  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64,
-
-  isMissingTrailing0: (length: number) =>
-    length === secpPrivKeyLength.secpHex1 - 1 ||
-    length === secpPrivKeyLength.secpHex2 - 1 ||
-    length === secpPrivKeyLength.secpHex3 - 1
+  isHex: (length: number) => length >= secpPrivKeyLength.secpHexMin && length <= secpPrivKeyLength.secpHexMax,
+  isBase64: (length: number) => length === secpPrivKeyLength.secpBase64
 };
 
+// Shared with ChainUser's key normalization: accept 61-64 hex digits (optionally
+// 0x-prefixed) or a 44-char base64 string, and always return exactly 32 bytes, so
+// every signing path (DTO signing, ChainUser) ends up with the same key bytes.
 function normalizePrivateKey(input: string): Buffer {
+  // Determine the encoding before stripping a hexadecimal prefix. A base64 key
+  // can legitimately begin with the letters "0x", so recognize a base64 key by
+  // its full length first and keep those leading characters intact.
+  if (secpPrivKeyLength.isBase64(input.length) && isValidBase64(input)) {
+    return Buffer.from(input, "base64");
+  }
+
   const startsWith0x = input.startsWith("0x");
   const inputNo0x = startsWith0x ? input.slice(2) : input;
   const length = inputNo0x.length;
@@ -58,18 +61,18 @@ function normalizePrivateKey(input: string): Buffer {
       : undefined;
 
   if (encoding !== undefined) {
-    const missing0 = secpPrivKeyLength.isMissingTrailing0(length) ? "0" : "";
-    if (isValidHex(inputNo0x) || isValidBase64(inputNo0x)) {
-      return Buffer.from(missing0 + inputNo0x, encoding);
+    const isValid = encoding === "hex" ? isValidHex(inputNo0x) : isValidBase64(inputNo0x);
+    if (isValid) {
+      const normalized = encoding === "hex" ? inputNo0x.padStart(64, "0") : inputNo0x;
+      return Buffer.from(normalized, encoding);
     }
     throw new InvalidKeyError("Invalid private key.");
   } else {
     const excl0x = startsWith0x ? " (excluding trailing '0x')" : "";
     const errorMessage =
       `Cannot normalize secp256k1 private key. Got string of length ${length}, ` +
-      `but expected ${secpPrivKeyLength.secpBase64} for base46 encoding, ` +
-      `or ${secpPrivKeyLength.secpHex1}, ${secpPrivKeyLength.secpHex2} ` +
-      `or ${secpPrivKeyLength.secpHex3} for hex encoding${excl0x}.`;
+      `but expected ${secpPrivKeyLength.secpBase64} for base64 encoding, ` +
+      `or ${secpPrivKeyLength.secpHexMin} to ${secpPrivKeyLength.secpHexMax} for hex encoding${excl0x}.`;
     throw new InvalidKeyError(errorMessage);
   }
 }
@@ -211,7 +214,11 @@ export interface Secp256k1Signature {
   r: BN;
   s: BN;
   recoveryParam: number | undefined;
-  chainId?: number | "delete";
+  // Effective EIP-712 domain chain id carried by the signature wrapper, if any.
+  // A numeric value overrides the chain id in the DTO's `domain` when the signed
+  // payload is reconstructed for verification; "delete" clears it; `undefined`
+  // leaves the DTO's own `domain.chainId` in place. See `parseSecp256k1Signature`.
+  chainId?: number | string | "delete";
 }
 
 function secp256k1signatureFrom130HexString(hex: string): Secp256k1Signature {
@@ -253,10 +260,59 @@ function secp256k1signatureFromDERHexString(hex: string): Secp256k1Signature {
   return { r, s, recoveryParam: undefined };
 }
 
+// Bound the complete signature wrapper before doing any length-proportional
+// parsing. The longest supported body is a DER signature preceded by "0x"
+// (146 characters). The optional chain-id prefix is an EIP-712 uint256 decimal
+// value (at most 78 digits) followed by a colon. Reject anything longer so an
+// oversized prefix or body cannot force avoidable scanning or decoding work.
+const MAX_CHAIN_ID_PREFIX_LENGTH = 78;
+const MAX_SIGNATURE_BODY_LENGTH = 146;
+const MAX_SIGNATURE_LENGTH = MAX_CHAIN_ID_PREFIX_LENGTH + 1 + MAX_SIGNATURE_BODY_LENGTH;
+
+// Error payload for an oversized signature. Carry only its length and a short
+// prefix so the complete value is never reflected back in an error message or payload.
+const OVERSIZED_SIGNATURE_PREFIX_LENGTH = 16;
+function oversizedSignaturePayload(s: string): Record<string, unknown> {
+  return { length: s.length, prefix: s.slice(0, OVERSIZED_SIGNATURE_PREFIX_LENGTH) };
+}
+
+// A chain-id prefix carries the EIP-712 domain chain id of the signed payload.
+// Parse it strictly: an empty prefix clears the chain id, a run of decimal
+// digits is kept as its canonical value, and anything else is rejected. Values
+// that exceed the safe-integer range are preserved as a decimal string so they
+// survive domain encoding instead of losing precision as a JavaScript number.
+function parsePrefixChainId(prefix: string): number | string | "delete" {
+  if (prefix.trim() === "") {
+    return "delete";
+  }
+  if (prefix.length > MAX_CHAIN_ID_PREFIX_LENGTH || !/^[0-9]+$/.test(prefix)) {
+    throw new InvalidSignatureFormatError(`Invalid chain id in signature prefix: ${prefix}`);
+  }
+  const value = BigInt(prefix);
+  return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value.toString();
+}
+
+// A signature may be wrapped with an optional chain-id prefix separated from the
+// signature body by a single colon: `<chainId>:<signatureBody>`. The prefix carries
+// the EIP-712 domain chain id of the signed payload (an empty prefix clears it). When
+// present it becomes the effective chain id used to reconstruct the signed payload for
+// verification, so the domain actually verified can differ from the `domain.chainId`
+// visible on the DTO. Verification only succeeds when the signature matches that
+// effective domain; the prefix cannot authorize a different signer. The chain id is the
+// wallet's Ethereum network, not an authenticated policy value — the deployment is bound
+// by the domain name instead (see `assertSigningDomainName`). Reconstruction works on a
+// copy of the DTO, so the caller's DTO keeps reporting its original domain.
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
-  const [part1, part2] = s.split(":");
-  const chainId = part2 ? parseInt(part1, 10) : undefined;
-  const signatureString = part2 ?? part1;
+  if (s.length > MAX_SIGNATURE_LENGTH) {
+    throw new InvalidSignatureFormatError(
+      `Signature is too long: ${s.length} characters.`,
+      oversizedSignaturePayload(s)
+    );
+  }
+
+  const colonIndex = s.indexOf(":");
+  const hasPrefix = colonIndex >= 0;
+  const signatureString = hasPrefix ? s.slice(colonIndex + 1) : s;
 
   const sigObject = normalizeSecp256k1Signature(signatureString);
 
@@ -265,18 +321,67 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
     throw new InvalidSignatureFormatError("S value is too high", { signature: s });
   }
 
-  if (part1.trim() === "") {
-    sigObject.chainId = "delete";
-  }
-
-  if (chainId !== undefined && !isNaN(chainId)) {
-    sigObject.chainId = chainId;
+  if (hasPrefix) {
+    sigObject.chainId = parsePrefixChainId(s.slice(0, colonIndex));
   }
 
   return sigObject;
 }
 
+// A DER-encoded ECDSA signature is a SEQUENCE (0x30) whose declared content
+// length matches the remaining bytes and holds two INTEGER (0x02) fields, r and
+// s, that together consume the sequence exactly. The lengths are always
+// short-form because such a signature never reaches 128 bytes. DER integer
+// fields are variable-length, so recognize DER by this structure rather than by
+// a fixed list of overall string lengths. Parse the whole structure, not just
+// the header bytes, so a raw fixed-length signature that happens to begin with
+// these bytes is not mistaken for DER.
+function isDerEncodedSignature(hex: string): boolean {
+  if (hex.length < 16 || hex.length % 2 !== 0 || !isValidHex(hex)) {
+    return false;
+  }
+  const buffer = Buffer.from(hex, "hex");
+  // SEQUENCE tag with short-form length covering the rest of the buffer
+  if (buffer[0] !== 0x30 || buffer[1] !== buffer.length - 2) {
+    return false;
+  }
+  // INTEGER r
+  if (buffer[2] !== 0x02) {
+    return false;
+  }
+  const rLength = buffer[3];
+  const sTagIndex = 4 + rLength;
+  // INTEGER s must follow r and stay within the buffer
+  if (sTagIndex + 1 >= buffer.length || buffer[sTagIndex] !== 0x02) {
+    return false;
+  }
+  const sLength = buffer[sTagIndex + 1];
+  // r and s must consume the declared sequence content exactly
+  return sTagIndex + 2 + sLength === buffer.length;
+}
+
 export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
+  if (s.length > MAX_SIGNATURE_BODY_LENGTH) {
+    throw new InvalidSignatureFormatError(
+      `Signature is too long: ${s.length} characters.`,
+      oversizedSignaturePayload(s)
+    );
+  }
+
+  // DER format, optionally preceded by 0x
+  const derHex = s.startsWith("0x") ? s.slice(2) : s;
+  if (isDerEncodedSignature(derHex)) {
+    return secp256k1signatureFromDERHexString(derHex);
+  }
+
+  // DER format, encoded with base64
+  if (isValidBase64(s)) {
+    const hex = Buffer.from(s, "base64").toString("hex");
+    if (isDerEncodedSignature(hex)) {
+      return secp256k1signatureFromDERHexString(hex);
+    }
+  }
+
   // standard format with recovery parameter
   if (s.length === 130) {
     return secp256k1signatureFrom130HexString(s);
@@ -295,23 +400,9 @@ export function normalizeSecp256k1Signature(s: string): Secp256k1Signature {
     }
   }
 
-  // DER format, preceded by 0x
-  if (s.startsWith("0x") && s.length <= 146) {
-    return secp256k1signatureFromDERHexString(s.slice(2));
-  }
-
-  // DER format
-  if (s.length === 136 || s.length === 138 || s.length === 140 || s.length === 142 || s.length === 144) {
-    return secp256k1signatureFromDERHexString(s);
-  }
-
-  // DER format, encoded with base64
-  if (s.length === 96 || s.length === 92) {
-    const hex = Buffer.from(s, "base64").toString("hex");
-    return secp256k1signatureFromDERHexString(hex);
-  }
-
-  const errorMessage = `Unknown signature format. Expected 88, 92, 96, 130, 132, 136, 138, 140, 142, or 144 characters, but got ${s.length}`;
+  const errorMessage =
+    `Unknown signature format. Expected a recoverable signature (130 or 132 hex characters, ` +
+    `or 88 base64 characters) or a DER-encoded signature, but got a string of length ${s.length}`;
   throw new InvalidSignatureFormatError(errorMessage, { signature: s });
 }
 

@@ -52,16 +52,18 @@ function scalarEip712Type(value: unknown): string {
 
 function numericArrayType(values: unknown[]): string {
   let type = "uint256";
+  let hasString = false;
   for (const value of values) {
+    // Check every element before deciding the common type, so a later
+    // non-finite value is still rejected regardless of element order.
     const valueType = numericEip712Type(value as number);
     if (valueType === "string") {
-      return "string";
-    }
-    if (valueType === "int256") {
+      hasString = true;
+    } else if (valueType === "int256") {
       type = "int256";
     }
   }
-  return type;
+  return hasString ? "string" : type;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -76,9 +78,10 @@ function sameFields(a: EIP712Field[], b: EIP712Field[]): boolean {
  * Generates EIP-712 type definitions from a given object structure.
  * Empty arrays stay encodable without reading a missing element. Whole numbers
  * that fit in uint256 or int256 use those types; other numbers are strings.
- * Elements of an object array share one struct type with the fields of all
- * elements. A nested name may repeat when its fields are the same. A conflicting
- * repeated name gets a deterministic path suffix without renaming the first type.
+ * Elements of an object array share one struct type, so they must all have the
+ * same fields; a field set on only some of them is rejected. A nested name may
+ * repeat when its fields are the same. A conflicting repeated name gets a
+ * deterministic path suffix without renaming the first type.
  * @template T - The type of the object to generate types for
  * @param typeName - The name of the primary type
  * @param params - The object to analyze for type generation
@@ -114,7 +117,7 @@ export function generateEIP712Types<T>(typeName: string, params: T): EIP712Types
     return name;
   }
 
-  // One struct type for a list of objects: fields of all of them, in first-seen order.
+  // One struct type for a list of objects, which must all have the same fields.
   function structType(name: string, objects: Record<string, unknown>[], path: string[]): string {
     const names: string[] = [];
     for (const object of objects) {
@@ -122,6 +125,18 @@ export function generateEIP712Types<T>(typeName: string, params: T): EIP712Types
         if (!names.includes(key)) {
           names.push(key);
         }
+      }
+    }
+    // EIP-712 has no absent value: every element of an array must set every field of
+    // its struct type, so a field present only on some elements cannot be signed.
+    for (const object of objects) {
+      const missing = names.find((key) => !hasOwn(object, key));
+      if (missing !== undefined) {
+        throw new Error(
+          `Cannot sign ${path.join(".")} as EIP-712 typed data: its objects must all have the same ` +
+            `fields, and "${missing}" is set on some but not all of them. Set "${missing}" on every ` +
+            "object, or sign with personal sign."
+        );
       }
     }
     const fields = names.map((key) => {

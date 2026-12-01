@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 import { ChainCallDTO, UserRef, createValidDTO } from "../types";
-import { generateSchema } from "../utils";
+import { generateSchema, signatures } from "../utils";
 import { IsUserRef } from "./IsUserRef";
 
 class TestDto extends ChainCallDTO {
@@ -72,6 +72,20 @@ test.each<[string, string, string]>([
 
   // Then
   await expect(failed).rejects.toThrow(expectedError);
+});
+
+it("should check the eth ref format only once when building the error message", async () => {
+  // Given
+  const checksumSpy = jest.spyOn(signatures, "isChecksumedEthAddress");
+  const plain = { user: `eth|${lowerCasedEth}` as UserRef };
+
+  // When
+  const failed = createValidDTO(TestDto, plain);
+  await expect(failed).rejects.toThrow("'eth|' must end with valid checksumed");
+
+  // Then
+  expect(checksumSpy).toHaveBeenCalledTimes(1);
+  checksumSpy.mockRestore();
 });
 
 it("should validate array of user refs", async () => {

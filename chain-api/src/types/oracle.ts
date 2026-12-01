@@ -21,6 +21,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -34,7 +35,7 @@ import {
 import { JSONSchema } from "class-validator-jsonschema";
 
 import { ValidationFailedError } from "../utils";
-import { BigNumberProperty, IsUserAlias } from "../validators";
+import { BigNumberIsNotNegative, BigNumberProperty, IsUserAlias } from "../validators";
 import { AtMostOneBridgeExchangeRateConstraint } from "./OracleBridgeFeeAssertion";
 import { OracleDefinition } from "./OracleDefinition";
 import {
@@ -56,6 +57,7 @@ export class OracleDefinitionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle. Unique chain key."
   })
+  @IsString()
   @IsNotEmpty()
   public name: string;
 
@@ -103,6 +105,9 @@ export class FetchOracleDefinitionsDto extends ChainCallDTO {
   description: "Fetch Oracle Assertions with pagination"
 })
 export class FetchOracleAssertionsDto extends ChainCallDTO {
+  public static readonly DEFAULT_LIMIT = 1000;
+  public static readonly MAX_LIMIT = 10 * 1000;
+
   @JSONSchema({
     description: "(optional). Provide a oracle name key to fetch a specific oracle definition"
   })
@@ -132,11 +137,13 @@ export class FetchOracleAssertionsDto extends ChainCallDTO {
   bookmark?: string | undefined;
 
   @JSONSchema({
-    description: "Page size. Must be an integer from 1 to 10000."
+    description:
+      `Page size. Must be an integer from 1 to ${FetchOracleAssertionsDto.MAX_LIMIT}. ` +
+      `Defaults to ${FetchOracleAssertionsDto.DEFAULT_LIMIT} when omitted.`
   })
   @IsOptional()
   @Min(1)
-  @Max(10 * 1000)
+  @Max(FetchOracleAssertionsDto.MAX_LIMIT)
   @IsInt()
   limit?: number | undefined;
 }
@@ -163,12 +170,14 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle defined on chain."
   })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
   @JSONSchema({
     description: "Signing identity making the assertion contained within the DTO."
   })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 
@@ -178,6 +187,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Optional, but required if externalBaseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   baseToken?: TokenInstanceKey;
@@ -188,6 +198,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Unit of exchange. Optional, but required if baseToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalBaseToken?: ExternalToken;
@@ -198,6 +209,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Optional, but required if externalQuoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   quoteToken?: TokenInstanceKey;
@@ -207,6 +219,7 @@ export class OraclePriceAssertionDto extends SubmitCallDTO {
       "Second token/currency in the pair. Token/Currency in which the baseToken is quoted. Optional, but required if quoteToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalQuoteToken?: ExternalToken;
@@ -294,18 +307,21 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Name of the oracle defined on chain."
   })
+  @IsString()
   @IsNotEmpty()
   public oracle: string;
 
   @JSONSchema({
     description: "Signing identity making the assertion contained within the DTO."
   })
+  @IsString()
   @IsNotEmpty()
   public identity: string;
 
   @JSONSchema({
     description: "Cross rate for First currency in the described currency pair. Unit of exchange."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   baseTokenCrossRate: OraclePriceAssertionDto;
@@ -314,6 +330,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
     description:
       "Cross rate for Second token/currency in the pair. Token/Currency in which the baseToken is quoted."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   quoteTokenCrossRate: OraclePriceAssertionDto;
@@ -325,6 +342,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
       "not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenInstanceKey)
   crossRateToken?: TokenInstanceKey;
@@ -335,6 +353,7 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
       "calculate an exchange cross-rate. Optional, but required if crossRateToken is not provided."
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => ExternalToken)
   externalCrossRateToken?: ExternalToken;
@@ -392,6 +411,9 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
           `quoteToken cross-quoted in ${quoteTokenCrossRateToken?.toStringKey()}`
       );
     } else if (
+      // ExternalToken carries no canonical chain/asset identifier, so this only compares
+      // the symbol string. Two external assets sharing a ticker are accepted as the same
+      // denomination even when their names differ.
       externalCrossRateToken !== undefined &&
       (baseTokenExternalCrossRateToken === undefined ||
         quoteTokenExternalCrossRateToken === undefined ||
@@ -434,16 +456,24 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
    * Multiply USD/TON x GALA/USD to yield a cross-rate of 220 GALA per 1 TON.
    *
    */
+  // Final precision and rounding policy applied to both the calculated and the
+  // asserted cross-rate so they are compared on equal footing.
+  public static CROSS_RATE_DECIMAL_PLACES = 20;
+  public static CROSS_RATE_ROUNDING_MODE = BigNumber.ROUND_HALF_UP;
+
   @Exclude()
   public calculateCrossRate() {
     this.validateCrossRateTokenKeys();
 
     const quoteTokenCrossRate = this.quoteTokenCrossRate.exchangeRate;
-    const invertedQuoteTokenCrossRate = new BigNumber("1").dividedBy(quoteTokenCrossRate);
-
     const baseTokenCrossRate = this.baseTokenCrossRate.exchangeRate;
 
-    const calculatedCrossRate = baseTokenCrossRate.times(invertedQuoteTokenCrossRate);
+    const calculatedCrossRate = baseTokenCrossRate
+      .dividedBy(quoteTokenCrossRate)
+      .decimalPlaces(
+        OraclePriceCrossRateAssertionDto.CROSS_RATE_DECIMAL_PLACES,
+        OraclePriceCrossRateAssertionDto.CROSS_RATE_ROUNDING_MODE
+      );
 
     return calculatedCrossRate;
   }
@@ -452,7 +482,12 @@ export class OraclePriceCrossRateAssertionDto extends SubmitCallDTO {
   public validateCrossRate() {
     const calculatedCrossRate = this.calculateCrossRate();
 
-    if (!this.crossRate.isEqualTo(calculatedCrossRate)) {
+    const assertedCrossRate = this.crossRate.decimalPlaces(
+      OraclePriceCrossRateAssertionDto.CROSS_RATE_DECIMAL_PLACES,
+      OraclePriceCrossRateAssertionDto.CROSS_RATE_ROUNDING_MODE
+    );
+
+    if (!assertedCrossRate.isEqualTo(calculatedCrossRate)) {
       throw new ValidationFailedError(
         `Asserted cross rate (${this.crossRate.toNumber()} is not equal to ` +
           `the calculated cross rate: ${calculatedCrossRate.toNumber()})`
@@ -473,6 +508,14 @@ export class FetchOraclePriceCrossRateAssertionsResponse extends ChainCallDTO {
   bookmark?: string;
 }
 
+@JSONSchema({
+  description:
+    "Delete the given Oracle price assertions by chain key, up to " +
+    "DeleteOracleAssertionsDto.MAX_LIMIT keys per call. This DTO only limits the number of " +
+    "keys; it carries no oracle-authority or per-assertion ownership check. Any contract " +
+    "method that exposes this delete must enforce the required authorization itself before " +
+    "deleting a row."
+})
 export class DeleteOracleAssertionsDto extends SubmitCallDTO {
   public static MAX_LIMIT = 1000;
 
@@ -485,14 +528,30 @@ export class DeleteOracleDefinitionDto extends SubmitCallDTO {
   name: string;
 }
 
+/**
+ * Response with signed bridging fee data.
+ *
+ * `estimatedTotalTxFeeInGala` is the authoritative amount charged for the bridge-out
+ * transaction. The gas-unit count, unit price, and external-token total reported alongside
+ * it are informational values supplied by the trusted oracle; they are not reconciled
+ * against `estimatedTotalTxFeeInGala` or against each other. A zero `estimatedTotalTxFeeInGala`
+ * is a valid assertion and results in a free bridge transaction.
+ */
 @JSONSchema({
-  description: "Response with signed bridging fee data."
+  description:
+    "Response with signed bridging fee data. `estimatedTotalTxFeeInGala` is the " +
+    "authoritative amount charged for the bridge-out transaction. The gas-unit count, unit " +
+    "price, and external-token total reported alongside it are informational values " +
+    "supplied by the trusted oracle; they are not reconciled against " +
+    "`estimatedTotalTxFeeInGala` or against each other. A zero `estimatedTotalTxFeeInGala` " +
+    "is a valid assertion and results in a free bridge transaction."
 })
 export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
   @JSONSchema({
     description: "Exchange Rate Price Assertion used to calculate Gas Fee"
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceAssertionDto)
   public galaExchangeRate?: OraclePriceAssertionDto;
@@ -501,6 +560,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
     description: "Cross-Rate Exchange Rate used to calculate Gas Fee"
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => OraclePriceCrossRateAssertionDto)
   public galaExchangeCrossRate?: OraclePriceCrossRateAssertionDto;
@@ -526,6 +586,7 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
     description:
       "The token requested to bridge. Token Class used to query the estimated " + "transaction fee units."
   })
+  @IsObject()
   @ValidateNested()
   @Type(() => TokenClassKey)
   public bridgeToken: TokenClassKey;
@@ -539,14 +600,22 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
   public bridgeTokenIsNonFungible: boolean;
 
   @JSONSchema({
-    description: "Estimated number of gas units required for the transaction."
+    description:
+      "Estimated number of gas units required for the transaction. Informational: reported " +
+      "by the trusted oracle and not reconciled against estimatedTotalTxFeeInGala, the " +
+      "authoritative charged amount."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTxFeeUnitsTotal: BigNumber;
 
   @JSONSchema({
-    description: "Estimated price per unit of gas, as retrieved approximately " + "at the time of assertion."
+    description:
+      "Estimated price per unit of gas, as retrieved approximately at the time of " +
+      "assertion. Informational: reported by the trusted oracle and not reconciled against " +
+      "estimatedTotalTxFeeInGala, the authoritative charged amount."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedPricePerTxFeeUnit: BigNumber;
 
@@ -560,16 +629,33 @@ export class OracleBridgeFeeAssertionDto extends SubmitCallDTO {
       "galaExchangeRate.externalQuoteToken property. " +
       "This total is calculated by multiplying the `estimatedTxFeeUnitsTotal` " +
       "times the `estimatedPricePerTxFeeUnit`, and then, if necessary, converting " +
-      "the result to the `galaExchangeRate.externalQuoteToken unit denomination.`"
+      "the result to the `galaExchangeRate.externalQuoteToken unit denomination.` " +
+      "Informational: reported by the trusted oracle and not reconciled against " +
+      "estimatedTotalTxFeeInGala, the authoritative charged amount."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTotalTxFeeInExternalToken: BigNumber;
 
+  /**
+   * Conversion of the estimated transaction fee calculated for the destination chain,
+   * converted to $GALA, for payment on GalaChain.
+   *
+   * This is the authoritative amount charged for the bridge-out transaction. The
+   * gas-unit, unit-price, and external-token fields on this assertion are informational
+   * values reported by the trusted oracle and are not reconciled against this total. A
+   * value of zero is allowed and results in a free bridge transaction.
+   */
   @JSONSchema({
     description:
       "Conversion of the estimated transaction fee calculated for the " +
-      "destination chain, converted to $GALA, for payment on GalaChain"
+      "destination chain, converted to $GALA, for payment on GalaChain. This is the " +
+      "authoritative amount charged for the bridge-out transaction. The gas-unit, " +
+      "unit-price, and external-token fields on this assertion are informational values " +
+      "reported by the trusted oracle and are not reconciled against this total. A value " +
+      "of zero is allowed and results in a free bridge transaction."
   })
+  @BigNumberIsNotNegative()
   @BigNumberProperty()
   public estimatedTotalTxFeeInGala: BigNumber;
 

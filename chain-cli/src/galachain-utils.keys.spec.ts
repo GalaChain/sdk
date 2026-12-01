@@ -21,7 +21,8 @@ import {
   getDeveloperPublicKeyInfo,
   getDeveloperPublicKeys,
   getPrivateKey,
-  saveApiConfig
+  saveApiConfig,
+  warnIfWindows
 } from "./galachain-utils";
 import signatures from "./signatures";
 
@@ -45,6 +46,17 @@ describe("saveApiConfig contract names", () => {
     ).rejects.toThrow(/Duplicate contract name "Apple"/);
   });
 
+  it("rejects an empty contracts list instead of writing a channel the loader would reject", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When & Then
+    await expect(saveApiConfig(dir, ["[]"], ["product-channel"], ["basic"])).rejects.toThrow(
+      /Channel "product-channel" requires at least one contract/
+    );
+    expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
+  });
+
   it("removes -channel only when it is a suffix", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
 
@@ -59,6 +71,51 @@ describe("saveApiConfig contract names", () => {
       channels: { pathFragment: string }[];
     };
     expect(stripped.channels[0].pathFragment).toEqual("product");
+  });
+
+  it("combines multiple chaincodes on one channel into a single channel entry", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When
+    await saveApiConfig(
+      dir,
+      ['[{"contractName":"Assets"}]', '[{"contractName":"Market"}]'],
+      ["app-channel", "app-channel"],
+      ["assets", "market"]
+    );
+
+    // Then
+    const config = JSON.parse(fs.readFileSync(path.join(dir, "api-config.json"), "utf8")) as {
+      channels: {
+        channelName: string;
+        pathFragment: string;
+        contracts: { contractName: string; chaincodeName: string; pathFragment: string }[];
+      }[];
+    };
+    expect(config.channels).toHaveLength(1);
+    expect(config.channels[0].channelName).toEqual("app-channel");
+    expect(config.channels[0].pathFragment).toEqual("app");
+    expect(config.channels[0].contracts).toEqual([
+      { contractName: "Assets", chaincodeName: "assets", pathFragment: "Assets" },
+      { contractName: "Market", chaincodeName: "market", pathFragment: "Market" }
+    ]);
+  });
+
+  it("rejects colliding contract path fragments on one channel", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When & Then
+    await expect(
+      saveApiConfig(
+        dir,
+        ['[{"contractName":"Shared"}]', '[{"contractName":"Shared"}]'],
+        ["app-channel", "app-channel"],
+        ["assets", "market"]
+      )
+    ).rejects.toThrow(/Duplicate contract path fragment "Shared" on channel "app-channel"/);
+    expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
   });
 
   it("rejects channels with the same path fragment", async () => {
@@ -161,5 +218,34 @@ describe("getDeveloperPublicKeys", () => {
     process.chdir(dir);
 
     await expect(getDeveloperPublicKeys()).rejects.toThrow(/Duplicate developer public key/);
+  });
+});
+
+describe("warnIfWindows", () => {
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  it("stays silent on non-Windows platforms", () => {
+    // Given & When
+    warnIfWindows("darwin");
+
+    // Then
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("warns that permissions are not restricted automatically on Windows", () => {
+    // Given & When
+    warnIfWindows("win32");
+
+    // Then
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/not restricted automatically on Windows/));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/only the current user can read/));
   });
 });

@@ -52,12 +52,69 @@ const TRACE_ID_RE = /^[0-9a-f]{32}$/i;
 const SPAN_ID_RE = /^[0-9a-f]{16}$/i;
 const LOG_PREFIX = "[otel]";
 
+// Only an HTTP/protobuf exporter is wired up below. OTEL_EXPORTER_OTLP_PROTOCOL also
+// accepts "grpc" and "http/json" by convention, but selecting either here would still
+// build this same exporter, silently sending traces with a different wire format than
+// the one requested.
+const SUPPORTED_OTLP_PROTOCOL = "http/protobuf";
+
 let provider: NodeTracerProvider | undefined;
 let initAttempted = false;
+// True only when `provider` is the tracer provider the global OTEL API resolves to.
+// When another provider was already registered, our duplicate registration is ignored,
+// so spans created through the global API would not reach this provider's exporter.
+let registeredAsGlobalProvider = false;
+
+/**
+ * Reports whether `candidate` is the tracer provider the global OpenTelemetry API
+ * currently delegates to. Used to detect a registration conflict: if the host already
+ * registered a provider, our registration is a no-op and the global keeps delegating
+ * elsewhere.
+ */
+function isGlobalTracerProvider(candidate: NodeTracerProvider): boolean {
+  const globalProvider = trace.getTracerProvider() as { getDelegate?: () => unknown };
+  const active =
+    typeof globalProvider.getDelegate === "function" ? globalProvider.getDelegate() : globalProvider;
+  return active === candidate;
+}
+
+/**
+ * Returns an error message when OTEL_EXPORTER_OTLP_PROTOCOL requests a protocol other
+ * than the one this module implements, or undefined when the value is unset or already
+ * matches it.
+ */
+function unsupportedOtlpProtocolMessage(): string | undefined {
+  const protocol = process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+  if (!protocol || protocol === SUPPORTED_OTLP_PROTOCOL) {
+    return undefined;
+  }
+  return (
+    `OTEL_EXPORTER_OTLP_PROTOCOL=${protocol} is not supported; only "${SUPPORTED_OTLP_PROTOCOL}" ` +
+    `(HTTP/protobuf) is implemented`
+  );
+}
 
 function tracesUrl(endpoint: string): string {
   const trimmed = endpoint.replace(/\/$/, "");
   return /\/v1\/traces$/i.test(trimmed) ? trimmed : `${trimmed}/v1/traces`;
+}
+
+/**
+ * Build a log-safe form of an endpoint URL. Userinfo and query string can carry
+ * credentials, so both are dropped; scheme, host, port and path are kept for
+ * diagnostics.
+ */
+function redactEndpoint(endpoint: string): string {
+  try {
+    const url = new URL(endpoint);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    return url.toString();
+  } catch {
+    // Not a parseable URL — drop userinfo and anything from a query/fragment marker.
+    return endpoint.replace(/\/\/[^/@]*@/, "//").replace(/[?#].*$/, "");
+  }
 }
 
 function createTraceExporter(endpoint: string): OTLPTraceExporter {
@@ -82,10 +139,19 @@ export function initTracing(): void {
   if (initAttempted) {
     return;
   }
-  initAttempted = true;
 
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   if (!endpoint) {
+    // Do not latch when no endpoint is configured yet: the barrel calls this on
+    // import, so an endpoint set later in the same process must still initialize.
+    return;
+  }
+
+  initAttempted = true;
+
+  const protocolError = unsupportedOtlpProtocolMessage();
+  if (protocolError) {
+    console.error(`${LOG_PREFIX} Tracer init failed; tracing disabled: ${protocolError}`);
     return;
   }
 
@@ -112,8 +178,15 @@ export function initTracing(): void {
     });
 
     provider.register();
+    registeredAsGlobalProvider = isGlobalTracerProvider(provider);
+    if (!registeredAsGlobalProvider) {
+      console.warn(
+        `${LOG_PREFIX} Another tracer provider is already registered; spans created through the ` +
+          `OpenTelemetry API will not be exported by this configuration`
+      );
+    }
     console.log(
-      `${LOG_PREFIX} Tracer initialized (endpoint=${endpoint}, service=${serviceName}` +
+      `${LOG_PREFIX} Tracer initialized (endpoint=${redactEndpoint(endpoint)}, service=${serviceName}` +
         `${serviceVersion ? `, version=${serviceVersion}` : ""})`
     );
   } catch (err) {
@@ -133,7 +206,34 @@ function isValidParentTrace(traceCtx: OtelTraceContext): boolean {
 }
 
 /**
+ * Resolves the parent context for a SERVER span. Keeps a recording ambient span
+ * (a nested call under an enclosing batch.operation) as the parent; falls back to
+ * the caller trace only at the outer transaction boundary, where no local span is
+ * recording yet.
+ */
+function resolveTransactionParentContext(parent: OtelTraceContext | undefined) {
+  const activeCtx = context.active();
+  if (trace.getSpan(activeCtx)?.isRecording()) {
+    return activeCtx;
+  }
+  if (parent && isValidParentTrace(parent)) {
+    return trace.setSpanContext(ROOT_CONTEXT, {
+      traceId: parent.traceId.toLowerCase(),
+      spanId: parent.spanId.toLowerCase(),
+      traceFlags: TraceFlags.SAMPLED,
+      isRemote: true
+    });
+  }
+  return activeCtx;
+}
+
+/**
  * Starts a SERVER span for a chaincode method, optionally as a child of dto.trace.
+ *
+ * A recording ambient span (for example an enclosing batch.operation) takes
+ * precedence over the caller trace: a nested call stays a child of the operation
+ * that dispatched it. The caller trace is used only at the outer transaction
+ * boundary, where no local span is active yet.
  */
 export function startTransactionSpan(
   name: string,
@@ -145,15 +245,7 @@ export function startTransactionSpan(
       return undefined;
     }
 
-    let parentCtx = context.active();
-    if (parent && isValidParentTrace(parent)) {
-      parentCtx = trace.setSpanContext(ROOT_CONTEXT, {
-        traceId: parent.traceId.toLowerCase(),
-        spanId: parent.spanId.toLowerCase(),
-        traceFlags: TraceFlags.SAMPLED,
-        isRemote: true
-      });
-    }
+    const parentCtx = resolveTransactionParentContext(parent);
 
     return trace.getTracer(TRACER_NAME).startSpan(
       name,
@@ -177,6 +269,34 @@ export function recordTransactionSpanError(span: Span | undefined, err: unknown)
     const error = err instanceof Error ? err : new Error(String(err));
     span.recordException(error);
     span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+  } catch {
+    // Never fail a chaincode transaction because of telemetry.
+  }
+}
+
+/**
+ * Reads the status already set on a span. The writable `Span` type does not
+ * expose it, so read it defensively from the SDK span implementation.
+ */
+function hasErrorStatus(span: Span): boolean {
+  const status = (span as { status?: { code?: SpanStatusCode } }).status;
+  return status?.code === SpanStatusCode.ERROR;
+}
+
+/**
+ * Marks a span as failed from an application response outcome (no thrown error).
+ * Used where a handler reports failure by returning an error response rather than
+ * throwing, so the span status matches the outcome.
+ */
+export function setSpanFailed(span: Span | undefined, message?: string): void {
+  if (!span) {
+    return;
+  }
+
+  try {
+    if (span.isRecording()) {
+      span.setStatus({ code: SpanStatusCode.ERROR, ...(message ? { message } : {}) });
+    }
   } catch {
     // Never fail a chaincode transaction because of telemetry.
   }
@@ -247,7 +367,8 @@ export function endChildSpan(span: Span | undefined, err?: unknown): void {
   try {
     if (err !== undefined) {
       recordTransactionSpanError(span, err);
-    } else if (span.isRecording()) {
+    } else if (span.isRecording() && !hasErrorStatus(span)) {
+      // Keep an error status already reported by the operation; do not downgrade to OK.
       span.setStatus({ code: SpanStatusCode.OK });
     }
 
@@ -330,8 +451,9 @@ export async function endTransactionSpan(span: Span | undefined, failed = false)
   }
 
   try {
-    if (!failed && span.isRecording()) {
-      span.setStatus({ code: SpanStatusCode.OK });
+    if (span.isRecording() && !hasErrorStatus(span)) {
+      // Set the status from the outcome; keep any error already recorded on the span.
+      span.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
     }
 
     span.end();
@@ -386,9 +508,8 @@ function describeAuthHeaders(headers: Record<string, string>): string {
     if (key.toLowerCase() === "authorization") {
       const bearer = /^Bearer\s+(\S+)/i.exec(value);
       if (bearer) {
-        const token = bearer[1];
-        const prefix = token.slice(0, 6);
-        return `${key}=Bearer ${prefix}… (len=${token.length})`;
+        // Report only that a Bearer token is configured — never any token characters.
+        return `${key}=Bearer (configured, len=${bearer[1].length})`;
       }
       if (!value) {
         return `${key}=(empty)`;
@@ -403,29 +524,78 @@ function describeAuthHeaders(headers: Record<string, string>): string {
   return `headers=[${parts.join(", ")}]`;
 }
 
+/**
+ * Reads at most `maxLen` characters of the response body for a log preview, then
+ * cancels the rest. Bounding the read keeps a stalled or oversized body from
+ * holding startup verification open or buffering unbounded memory; the active
+ * fetch deadline still aborts a body that stalls before the first chunk arrives.
+ */
 async function readBodyPreview(response: Response, maxLen = 300): Promise<string> {
+  const body = response.body;
+  if (!body) {
+    return "(empty body)";
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let preview = "";
   try {
-    const text = await response.text();
-    if (!text) {
-      return "(empty body)";
+    while (preview.length <= maxLen) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        preview += decoder.decode(value, { stream: true });
+      }
     }
-    const compact = text.replace(/\s+/g, " ").trim();
-    return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact;
+    preview += decoder.decode();
   } catch {
     return "(unreadable body)";
+  } finally {
+    // Discard any body we did not read so a large or stalled response is not buffered.
+    await reader.cancel().catch(() => undefined);
   }
+
+  const compact = preview.replace(/\s+/g, " ").trim();
+  if (!compact) {
+    return "(empty body)";
+  }
+  return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact;
 }
+
+// The check swaps the global diagnostic logger while it runs, so overlapping checks would
+// restore each other's capture logger. Calls are queued so each one runs alone.
+let verificationQueue: Promise<unknown> = Promise.resolve();
 
 /**
  * Verifies the OTLP endpoint is reachable and that a probe span can be exported.
  * Intended for chaincode startup and local `otel:verify` runs. Never throws.
+ * Overlapping calls run one after another.
  */
-export async function verifyOtelConnection(): Promise<boolean> {
+export function verifyOtelConnection(): Promise<boolean> {
+  const run = verificationQueue.then(runOtelConnectionCheck);
+  verificationQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function runOtelConnectionCheck(): Promise<boolean> {
   initTracing();
 
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
-  if (!endpoint || !provider) {
+  if (!endpoint) {
     console.log(`${LOG_PREFIX} Startup check skipped: OTEL_EXPORTER_OTLP_ENDPOINT is not set`);
+    return false;
+  }
+
+  const protocolError = unsupportedOtlpProtocolMessage();
+  if (protocolError) {
+    console.error(`${LOG_PREFIX} Startup check FAILED: ${protocolError}`);
+    return false;
+  }
+
+  if (!provider) {
+    console.log(`${LOG_PREFIX} Startup check skipped: tracer failed to initialize`);
     return false;
   }
 
@@ -435,9 +605,11 @@ export async function verifyOtelConnection(): Promise<boolean> {
   const rawHeadersEnv = process.env.OTEL_EXPORTER_OTLP_HEADERS;
   const headers = parseOtelHeaders(rawHeadersEnv);
   const url = tracesUrl(endpoint);
+  const safeEndpoint = redactEndpoint(endpoint);
+  const safeUrl = redactEndpoint(url);
 
   console.log(
-    `${LOG_PREFIX} Startup check config: endpoint=${endpoint}, tracesUrl=${url}, ` +
+    `${LOG_PREFIX} Startup check config: endpoint=${safeEndpoint}, tracesUrl=${safeUrl}, ` +
       `protocol=${protocol}, service=${serviceName}` +
       `${serviceVersion ? `, version=${serviceVersion}` : ""}, ` +
       `${describeAuthHeaders(headers)}, ` +
@@ -453,9 +625,11 @@ export async function verifyOtelConnection(): Promise<boolean> {
   }
 
   // 1) HTTP reachability (clearer errors than the exporter alone)
+  const controller = new AbortController();
+  // Keep the deadline active through body reading so a stalled body cannot hold
+  // verification open past the timeout; clear it in finally.
+  const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -466,7 +640,6 @@ export async function verifyOtelConnection(): Promise<boolean> {
       body: new Uint8Array(),
       signal: controller.signal
     });
-    clearTimeout(timeout);
     const bodyPreview = await readBodyPreview(response);
     const wwwAuth = response.headers.get("www-authenticate");
     console.log(
@@ -485,6 +658,8 @@ export async function verifyOtelConnection(): Promise<boolean> {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${LOG_PREFIX} Startup check FAILED (HTTP reachability): ${message}`);
     return false;
+  } finally {
+    clearTimeout(timeout);
   }
 
   // 2) Real OTLP export via the SDK
@@ -504,7 +679,10 @@ export async function verifyOtelConnection(): Promise<boolean> {
   );
 
   try {
-    const span = trace.getTracer(TRACER_NAME).startSpan("otel.startup.probe", {
+    // Create the probe through the same provider we flush below. Using the global API
+    // here could create the span on a different provider than the one forceFlush drains,
+    // letting an empty flush report success.
+    const span = provider.getTracer(TRACER_NAME).startSpan("otel.startup.probe", {
       kind: SpanKind.INTERNAL,
       attributes: { "otel.probe": true }
     });
@@ -513,6 +691,19 @@ export async function verifyOtelConnection(): Promise<boolean> {
       `${LOG_PREFIX} Probe span: name=otel.startup.probe, trace_id=${traceId}, span_id=${spanId}, ` +
         `service=${serviceName}`
     );
+
+    if (!span.isRecording()) {
+      // A sampler dropped the probe, so nothing is exported. A flush with no span to send
+      // cannot confirm the destination received anything; do not report success.
+      span.end();
+      console.error(
+        `${LOG_PREFIX} Startup check FAILED (probe not recorded): the configured sampler dropped ` +
+          `the probe span, so export to ${safeUrl} cannot be confirmed. ` +
+          `trace_id=${traceId}, span_id=${spanId}`
+      );
+      return false;
+    }
+
     span.setStatus({ code: SpanStatusCode.OK });
     span.end();
     await provider.forceFlush();
@@ -520,21 +711,28 @@ export async function verifyOtelConnection(): Promise<boolean> {
     if (exportErrors.length) {
       console.error(
         `${LOG_PREFIX} Startup check FAILED (export): ${exportErrors.join("; ")}. ` +
-          `trace_id=${traceId}, span_id=${spanId}, ${describeAuthHeaders(headers)}, tracesUrl=${url}`
+          `trace_id=${traceId}, span_id=${spanId}, ${describeAuthHeaders(headers)}, tracesUrl=${safeUrl}`
       );
       return false;
     }
 
     console.log(
-      `${LOG_PREFIX} Startup check OK: probe span exported to ${url} ` +
+      `${LOG_PREFIX} Startup check OK: probe span exported to ${safeUrl} ` +
         `(search by trace_id=${traceId} or span name otel.startup.probe / service=${serviceName})`
     );
+    if (!registeredAsGlobalProvider) {
+      console.warn(
+        `${LOG_PREFIX} Note: the probe was exported through the configured provider directly, but ` +
+          `another tracer provider is registered globally, so spans created during transactions may ` +
+          `be exported elsewhere`
+      );
+    }
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
       `${LOG_PREFIX} Startup check FAILED (export): ${message}. ` +
-        `${describeAuthHeaders(headers)}, tracesUrl=${url}`
+        `${describeAuthHeaders(headers)}, tracesUrl=${safeUrl}`
     );
     return false;
   } finally {
@@ -547,6 +745,10 @@ export async function _resetTracingForTests(): Promise<void> {
   const current = provider;
   provider = undefined;
   initAttempted = false;
+  registeredAsGlobalProvider = false;
+  // Drop the global registration so a later init re-registers cleanly. Otherwise a
+  // duplicate registration is ignored and the global keeps delegating to a stale provider.
+  trace.disable();
   if (!current) {
     return;
   }

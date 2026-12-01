@@ -23,6 +23,9 @@ current_script="$current_dir/$(basename "$0")"
 mode="${1:-"watch"}"
 chaincode_name="${2:-"basic-asset"}"
 chaincode_id="$chaincode_name:0.0.1"
+# Network root to clean up on exit. Defaults to this script's directory, which is the network root
+# the scripts are copied into, so cleanup stays independent of the chaincode working directory.
+fablo_root="${3:-"$current_dir"}"
 chaincode_path="$current_dir/$(jq -r ".chaincodes[] | select(.name==\"$chaincode_name\") | .directory" "$current_dir/fablo-config.json")"
 
 # if $LOCALHOST_NAME is not set, set it to the localhost IP
@@ -32,7 +35,11 @@ fi
 
 function networkDown() {
   echo "Stopping chaincode $chaincode_id build in watch mode"
-  galachain network:prune
+  if [ -n "${build_watch_pid:-}" ]; then
+    kill -- "-$build_watch_pid" 2>/dev/null || true
+    wait "$build_watch_pid" 2>/dev/null || true
+  fi
+  galachain network:prune -r "$fablo_root"
 }
 
 (
@@ -42,14 +49,17 @@ function networkDown() {
     trap "networkDown" EXIT
 
     echo "Starting chaincode $chaincode_id build in watch mode"
+    set -m
     (npm run build:watch) &
+    build_watch_pid=$!
+    set +m
     sleep 5 # wait a bit until compilation ends
 
     echo "Starting chaincode $chaincode_id processes in watch mode"
     npx nodemon \
       --watch "$chaincode_path/lib" \
       --verbose \
-      --exec "$current_script" start "${2:-""}" || true
+      --exec "$current_script" start "${2:-""}"
 
   elif [ "$mode" = "start" ]; then
     echo "Starting chaincode $chaincode_id from $chaincode_path"
@@ -61,16 +71,20 @@ function networkDown() {
 
     # starting assets for peer0.curator.org (in front)
     log_level=info
-    (
+    if (
       CORE_CHAINCODE_LOGGING_LEVEL=$log_level npm start --inspect -- \
         --peer.address "$LOCALHOST_NAME:8541" \
         --chaincode-id-name "$chaincode_id" \
         --tls.enabled false |
         tee -a logs/curator.log |
         awk '{ print "[\033[34mcurator\033[0m]  "$0 }'
-    ) &&
-      echo "Chaincode stopped" ||
-      echo "Chaincode stopped with $? signal"
+    ); then
+      echo "Chaincode stopped"
+    else
+      curator_status=$?
+      echo "Chaincode stopped with status $curator_status"
+      exit "$curator_status"
+    fi
 
   else
     echo "Unrecognized mode $mode, assuming $mode is a chaincode name"

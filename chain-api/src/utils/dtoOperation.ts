@@ -19,6 +19,30 @@ export interface DtoOperationParts {
   contract?: string;
 }
 
+/**
+ * Rejects a channel, chaincode, or contract component that contains one of the
+ * characters used to join the parts of an operation name. The target components
+ * are joined with "_" and separated from the method with ":", so a component
+ * that itself contains one of these characters would make the operation name
+ * ambiguous and let distinct targets share the same name. A component left
+ * `undefined` is skipped. The same rule is enforced on chain where the operation
+ * name is rebuilt, so both sides stay consistent.
+ */
+export function assertSeparatorFreeOperationParts(parts: DtoOperationParts): void {
+  for (const [label, part] of [
+    ["channel", parts.channel],
+    ["chaincode", parts.chaincode],
+    ["contract", parts.contract]
+  ] as const) {
+    if (part !== undefined && (part.includes("_") || part.includes(":"))) {
+      throw new Error(
+        `Cannot build an operation name: ${label} "${part}" must not contain "_" or ":". ` +
+          "These characters separate the target components of an operation name."
+      );
+    }
+  }
+}
+
 export function configuredDtoOperation(
   parts: DtoOperationParts | undefined,
   method: string
@@ -30,12 +54,25 @@ export function configuredDtoOperation(
   if (channel.length === 0 || chaincode.length === 0 || contract.length === 0 || name.length === 0) {
     return undefined;
   }
+  assertSeparatorFreeOperationParts({ channel, chaincode, contract });
   return `${channel}_${chaincode}_${contract}:${name}`;
 }
 
-function hasSignature(value: object): boolean {
-  const record = value as { signature?: unknown; multisig?: unknown };
+/**
+ * True when a payload already carries cryptographic material: a signature,
+ * a multisig set, or a public key proof. Stamping an operation onto such a
+ * payload would change the signed message and leave that material covering a
+ * different message.
+ */
+export function hasApproval(value: unknown): boolean {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  const record = value as { signature?: unknown; multisig?: unknown; publicKeySignature?: unknown };
   if (typeof record.signature === "string" && record.signature.length > 0) {
+    return true;
+  }
+  if (typeof record.publicKeySignature === "string" && record.publicKeySignature.length > 0) {
     return true;
   }
   return Array.isArray(record.multisig) && record.multisig.length > 0;
@@ -43,7 +80,8 @@ function hasSignature(value: object): boolean {
 
 /**
  * Adds dtoOperation before a payload is signed.
- * A payload that already names an operation, or that already has a signature, is left unchanged.
+ * A payload that already names an operation, or that already carries cryptographic material,
+ * is left unchanged.
  */
 export function withDtoOperation<T>(payload: T, operation: string | undefined): T {
   if (operation === undefined || payload === null || typeof payload !== "object") {
@@ -53,8 +91,32 @@ export function withDtoOperation<T>(payload: T, operation: string | undefined): 
   if (typeof record.dtoOperation === "string" && record.dtoOperation.length > 0) {
     return payload;
   }
-  if (hasSignature(payload)) {
+  if (hasApproval(payload)) {
     return payload;
   }
   return { ...(payload as object), dtoOperation: operation } as T;
+}
+
+/**
+ * Stamps dtoOperation onto a payload that is about to be signed, and rejects
+ * the request when no operation can be derived. A signed payload without an
+ * operation is rejected by the chain, so the caller is stopped locally before
+ * the wallet is asked to approve it.
+ *
+ * A payload that already names an operation, or that already carries
+ * cryptographic material, is returned unchanged.
+ */
+export function requireDtoOperation<T>(payload: T, operation: string | undefined): T {
+  const stamped = withDtoOperation(payload, operation);
+  if (hasApproval(stamped)) {
+    return stamped;
+  }
+  const record = stamped as { dtoOperation?: unknown } | null;
+  if (record !== null && typeof record.dtoOperation === "string" && record.dtoOperation.length > 0) {
+    return stamped;
+  }
+  throw new Error(
+    "Cannot sign without an operation. Set channel, chaincode, and contract on the " +
+      "client, or set dtoOperation on the payload before signing."
+  );
 }

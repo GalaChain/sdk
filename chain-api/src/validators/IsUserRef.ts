@@ -22,6 +22,7 @@ import {
 
 import { signatures } from "../utils";
 import { UserAliasValidationResult, validateUserAlias } from "./IsUserAlias";
+import { excerptRejectedValue, excerptRejectedValues } from "./rejectedValueExcerpt";
 
 export enum UserRefValidationResult {
   VALID_USER_ALIAS,
@@ -75,11 +76,18 @@ const genericMessage =
 
 @ValidatorConstraint({ async: false })
 class IsUserRefConstraint implements ValidatorConstraintInterface {
+  // Set by validate() right before class-validator calls defaultMessage() for the same value,
+  // so the failure message can reuse the already-computed result instead of parsing it again.
+  private lastValidatedValue: unknown;
+  private lastValidationResult: UserRefValidationResult | undefined;
+
   validate(value: unknown): boolean {
     if (Array.isArray(value)) {
       return false;
     }
     const result = validateUserRef(value);
+    this.lastValidatedValue = value;
+    this.lastValidationResult = result;
     return meansValidUserRef(result);
   }
 
@@ -87,11 +95,16 @@ class IsUserRefConstraint implements ValidatorConstraintInterface {
     const value = args.value;
     if (Array.isArray(value)) {
       const invalidValues = value.filter((val) => !meansValidUserRef(validateUserRef(val)));
-      return `${args.property} property with values ${invalidValues} are not valid GalaChain user ref. ${genericMessage}`;
+      const shownText = excerptRejectedValues(invalidValues);
+      return `${args.property} property with values ${shownText} are not valid GalaChain user ref. ${genericMessage}`;
     }
-    const result = validateUserRef(args.value);
+    const cachedResult = value === this.lastValidatedValue ? this.lastValidationResult : undefined;
+    const result = cachedResult ?? validateUserRef(value);
     const details = customMessages[result] ?? genericMessage;
-    return `${args.property} property with value ${args.value} is not a valid GalaChain user ref. ${details}`;
+    return (
+      `${args.property} property with value ${excerptRejectedValue(value)} is not a valid ` +
+      `GalaChain user ref. ${details}`
+    );
   }
 }
 

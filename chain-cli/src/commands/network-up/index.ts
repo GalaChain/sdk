@@ -14,9 +14,12 @@
  */
 import { Flags } from "@oclif/core";
 
+import dotenv from "dotenv";
 import { Fablo, FabloConfig } from "fablo";
 import * as fs from "fs";
 import { readFileSync, writeFileSync } from "fs";
+import camelCase from "lodash/camelCase";
+import upperFirst from "lodash/upperFirst";
 import path from "path";
 
 import BaseCommand from "../../base-command";
@@ -111,10 +114,25 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
     const fabloRoot = path.resolve(flags.fabloRoot);
     const apiConfigPath = path.resolve(fabloRoot, "api-config.json");
 
+    // The API config and connection profiles below are overwritten with this run's requested
+    // settings before Fablo attempts to reconfigure an existing generated network. Fablo's
+    // "up" command can still reject that reconfiguration (for example an incompatible existing
+    // crypto-config), leaving the existing network running under its old settings while these
+    // files already describe the rejected new ones. Back them up first so a failed "up" can put
+    // the previous, still-matching files back.
+    const clientProfileBackup = backupFiles(clientProfilePaths(fabloRoot, apiConfigPath));
+
     // Generate API config content
     if (flags.contracts) {
       console.log("Processing api-config.json with contracts: " + flags.contracts);
       await saveApiConfig(fabloRoot, flags.contracts, flags.channel, flags.chaincodeName);
+    }
+
+    // The REST API reads api-config.json to route to the started channels and chaincodes.
+    // Require and validate it before provisioning, so a missing or stale file fails fast
+    // instead of after the network has been brought up.
+    if (!flags.watch && !flags["no-rest-api"]) {
+      assertApiConfigMatchesNetwork(apiConfigPath, flags.channel ?? [], flags.chaincodeName ?? []);
     }
 
     const localhostName = process.env.LOCALHOST_NAME ?? "localhost";
@@ -129,25 +147,30 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
 
     const fabloConfig = flags.watch ? "fablo-config-dev-mode.json" : "fablo-config-default.json";
 
-    await Fablo.directory(fabloRoot)
-      .then(() => saveConnectionProfiles(fabloRoot, flags.watch, flags.channel ?? [], localhostName))
-      .config(fabloConfig, (cfg) => updatedFabloConfig(cfg, fabloRoot, singleArgs))
-      .then(() => updateConfigTxWithChannelProfile(fabloRoot, singleArgs))
-      .then(() =>
-        copyEnvFile(
-          fabloRoot,
-          flags.envConfig,
-          singleArgs.map((a) => a.chaincodeDir)
+    try {
+      await Fablo.directory(fabloRoot)
+        .then(() => saveConnectionProfiles(fabloRoot, flags.watch, flags.channel ?? [], localhostName))
+        .config(fabloConfig, (cfg) => updatedFabloConfig(cfg, fabloRoot, singleArgs))
+        .then(() => updateConfigTxWithChannelProfile(fabloRoot, singleArgs))
+        .then(() =>
+          copyEnvFile(
+            fabloRoot,
+            flags.envConfig,
+            singleArgs.map((a) => a.chaincodeDir)
+          )
         )
-      )
-      .execute("up");
+        .execute("up");
+    } catch (error) {
+      restoreFiles(clientProfileBackup);
+      throw error;
+    }
 
     startNetworkServices(fabloRoot, flags, apiConfigPath);
 
     printTestAdminCredentials(fabloRoot);
 
     if (flags.watch) {
-      startChaincodeInWatchMode(fabloRoot, singleArgs);
+      startChaincodeInWatchMode(fabloRoot, singleArgs, flags.envConfig);
     }
   }
 }
@@ -217,13 +240,63 @@ function printTestAdminCredentials(fabloRoot: string): void {
   execSyncStdio(commands.join(" && "));
 }
 
-function startChaincodeInWatchMode(fabloRoot: string, args: SingleArg[]): void {
-  const chaincodeName = args[0].chaincodeName;
-  const commands = [`cd "${fabloRoot}"`, `./chaincode-dev-start.sh "watch" "${chaincodeName}"`];
-  execSyncStdio(commands.join(" && "));
+// Pass the selected network root to the watch helper so its cleanup prunes that network
+// rather than resolving a default root relative to the chaincode directory.
+export function watchModeCommand(fabloRoot: string, chaincodeName: string): string {
+  const commands = [
+    `cd "${fabloRoot}"`,
+    `./chaincode-dev-start.sh "watch" "${chaincodeName}" "${fabloRoot}"`
+  ];
+  return commands.join(" && ");
 }
 
-function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chaincodeDirs: string[]): void {
+// bin/run preloads a project .env before this command processes --envConfig and lists the keys
+// that preload added in GALACHAIN_CLI_PRELOADED_ENV_KEYS. When --envConfig selects a file, drop
+// those keys here and layer the selected file underneath the rest of the environment, so the
+// watch child process picks up the selected file's values instead of ones left over from
+// whatever .env bin/run preloaded, while a real shell export for the same key still takes
+// precedence over the file. Without --envConfig there is no selected file to prefer, so keep the
+// inherited environment as-is, preloaded keys included.
+export function watchEnv(
+  fabloRoot: string,
+  envConfigPath: string | undefined,
+  processEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  if (!envConfigPath) {
+    return processEnv;
+  }
+
+  const staleKeys = new Set(
+    (processEnv.GALACHAIN_CLI_PRELOADED_ENV_KEYS ?? "").split(",").filter((key) => key.length > 0)
+  );
+  const shellEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(processEnv)) {
+    if (!staleKeys.has(key)) {
+      shellEnv[key] = value;
+    }
+  }
+
+  const fileEnv = dotenv.parse(readFileSync(path.resolve(fabloRoot, "..", envConfigPath)));
+  return { ...fileEnv, ...shellEnv };
+}
+
+function startChaincodeInWatchMode(
+  fabloRoot: string,
+  args: SingleArg[],
+  envConfigPath: string | undefined
+): void {
+  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName), watchEnv(fabloRoot, envConfigPath));
+}
+
+// Restrict to owner read/write so a copied secret does not pick up a broader mode than its
+// source, either from the umask on creation or from an existing destination's own permissions.
+const envFileMode = 0o600;
+
+export function copyEnvFile(
+  fabloRoot: string,
+  envConfigPath: string | undefined,
+  chaincodeDirs: string[]
+): void {
   if (!envConfigPath) {
     return;
   }
@@ -231,8 +304,82 @@ function copyEnvFile(fabloRoot: string, envConfigPath: string | undefined, chain
   const envConfig = readFileSync(path.resolve(fabloRoot, "..", envConfigPath)).toString();
   chaincodeDirs.forEach((dir) => {
     const chaincodeEnvPath = path.resolve("./", dir, ".env");
-    writeFileSync(chaincodeEnvPath, envConfig);
+    // Tighten an existing destination before writing so its secret contents are never
+    // written under broader permissions the file may already carry. A newly created file
+    // gets envFileMode straight from writeFileSync, so it only needs the mode option.
+    if (fs.existsSync(chaincodeEnvPath)) {
+      fs.chmodSync(chaincodeEnvPath, envFileMode);
+    }
+    writeFileSync(chaincodeEnvPath, envConfig, { mode: envFileMode });
   });
+}
+
+function apiConfigPairKey(channel: string, chaincodeName: string): string {
+  return `${channel} ${chaincodeName}`;
+}
+
+// Collect the (channel, chaincode) pairs an api-config.json routes to, failing on a malformed file.
+function apiConfigPairs(parsed: unknown, apiConfigPath: string): Set<string> {
+  const channels = (parsed as { channels?: unknown })?.channels;
+  if (!Array.isArray(channels)) {
+    throw new Error(`Error: API configuration at "${apiConfigPath}" has no "channels" list.`);
+  }
+
+  const pairs = new Set<string>();
+  channels.forEach((channel) => {
+    const channelName = (channel as { channelName?: unknown })?.channelName;
+    const contracts = (channel as { contracts?: unknown })?.contracts;
+    if (typeof channelName !== "string" || !Array.isArray(contracts)) {
+      throw new Error(`Error: API configuration at "${apiConfigPath}" has an invalid channel entry.`);
+    }
+    contracts.forEach((contract) => {
+      const chaincodeName = (contract as { chaincodeName?: unknown })?.chaincodeName;
+      if (typeof chaincodeName !== "string") {
+        throw new Error(
+          `Error: API configuration at "${apiConfigPath}" has a contract without a chaincode name.`
+        );
+      }
+      pairs.add(apiConfigPairKey(channelName, chaincodeName));
+    });
+  });
+  return pairs;
+}
+
+// REST startup needs an api-config.json that describes exactly the channels and chaincodes being
+// started. Require the file and reject one that is missing, malformed, or left over from a different
+// network, rather than relying on its existence alone.
+export function assertApiConfigMatchesNetwork(
+  apiConfigPath: string,
+  channels: string[],
+  chaincodeNames: string[]
+): void {
+  if (!fs.existsSync(apiConfigPath)) {
+    throw new Error(
+      `Error: REST API startup requires an API configuration at "${apiConfigPath}". ` +
+        "Pass --contracts to generate it, create the file before starting the network, " +
+        "or start with --no-rest-api."
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(apiConfigPath, "utf-8"));
+  } catch (error) {
+    throw new Error(`Error: API configuration at "${apiConfigPath}" is not valid JSON.`);
+  }
+
+  const configured = apiConfigPairs(parsed, apiConfigPath);
+  const requested = new Set(channels.map((channel, i) => apiConfigPairKey(channel, chaincodeNames[i])));
+
+  const missing = [...requested].filter((pair) => !configured.has(pair));
+  const extra = [...configured].filter((pair) => !requested.has(pair));
+  if (missing.length > 0 || extra.length > 0) {
+    throw new Error(
+      `Error: API configuration at "${apiConfigPath}" does not match the requested network. ` +
+        "Pass --contracts to regenerate it, or update the file so its channels and chaincodes " +
+        "match the ones being started."
+    );
+  }
 }
 
 function updateConfigTxWithChannelProfile(fabloRoot: string, args: SingleArg[]) {
@@ -241,8 +388,10 @@ function updateConfigTxWithChannelProfile(fabloRoot: string, args: SingleArg[]) 
   fs.appendFileSync(configtxFilePath, update);
 }
 
+// Fablo derives each channel's configtx profile name with Lodash camelCase() then upperFirst().
+// Use the same calculation so overrides target the profile Fablo actually generates.
 export function configtxProfileName(channel: string): string {
-  return channel.replace(/(^\w|-\w)/g, (token) => token.replace(/-/, "").toUpperCase());
+  return upperFirst(camelCase(channel));
 }
 
 // Profiles defined in network/configtx-policies.yml. Channel profiles are appended to that file,
@@ -366,22 +515,131 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
 
     const relativeRoot = path.relative(chaincodeDirectory, networkRoot).split(path.sep).join("/");
     const dockerignorePath = path.join(chaincodeDirectory, ".dockerignore");
-    const patterns = fs.existsSync(dockerignorePath)
+    const rules = fs.existsSync(dockerignorePath)
       ? readFileSync(dockerignorePath, "utf-8")
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .filter((line) => line.length > 0 && !line.startsWith("#") && !line.startsWith("!"))
-          .map((line) => line.replace(/^\.?\//, "").replace(/\/+$/, ""))
+          .filter((line) => line.length > 0 && !line.startsWith("#"))
+          .map((line) => {
+            const negate = line.startsWith("!");
+            const pattern = (negate ? line.slice(1) : line).replace(/^\.?\//, "").replace(/\/+$/, "");
+            return { negate, pattern };
+          })
       : [];
 
-    const ignored = patterns.some((p) => relativeRoot === p || relativeRoot.startsWith(`${p}/`));
-    if (!ignored) {
+    if (!isRootFullyIgnored(relativeRoot, rules)) {
       throw new Error(
         `Error: Network root "${networkRoot}" is inside chaincode directory "${chaincodeDirectory}" ` +
-          `and is not listed in "${dockerignorePath}". Add "${relativeRoot}" to that file.`
+          `and is not listed in "${dockerignorePath}" without being re-included by a later "!" rule. ` +
+          `Add "${relativeRoot}" to that file and do not re-include it or anything inside it.`
       );
     }
+
+    console.warn(
+      `Warning: Network root "${networkRoot}" is inside chaincode directory "${chaincodeDirectory}" ` +
+        `and is listed in "${dockerignorePath}". That file only applies to the Docker image build. ` +
+        "Fabric chaincode packaging packages the chaincode directory directly and does not read " +
+        `".dockerignore", so the network's generated keys under the network root can still end up ` +
+        "in the locally installed chaincode package. Place the network root outside the chaincode " +
+        "directory to keep generated keys out of the installed package."
+    );
   });
+}
+
+// Walks the .dockerignore rules in file order, since a later "!" rule can undo an earlier exclusion
+// of the same path, or re-include a descendant of it. A descendant re-inclusion leaves part of the
+// subtree unprotected even though its ignore state can't be fully resolved here, so it is treated as
+// not ignored.
+function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; pattern: string }[]): boolean {
+  let ignored = false;
+  for (const { negate, pattern } of rules) {
+    if (negate && negatedPatternMatchesInsideRoot(pattern, relativeRoot)) {
+      return false;
+    }
+    if (negate && patternMatchesRootOrAbove(pattern, relativeRoot)) {
+      // A negated glob such as "!*" or "!test-*" re-includes the whole root subtree by matching the
+      // root directory itself or an ancestor of it, even though it names no literal path. Toggle the
+      // ignore state so a later exclude can still re-protect the root, matching the literal case below.
+      ignored = false;
+      continue;
+    }
+    if (pattern === relativeRoot || relativeRoot.startsWith(`${pattern}/`)) {
+      ignored = !negate;
+    }
+  }
+  return ignored;
+}
+
+// A "!" rule can re-include part of the excluded subtree without naming the root path. Besides a
+// literal descendant such as "!test-network/keep", a glob such as "!**/*.pem" also re-includes files
+// under the network root, so the layout is rejected whenever a negated pattern can match any path
+// inside the root. Supports the "*", "?", "[...]" and "**" wildcards docker honours in these files.
+function negatedPatternMatchesInsideRoot(pattern: string, relativeRoot: string): boolean {
+  const patternSegments = pattern.split("/");
+  const rootSegments = relativeRoot.split("/");
+
+  const canMatchInside = (p: number, r: number): boolean => {
+    if (r === rootSegments.length) {
+      return p < patternSegments.length; // whole root matched; a remaining segment reaches a descendant
+    }
+    if (p === patternSegments.length) {
+      return false; // pattern ran out before covering the whole root
+    }
+    if (patternSegments[p] === "**") {
+      return canMatchInside(p + 1, r) || canMatchInside(p, r + 1);
+    }
+    return matchesSegment(patternSegments[p], rootSegments[r]) && canMatchInside(p + 1, r + 1);
+  };
+
+  return canMatchInside(0, 0);
+}
+
+// A "!" rule can also re-include the whole root subtree by matching the root directory itself or an
+// ancestor of it — including through a glob such as "!*" or "!test-*" that names no literal path.
+// Returns true when the pattern matches the root exactly or an ancestor directory (so the entire
+// subtree is re-included), as opposed to a descendant strictly inside it.
+function patternMatchesRootOrAbove(pattern: string, relativeRoot: string): boolean {
+  const patternSegments = pattern.split("/");
+  const rootSegments = relativeRoot.split("/");
+
+  const matches = (p: number, r: number): boolean => {
+    if (p === patternSegments.length) {
+      return r > 0; // consumed a non-empty prefix of the root: the root itself or an ancestor of it
+    }
+    if (r === rootSegments.length) {
+      return false; // whole root consumed but pattern continues, so it reaches a descendant instead
+    }
+    if (patternSegments[p] === "**") {
+      return matches(p + 1, r) || matches(p, r + 1);
+    }
+    return matchesSegment(patternSegments[p], rootSegments[r]) && matches(p + 1, r + 1);
+  };
+
+  return matches(0, 0);
+}
+
+// Matches a single path segment against one .dockerignore glob segment ("*", "?" and "[...]").
+function matchesSegment(patternSegment: string, value: string): boolean {
+  let regex = "^";
+  for (let i = 0; i < patternSegment.length; i++) {
+    const ch = patternSegment[i];
+    if (ch === "*") {
+      regex += "[^/]*";
+    } else if (ch === "?") {
+      regex += "[^/]";
+    } else if (ch === "[") {
+      let charClass = "[";
+      i += 1;
+      while (i < patternSegment.length && patternSegment[i] !== "]") {
+        charClass += patternSegment[i];
+        i += 1;
+      }
+      regex += `${charClass}]`;
+    } else {
+      regex += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(`${regex}$`).test(value);
 }
 
 function isEqualOrInside(directory: string, candidate: string): boolean {
@@ -476,21 +734,19 @@ export function customValidation(flags: any): void {
   /*
     Channel types need to be consistend
   */
-  channel.reduce(
-    (types: Record<string, "curator" | "partner">, ch: string, i: number) => {
-      if (!types[ch]) {
-        types[ch] = channelType[i];
-        return types;
-      } else if (types[ch] !== channelType[i]) {
-        throw new Error(
-          `Error: Channel ${ch} is provided both as ${types[ch]} and ${channelType[i]}. It should be consistent.`
-        );
-      } else {
-        return types;
-      }
-    },
-    {} as Record<string, "curator" | "partner">
-  );
+  channel.reduce((types: Map<string, "curator" | "partner">, ch: string, i: number) => {
+    const existing = types.get(ch);
+    if (existing === undefined) {
+      types.set(ch, channelType[i]);
+      return types;
+    } else if (existing !== channelType[i]) {
+      throw new Error(
+        `Error: Channel ${ch} is provided both as ${existing} and ${channelType[i]}. It should be consistent.`
+      );
+    } else {
+      return types;
+    }
+  }, new Map<string, "curator" | "partner">());
 
   /*
     (channel, chaincodeName) pairs should be unique
@@ -578,4 +834,44 @@ function saveConnectionProfiles(
   writeFileSync(cppDockerPath("curator"), JSON.stringify(cppsDocker.curator, undefined, 2));
   writeFileSync(cppDockerPath("partner"), JSON.stringify(cppsDocker.partner, undefined, 2));
   writeFileSync(cppDockerPath("users"), JSON.stringify(cppsDocker.users, undefined, 2));
+}
+
+// The files network-up overwrites with this run's requested settings before Fablo attempts to
+// reconfigure an existing generated network: the API config plus every connection profile
+// saveConnectionProfiles() writes.
+export function clientProfilePaths(fabloRoot: string, apiConfigPath: string): string[] {
+  const orgs = ["curator", "partner", "users"];
+  const cppLocalDir = path.resolve(fabloRoot, "connection-profiles");
+  const cppDockerDir = path.resolve(fabloRoot, "connection-profiles-docker");
+  return [
+    apiConfigPath,
+    ...orgs.map((org) => path.resolve(cppLocalDir, `cpp-${org}.json`)),
+    ...orgs.map((org) => path.resolve(cppDockerDir, `cpp-${org}.json`))
+  ];
+}
+
+export interface FileBackup {
+  path: string;
+  content: Buffer | undefined;
+}
+
+export function backupFiles(paths: string[]): FileBackup[] {
+  return paths.map((filePath) => ({
+    path: filePath,
+    content: fs.existsSync(filePath) ? readFileSync(filePath) : undefined
+  }));
+}
+
+// Puts a file back to its pre-backup state: restores the previous content, or removes the file
+// if it did not exist before the backup.
+export function restoreFiles(backups: FileBackup[]): void {
+  backups.forEach(({ path: filePath, content }) => {
+    if (content === undefined) {
+      if (fs.existsSync(filePath)) {
+        fs.rmSync(filePath);
+      }
+    } else {
+      writeFileSync(filePath, content);
+    }
+  });
 }

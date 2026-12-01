@@ -28,4 +28,19 @@ describe("getPayloadToSign", () => {
     expect(withB.subarray(2).toString("utf8")).toContain('"b":2');
     expect(withA.equals(withB)).toBe(false);
   });
+
+  it("excludes leftover EIP-712 metadata from the personal-sign body", () => {
+    // Given
+    const withMetadata = { a: 1, domain: null, types: null };
+    const withoutMetadata = { a: 1 };
+
+    // When
+    const signedWith = getPayloadToSign(withMetadata);
+    const signedWithout = getPayloadToSign(withoutMetadata);
+
+    // Then
+    expect(signedWith.toString("utf8")).not.toContain("domain");
+    expect(signedWith.toString("utf8")).not.toContain("types");
+    expect(signedWith.equals(signedWithout)).toBe(true);
+  });
 });
