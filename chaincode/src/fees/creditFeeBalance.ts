@@ -67,7 +67,7 @@ export async function creditFeeBalance(
   // same identity stay consistent across the burn and credit phases.
   const authorizedBy = await resolveUserAlias(ctx, authzDto.authority);
 
-  await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined);
+  const authenticatedBy = await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined);
 
   if ((await resolveUserAlias(ctx, authority)) !== authorizedBy) {
     throw new UnauthorizedError(
@@ -99,13 +99,18 @@ export async function creditFeeBalance(
     throw new ValidationFailedError("Fee authorization is missing its unique key.");
   }
 
-  // The signed proof key and the burn-reference key are reserved under the authorizing
-  // identity and kept in distinct roles, so independent authorizations that happen to
-  // share a caller-local key, or a proof key that equals another reference key, do not
-  // collide. The scoped records still reject a genuine duplicate of the same proof or
-  // reference, and the pre-scoping single-part records stay blocking.
-  const proofReplayKey = `fee-authorization-proof|${authorizedBy}|${signedKey}`;
-  const referenceReplayKey = `fee-authorization-reference|${authorizedBy}|${feeAuthorizationKey}`;
+  // The signed proof key and the burn-reference key are reserved under the identity that
+  // signed the authorization and kept in distinct roles, so independent authorizations that
+  // happen to share a caller-local key, or a proof key that equals another reference key, do
+  // not collide. The scope is the signing key's address, which the signature fixes, not the
+  // alias the authority resolves to now: that alias changes when the user registers, and a
+  // re-submitted authorization would then get fresh keys. A multisig authorization has no
+  // single signing key, so it is scoped by the multisig alias, which does not change. The
+  // scoped records reject a genuine duplicate of the same proof or reference, and the
+  // pre-scoping single-part records stay blocking.
+  const replayScope = authenticatedBy.ethAddress ? `eth|${authenticatedBy.ethAddress}` : authorizedBy;
+  const proofReplayKey = `fee-authorization-proof|${replayScope}|${signedKey}`;
+  const referenceReplayKey = `fee-authorization-reference|${replayScope}|${feeAuthorizationKey}`;
 
   await UniqueTransactionService.ensureUniqueKeyNotConsumed(ctx, signedKey);
   if (signedKey !== feeAuthorizationKey) {
