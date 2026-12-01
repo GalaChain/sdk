@@ -95,11 +95,20 @@ export abstract class GalaChainProvider {
    * mainnet payloads stay unchanged, as does a payload that already names a domain.
    */
   protected withSigningDomainName<T extends object>(body: T): T {
-    const name = this.eip712Domain().name;
-    if ((body as { domainName?: unknown }).domainName !== undefined || name === "GalaChain") {
+    const name = this.signingDomainName();
+    if ((body as { domainName?: unknown }).domainName !== undefined || name === undefined) {
       return body;
     }
     return { ...body, domainName: name };
+  }
+
+  /**
+   * domainName a payload names when it is not signed as EIP-712 typed data: the deployment's
+   * signing domain, or undefined on mainnet, which accepts payloads without it.
+   */
+  public signingDomainName(): string | undefined {
+    const name = this.eip712Domain().name;
+    return name === "GalaChain" ? undefined : name;
   }
 
   /**
