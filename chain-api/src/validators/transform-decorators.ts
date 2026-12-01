@@ -24,7 +24,8 @@ import {
   BigNumberIsNotNaN,
   BigNumberIsNotTooLong,
   BigNumberIsPositiveInfinityOrFinite,
-  IsBigNumber
+  IsBigNumber,
+  fixedNotationLength
 } from "./decorators";
 
 type ClassConstructor<Signature = unknown[]> = {
@@ -78,7 +79,9 @@ const parseBigNumber = (value: unknown): unknown => {
 // through so optional fields stay absent, and a string passes through unchanged (it may
 // be a non-canonical value that parseBigNumber left unconverted for validation to reject).
 // A raw Number is rejected with a validation error, because its toFixed() would round
-// without a precision argument instead of reporting the loss of precision.
+// without a precision argument instead of reporting the loss of precision. A finite value
+// whose fixed notation is longer than the parser accepts is rejected too, so it cannot be
+// signed or sent when validation is skipped.
 const serializeBigNumber = (value: unknown, key: string | undefined): unknown => {
   if (value === null || value === undefined || typeof value === "string") {
     return value;
@@ -88,6 +91,16 @@ const serializeBigNumber = (value: unknown, key: string | undefined): unknown =>
       `Field "${key ?? "unknown"}" must be a BigNumber, received ${typeof value}. ` +
         `Construct a BigNumber from a decimal string for exact values.`
     );
+  }
+  if (value.isFinite()) {
+    const length = fixedNotationLength(value);
+    if (length > BIG_NUMBER_STRING_MAX_LENGTH) {
+      throw new ValidationFailedError(
+        `Field "${key ?? "unknown"}" has ${length} characters in fixed notation, ` +
+          `more than the ${BIG_NUMBER_STRING_MAX_LENGTH} allowed. ` +
+          `Use a value whose fixed notation fits in ${BIG_NUMBER_STRING_MAX_LENGTH} characters.`
+      );
+    }
   }
   return value.toFixed();
 };

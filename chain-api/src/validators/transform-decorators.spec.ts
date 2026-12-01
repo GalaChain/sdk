@@ -347,6 +347,40 @@ describe("infinity", () => {
     expect(serialize(dto)).toBe(`{"amount":"1.5"}`);
   });
 
+  it("serializes a BigNumber whose fixed notation is exactly 256 characters", () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    dto.amount = new BigNumber("9".repeat(256));
+
+    // When & Then
+    expect(serialize(dto)).toBe(`{"amount":"${"9".repeat(256)}"}`);
+  });
+
+  it("signing rejects a BigNumber whose fixed notation is over-long without expanding it", () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      amount: BigNumber;
+    }
+
+    const dto = new MockMintTokenDto();
+    dto.amount = new BigNumber("1e1000000");
+    const { privateKey } = signatures.genKeyPair();
+    const toFixedSpy = jest.spyOn(BigNumber.prototype, "toFixed");
+
+    // When & Then
+    expect(() => dto.sign(privateKey)).toThrow(ValidationFailedError);
+    expect(() => serialize(dto)).toThrow(/amount.*1000001 characters in fixed notation/);
+    expect(toFixedSpy).not.toHaveBeenCalled();
+
+    toFixedSpy.mockRestore();
+  });
+
   it("does not expand a huge exponent in the validation message", async () => {
     class MockMintTokenDto extends ChainCallDTO {
       @BigNumberProperty()
@@ -427,6 +461,15 @@ describe("BigNumberArrayProperty", () => {
     // When & Then
     expect(deserialized.amounts).toEqual(["1e10"]);
     expect(serialize(deserialized)).toBe(`{"amounts":["1e10"]}`);
+  });
+
+  it("serialization rejects an element whose fixed notation is over-long", () => {
+    // Given
+    const dto = new MockArrayDto();
+    dto.amounts = [new BigNumber("1"), new BigNumber("9".repeat(257))];
+
+    // When & Then
+    expect(() => serialize(dto)).toThrow(ValidationFailedError);
   });
 
   it("validation should reject a non-finite element when infinity is not allowed", async () => {

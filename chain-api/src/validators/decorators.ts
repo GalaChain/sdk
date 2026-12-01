@@ -129,7 +129,7 @@ export const BIG_NUMBER_STRING_MAX_LENGTH = 256;
 // decimal places without materializing the string. Calling toFixed() on a value
 // such as 1e1000000 would expand it to a million-character string first, so we
 // measure the magnitude and precision directly.
-function fixedNotationLength(b: BigNumber): number {
+export function fixedNotationLength(b: BigNumber): number {
   const exponent = b.e ?? 0;
   const decimals = b.decimalPlaces() ?? 0;
   const integerDigits = exponent >= 0 ? exponent + 1 : 1;
