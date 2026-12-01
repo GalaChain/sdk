@@ -46,8 +46,14 @@ const HOLD_MS = 6_000;
 
 jest.setTimeout(60_000);
 
+// The test talks to the peer directly through the Fabric Gateway. It is skipped with the mocked
+// chaincode, which has no peer, and in the REST run, which reaches the network only through
+// the ops API. The Fabric client e2e run covers it.
 const describeOnNetwork =
-  process.env.CURATORORG_MOCKED_CHAINCODE_DIR === undefined ? describe : describe.skip;
+  process.env.CURATORORG_MOCKED_CHAINCODE_DIR === undefined &&
+  process.env.CURATORORG_OPS_API_URL === undefined
+    ? describe
+    : describe.skip;
 
 /**
  * Fabric runs a transaction (endorsement) and commits it in separate steps, so a transaction can
