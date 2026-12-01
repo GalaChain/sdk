@@ -134,7 +134,8 @@ jobs:
 
   template-e2e-rest:
     name: Chaincode template E2E (REST API)
-    runs-on: ubuntu-latest
+    # Pinned to 24.04: the Docker v28 packages installed below exist only for this release.
+    runs-on: ubuntu-24.04
     needs: [ci, ensure-docker-cache]
     env:
       CURATORORG_OPS_API_URL: "http://localhost:3000/api"
