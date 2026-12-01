@@ -29,7 +29,10 @@ function configuredNetwork(): string | undefined {
 /**
  * Domain name a signing process stamps on a DTO that is not signed as EIP-712 typed data.
  * GC_NETWORK=STG gives GalaChainStage and GC_NETWORK=DEV gives GalaChainDev. Mainnet, or
- * no GC_NETWORK, stamps nothing, so mainnet payloads stay as they were.
+ * no GC_NETWORK, stamps nothing, so mainnet payloads stay as they were. GC_NETWORK=MNT
+ * selects the GalaChain mainnet signing domain and is meant only for GalaChain mainnet; any
+ * other production deployment must not set it to MNT, because signatures made for one
+ * deployment are accepted by every deployment with the same signing domain.
  */
 export function signingDomainNameToStamp(): string | undefined {
   const network = configuredNetwork();

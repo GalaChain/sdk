@@ -103,6 +103,17 @@ The `dtoOperation` name must contain channel, chaincode, and the exact method na
 
 The `@gala-chain/connect` signing clients (`SigningClient`, `BrowserConnectClient`) derive `dtoOperation` for you from the `channel`, `chaincode`, and `contract` configured on the client, so you usually don't need to set it yourself. A `dtoOperation` already present on the payload is kept as-is. When neither the client configuration nor the payload can supply all three parts, the client refuses to sign locally instead of asking the wallet to approve an incomplete request; configure the client's `channel`/`chaincode`/`contract`, or set `dtoOperation` on the payload, to resolve it.
 
+### Signing domain
+
+Every signature names the signing domain of the deployment it is meant for: an EIP-712 signature in `domain.name`, any other signature in the `domainName` field.
+The chaincode reads the expected domain from the `GC_NETWORK` environment variable:
+- `GC_NETWORK=MNT`: `GalaChain` (a non-EIP-712 DTO may also leave `domainName` out)
+- `GC_NETWORK=STG`: `GalaChainStage`
+- `GC_NETWORK=DEV` or unset: `GalaChainDev`
+
+Any other value is rejected.
+`GC_NETWORK=MNT` selects the GalaChain mainnet signing domain and is meant only for GalaChain mainnet. Any other production deployment must not set it to `MNT`, because signatures made for one deployment are accepted by every deployment with the same signing domain.
+
 ### Signing the transaction payload
 
 Client side it is recommended to use `@gala-chain/api`, or `@gala-chain/cli`, or `@gala-chain/connect` library to sign the transactions.
