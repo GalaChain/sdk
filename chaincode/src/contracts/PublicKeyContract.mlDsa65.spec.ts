@@ -22,31 +22,42 @@ import {
   UserAlias,
   UserProfile,
   UserRef,
+  asValidUserAlias,
   createValidChainObject,
   createValidSubmitDTO,
   signatures
 } from "@gala-chain/api";
-import { TestChaincode, transactionErrorKey, transactionSuccess } from "@gala-chain/test";
+import {
+  TestChaincode,
+  transactionErrorKey,
+  transactionErrorMessageContains,
+  transactionSuccess
+} from "@gala-chain/test";
 import { randomUUID } from "crypto";
 
+import { PublicKeyService } from "../services";
+import { invalidatedUserAlias } from "../services/resolveUserAlias";
 import { GalaChainContext } from "../types";
 import { GalaContract } from "./GalaContract";
 import { Submit } from "./GalaTransaction";
 import { PublicKeyContract } from "./PublicKeyContract";
+import { getPublicKey, getUserProfile } from "./authenticate.testutils.spec";
 
 /**
- * End-to-end flow of a user moving from a secp256k1 key to an ML-DSA-65 key.
+ * A user moves from a secp256k1 key to an ML-DSA-65 key.
  *
- * Read top to bottom: each describe block is one story, and its steps share state.
+ * Each top-level describe block is one story. Its tests share one chaincode and run
+ * in order, each one continuing from the state the previous one left.
  *
- * Rules the flow demonstrates:
- * - A user switches to ML-DSA-65 only with UpdatePublicKey and keeps the alias.
- * - ML-DSA-65 keys cannot be recovered from signatures and are too large to send with
- *   every call, so an ML-DSA-65 DTO carries signerAddress. The chain verifies against
- *   the key stored for the user. signerPublicKey with an ML-DSA-65 key is rejected.
- * - The address of an ML-DSA-65 key is keccak256(raw key), last 20 bytes, like for
- *   secp256k1. It is only a profile index: a different key with the same address
- *   is rejected because the stored key is compared on every login.
+ * What the flow shows:
+ * - A user switches to ML-DSA-65 only with UpdatePublicKey, and keeps the alias.
+ * - An ML-DSA-65 key cannot be recovered from a signature, and is too large to send
+ *   with every call, so ML-DSA-65 DTOs carry signerAddress. The chain verifies them
+ *   against the key stored for the user. signerPublicKey with an ML-DSA-65 key is
+ *   rejected.
+ * - The address of an ML-DSA-65 key is keccak256 of the raw key, last 20 bytes, like
+ *   for secp256k1. It is only a profile index: a different key with the same address
+ *   is rejected, because every login compares the key with the stored one.
  */
 
 class TestContract extends GalaContract {
@@ -65,48 +76,63 @@ interface KeyPair {
   publicKey: string;
 }
 
-/** Signs as secp256k1 (key recovered from the signature) or as ML-DSA-65 (with signerAddress). */
-type Signing = { key: KeyPair; signerAddress?: string };
-
-function sign<T extends ChainCallDTO>(dto: T, signing: Signing): T {
-  const withSigner = signing.signerAddress ? dto.withSigner(signing.signerAddress as UserRef) : dto;
-  return withSigner.signed(signing.key.privateKey);
+/**
+ * Signs a DTO. A secp256k1 key needs no signerAddress, since the chain recovers the
+ * key from the signature. An ML-DSA-65 key needs signerAddress.
+ */
+function signedBy<T extends ChainCallDTO>(dto: T, key: KeyPair, signerAddress?: string): T {
+  const withSigner = signerAddress ? dto.withSigner(signerAddress as UserRef) : dto;
+  return withSigner.signed(key.privateKey);
 }
 
-async function whoAmI(chaincode: TestChaincode, signing: Signing) {
-  const dto = (await createValidSubmitDTO(SubmitCallDTO, {})).withOperation(
-    "asset-channel_basic-asset_TestContract:WhoAmI"
+async function whoAmIDto(key: KeyPair, signerAddress?: string): Promise<SubmitCallDTO> {
+  const dto = await createValidSubmitDTO(SubmitCallDTO, {});
+  return signedBy(dto.withOperation("asset-channel_basic-asset_TestContract:WhoAmI"), key, signerAddress);
+}
+
+function getMyProfileDto(key: KeyPair, signerAddress?: string): GetMyProfileDto {
+  const dto = new GetMyProfileDto();
+  return signedBy(
+    dto.withOperation("asset-channel_basic-asset_PublicKeyContract:GetMyProfile"),
+    key,
+    signerAddress
   );
-  return chaincode.invoke("TestContract:WhoAmI", sign(dto, signing));
-}
-
-async function getMyProfile(chaincode: TestChaincode, signing: Signing) {
-  const dto = new GetMyProfileDto().withOperation("asset-channel_basic-asset_PublicKeyContract:GetMyProfile");
-  return chaincode.invoke("PublicKeyContract:GetMyProfile", sign(dto, signing));
 }
 
 /**
  * UpdatePublicKey signed by the current key, with the new-key proof signed by `proofKey`.
  * signerAddress is set before the proof, because the proof covers it too.
  */
-async function rotate(
-  chaincode: TestChaincode,
-  p: { userAlias: UserAlias; current: Signing; newPublicKey: string; proofKey: KeyPair }
-) {
-  let dto = (
-    await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: p.newPublicKey, userAlias: p.userAlias })
-  ).withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey");
-  if (p.current.signerAddress) {
-    dto = dto.withSigner(p.current.signerAddress as UserRef);
-  }
-  const signed = dto.withPublicKeySignedBy(p.proofKey.privateKey).signed(p.current.key.privateKey);
-  return chaincode.invoke("PublicKeyContract:UpdatePublicKey", signed);
+async function updatePublicKeyDto(p: {
+  userAlias: UserAlias;
+  newPublicKey: string;
+  proofKey: KeyPair;
+  currentKey: KeyPair;
+  currentSignerAddress?: string;
+}): Promise<UpdatePublicKeyDto> {
+  const dto = await createValidSubmitDTO(UpdatePublicKeyDto, {
+    publicKey: p.newPublicKey,
+    userAlias: p.userAlias
+  });
+  const withOperation = dto.withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey");
+  const withSigner = p.currentSignerAddress
+    ? withOperation.withSigner(p.currentSignerAddress as UserRef)
+    : withOperation;
+  return withSigner.withPublicKeySignedBy(p.proofKey.privateKey).signed(p.currentKey.privateKey);
+}
+
+async function registerUserDto(userAlias: UserAlias, key: KeyPair): Promise<RegisterUserDto> {
+  const dto = await createValidSubmitDTO(RegisterUserDto, { user: userAlias, publicKey: key.publicKey });
+  return dto
+    .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+    .withPublicKeySignedBy(key.privateKey)
+    .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
 }
 
 /** Writes a user profile at an address directly into state, bypassing the contract. */
-async function putProfileAt(state: Record<string, string>, address: string, alias: UserAlias) {
+async function putUserProfile(state: Record<string, string>, address: string, userAlias: UserAlias) {
   const profile = await createValidChainObject(UserProfile, {
-    alias,
+    alias: userAlias,
     ethAddress: address,
     roles: Array.from(UserProfile.DEFAULT_ROLES),
     signatureQuorum: 1
@@ -118,137 +144,224 @@ describe("eth| user migrates to ML-DSA-65", () => {
   const state: Record<string, string> = {};
   const chaincode = new TestChaincode([PublicKeyContract, TestContract], state);
 
-  const secpKey = signatures.genKeyPair(); // K1
-  const oldAddress = signatures.getEthAddress(secpKey.publicKey); // A1
-  const alias = `eth|${oldAddress}` as UserAlias;
+  // eth| users don't need registration: the alias comes from the secp256k1 key
+  const secpKey = signatures.genKeyPair();
+  const secpAddress = signatures.getEthAddress(secpKey.publicKey);
+  const userAlias = asValidUserAlias(`eth|${secpAddress}`);
 
-  const mlDsaKey = signatures.mlDsa65.genKeyPair(); // M
-  const newAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey); // A2
+  const mlDsaKey = signatures.mlDsa65.genKeyPair();
+  const mlDsaAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
 
-  test("Given: eth| user with a secp256k1 key, not registered (eth| users don't need to be)", async () => {
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionSuccess(alias));
+  it("should authenticate the user with the secp256k1 key before rotation", async () => {
+    // Given
+    const dto = await whoAmIDto(secpKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(userAlias));
   });
 
-  test("When: rotation proof is signed by a different ML-DSA-65 key, then it is rejected", async () => {
-    const response = await rotate(chaincode, {
-      userAlias: alias,
-      current: { key: secpKey },
+  it("should reject rotation when the new-key proof is signed by a different ML-DSA-65 key", async () => {
+    // Given
+    const otherMlDsaKey = signatures.mlDsa65.genKeyPair();
+    const dto = await updatePublicKeyDto({
+      userAlias,
       newPublicKey: mlDsaKey.publicKey,
-      proofKey: signatures.mlDsa65.genKeyPair()
+      proofKey: otherMlDsaKey,
+      currentKey: secpKey
     });
 
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
     expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionSuccess(alias));
+    expect(response).toEqual(transactionErrorMessageContains("Invalid public key signature"));
+
+    // No key is stored: the user is still an unregistered eth| user
+    expect(await getPublicKey(chaincode, userAlias)).toEqual(transactionErrorKey("PK_NOT_FOUND"));
   });
 
-  test("When: user rotates to the ML-DSA-65 key, signing with the secp256k1 key", async () => {
-    const response = await rotate(chaincode, {
-      userAlias: alias,
-      current: { key: secpKey },
+  it("should rotate to the ML-DSA-65 key, signed with the secp256k1 key", async () => {
+    // Given
+    const dto = await updatePublicKeyDto({
+      userAlias,
       newPublicKey: mlDsaKey.publicKey,
-      proofKey: mlDsaKey
+      proofKey: mlDsaKey,
+      currentKey: secpKey
     });
 
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
     expect(response).toEqual(transactionSuccess());
+
+    // ML-DSA-65 key is stored under the alias
+    expect(await getPublicKey(chaincode, userAlias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(mlDsaKey.publicKey) })
+    );
+
+    // Profile is moved to the address of the ML-DSA-65 key, and keeps the alias
+    expect(await getUserProfile(chaincode, mlDsaAddress)).toEqual(
+      transactionSuccess(expect.objectContaining({ alias: userAlias, ethAddress: mlDsaAddress }))
+    );
+
+    // Profile at the secp256k1 address is invalidated
+    expect(await getUserProfile(chaincode, secpAddress)).toEqual(
+      transactionSuccess(expect.objectContaining({ alias: invalidatedUserAlias }))
+    );
   });
 
-  test("Then: profile keeps the alias, and moves to the address of the ML-DSA-65 key", async () => {
-    const response = await getMyProfile(chaincode, { key: mlDsaKey, signerAddress: newAddress });
+  it("should return the profile for an ML-DSA-65 signature with the new address", async () => {
+    // Given
+    const dto = getMyProfileDto(mlDsaKey, mlDsaAddress);
 
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:GetMyProfile", dto);
+
+    // Then
     expect(response).toEqual(
       transactionSuccess(
         expect.objectContaining({
-          alias,
-          ethAddress: newAddress,
+          alias: userAlias,
+          ethAddress: mlDsaAddress,
           roles: Array.from(UserProfile.DEFAULT_ROLES).sort()
         })
       )
     );
   });
 
-  test("Then: ML-DSA-65 signatures work with the new address as signerAddress, bare or eth|", async () => {
-    expect(await whoAmI(chaincode, { key: mlDsaKey, signerAddress: newAddress })).toEqual(
-      transactionSuccess(alias)
-    );
-    expect(await whoAmI(chaincode, { key: mlDsaKey, signerAddress: `eth|${newAddress}` })).toEqual(
-      transactionSuccess(alias)
-    );
+  it("should accept the new address as signerAddress, bare or with the eth| prefix", async () => {
+    // Given
+    const bareAddressDto = await whoAmIDto(mlDsaKey, mlDsaAddress);
+    const prefixedAddressDto = await whoAmIDto(mlDsaKey, `eth|${mlDsaAddress}`);
+
+    // When
+    const bareAddressResponse = await chaincode.invoke("TestContract:WhoAmI", bareAddressDto);
+    const prefixedAddressResponse = await chaincode.invoke("TestContract:WhoAmI", prefixedAddressDto);
+
+    // Then
+    expect(bareAddressResponse).toEqual(transactionSuccess(userAlias));
+    expect(prefixedAddressResponse).toEqual(transactionSuccess(userAlias));
   });
 
-  test("Then: the old address is not a valid signerAddress any more (its profile is retired)", async () => {
-    const response = await whoAmI(chaincode, { key: mlDsaKey, signerAddress: alias });
+  it("should reject the old eth| alias as signerAddress, because its profile is invalidated", async () => {
+    // Given
+    const dto = await whoAmIDto(mlDsaKey, userAlias);
 
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
     expect(response).toEqual(transactionErrorKey("PK_MISSING"));
   });
 
-  test("Then: the old secp256k1 key is retired", async () => {
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  it("should reject the old secp256k1 key", async () => {
+    // Given
+    const dto = await whoAmIDto(secpKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
   });
 
-  test("Then: an ML-DSA-65 key in signerPublicKey is rejected, registered or not", async () => {
-    for (const key of [mlDsaKey, signatures.mlDsa65.genKeyPair()]) {
+  it("should reject an ML-DSA-65 key in signerPublicKey, registered or not", async () => {
+    // Given
+    const unregisteredMlDsaKey = signatures.mlDsa65.genKeyPair();
+
+    // sign() refuses ML-DSA-65 without signerAddress, so build the DTOs by hand
+    async function withSignerPublicKey(key: KeyPair): Promise<SubmitCallDTO> {
       const dto = (await createValidSubmitDTO(SubmitCallDTO, {})).withOperation(
         "asset-channel_basic-asset_TestContract:WhoAmI"
       );
       dto.domainName = DEV_SIGNING_DOMAIN;
       dto.signerPublicKey = key.publicKey;
       dto.signature = signatures.mlDsa65.getSignature(dto, key.privateKey);
-
-      const response = await chaincode.invoke("TestContract:WhoAmI", dto);
-
-      expect(response).toEqual(transactionErrorKey("ML_DSA_SIGNER_PUBLIC_KEY_NOT_ALLOWED"));
+      return dto;
     }
+
+    const registeredKeyDto = await withSignerPublicKey(mlDsaKey);
+    const unregisteredKeyDto = await withSignerPublicKey(unregisteredMlDsaKey);
+
+    // When
+    const registeredKeyResponse = await chaincode.invoke("TestContract:WhoAmI", registeredKeyDto);
+    const unregisteredKeyResponse = await chaincode.invoke("TestContract:WhoAmI", unregisteredKeyDto);
+
+    // Then
+    expect(registeredKeyResponse).toEqual(transactionErrorKey("ML_DSA_SIGNER_PUBLIC_KEY_NOT_ALLOWED"));
+    expect(unregisteredKeyResponse).toEqual(transactionErrorKey("ML_DSA_SIGNER_PUBLIC_KEY_NOT_ALLOWED"));
   });
 
-  test("Then: a tampered payload, or a signature by another ML-DSA-65 key, is rejected", async () => {
-    const dto = (await createValidSubmitDTO(SubmitCallDTO, {}))
-      .withOperation("asset-channel_basic-asset_TestContract:WhoAmI")
-      .withSigner(newAddress as UserRef)
-      .signed(mlDsaKey.privateKey);
-    dto.dtoExpiresAt = Date.now() + 60_000; // changed after signing
+  it("should reject a tampered payload, and a signature by a different ML-DSA-65 key", async () => {
+    // Given
+    const tamperedDto = await whoAmIDto(mlDsaKey, mlDsaAddress);
+    tamperedDto.dtoExpiresAt = Date.now() + 60_000; // signed field, changed after signing
 
-    const otherKey = (await createValidSubmitDTO(SubmitCallDTO, {}))
-      .withOperation("asset-channel_basic-asset_TestContract:WhoAmI")
-      .withSigner(newAddress as UserRef)
-      .signed(signatures.mlDsa65.genKeyPair().privateKey);
+    const otherMlDsaKey = signatures.mlDsa65.genKeyPair();
+    const otherKeyDto = await whoAmIDto(otherMlDsaKey, mlDsaAddress);
 
-    expect(await chaincode.invoke("TestContract:WhoAmI", dto)).toEqual(
-      transactionErrorKey("PK_INVALID_SIGNATURE")
-    );
-    expect(await chaincode.invoke("TestContract:WhoAmI", otherKey)).toEqual(
-      transactionErrorKey("PK_INVALID_SIGNATURE")
-    );
+    // When
+    const tamperedResponse = await chaincode.invoke("TestContract:WhoAmI", tamperedDto);
+    const otherKeyResponse = await chaincode.invoke("TestContract:WhoAmI", otherKeyDto);
+
+    // Then
+    expect(tamperedResponse).toEqual(transactionErrorKey("PK_INVALID_SIGNATURE"));
+    expect(otherKeyResponse).toEqual(transactionErrorKey("PK_INVALID_SIGNATURE"));
   });
 
-  test("Then: a secp256k1 key whose address collides with the user's address is rejected", async () => {
-    // Finding a real collision is infeasible, so simulate one: put the user's profile at
+  it("should reject a secp256k1 key whose address collides with the user's address", async () => {
+    // Given
+    // A real collision is infeasible to find, so simulate one: put the user's profile at
     // the address of a fresh secp256k1 key, as if that key had the same address.
     const collidingKey = signatures.genKeyPair();
     const collidingAddress = signatures.getEthAddress(collidingKey.publicKey);
-    await putProfileAt(state, collidingAddress, alias);
+    await putUserProfile(state, collidingAddress, userAlias);
 
-    const response = await whoAmI(chaincode, { key: collidingKey });
+    const dto = await whoAmIDto(collidingKey);
 
-    // without the stored-key comparison in authenticate this would return the alias
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    // Without the stored-key comparison in authenticate, this would return the user's alias
     expect(response).toEqual(transactionErrorKey("STORED_PUBLIC_KEY_MISMATCH"));
   });
 
-  test("When: user rotates from one ML-DSA-65 key to another", async () => {
-    const nextKey = signatures.mlDsa65.genKeyPair(); // M2
-    const nextAddress = signatures.mlDsa65.getAddress(nextKey.publicKey);
+  it("should rotate from one ML-DSA-65 key to another", async () => {
+    // Given
+    const nextMlDsaKey = signatures.mlDsa65.genKeyPair();
+    const nextMlDsaAddress = signatures.mlDsa65.getAddress(nextMlDsaKey.publicKey);
 
-    const response = await rotate(chaincode, {
-      userAlias: alias,
-      current: { key: mlDsaKey, signerAddress: newAddress },
-      newPublicKey: nextKey.publicKey,
-      proofKey: nextKey
+    const dto = await updatePublicKeyDto({
+      userAlias,
+      newPublicKey: nextMlDsaKey.publicKey,
+      proofKey: nextMlDsaKey,
+      currentKey: mlDsaKey,
+      currentSignerAddress: mlDsaAddress
     });
 
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
     expect(response).toEqual(transactionSuccess());
-    expect(await whoAmI(chaincode, { key: nextKey, signerAddress: nextAddress })).toEqual(
-      transactionSuccess(alias)
+
+    expect(await getPublicKey(chaincode, userAlias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(nextMlDsaKey.publicKey) })
     );
-    expect(await whoAmI(chaincode, { key: mlDsaKey, signerAddress: newAddress })).toEqual(
+
+    // New key works with its own address
+    const nextKeyDto = await whoAmIDto(nextMlDsaKey, nextMlDsaAddress);
+    expect(await chaincode.invoke("TestContract:WhoAmI", nextKeyDto)).toEqual(transactionSuccess(userAlias));
+
+    // Previous ML-DSA-65 key and its address no longer work
+    const previousKeyDto = await whoAmIDto(mlDsaKey, mlDsaAddress);
+    expect(await chaincode.invoke("TestContract:WhoAmI", previousKeyDto)).toEqual(
       transactionErrorKey("PK_MISSING")
     );
   });
@@ -257,50 +370,82 @@ describe("eth| user migrates to ML-DSA-65", () => {
 describe("client| user migrates to ML-DSA-65", () => {
   const chaincode = new TestChaincode([PublicKeyContract, TestContract]);
 
-  const alias = `client|user-${randomUUID()}` as UserAlias;
+  const userAlias = asValidUserAlias(`client|user-${randomUUID()}`);
   const secpKey = signatures.genKeyPair();
+
   const mlDsaKey = signatures.mlDsa65.genKeyPair();
-  const newAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
+  const mlDsaAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
 
-  async function register(publicKey: string, proofKey: KeyPair) {
-    const dto = (await createValidSubmitDTO(RegisterUserDto, { user: alias, publicKey }))
-      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
-      .withPublicKeySignedBy(proofKey.privateKey)
-      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
-    return chaincode.invoke("PublicKeyContract:RegisterUser", dto);
-  }
+  it("should reject registration with an ML-DSA-65 key", async () => {
+    // Given
+    const dto = await registerUserDto(userAlias, mlDsaKey);
 
-  test("Given: registration with an ML-DSA-65 key is not supported", async () => {
-    expect(await register(mlDsaKey.publicKey, mlDsaKey)).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+    expect(response).toEqual(
+      transactionErrorMessageContains("Registration with an ML-DSA-65 key is not supported")
+    );
   });
 
-  test("Given: client| user registered with a secp256k1 key", async () => {
-    expect(await register(secpKey.publicKey, secpKey)).toEqual(transactionSuccess(alias));
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionSuccess(alias));
+  it("should register the user with a secp256k1 key", async () => {
+    // Given
+    const dto = await registerUserDto(userAlias, secpKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(userAlias));
+    expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(secpKey))).toEqual(
+      transactionSuccess(userAlias)
+    );
   });
 
-  test("When: user rotates to the ML-DSA-65 key", async () => {
-    const response = await rotate(chaincode, {
-      userAlias: alias,
-      current: { key: secpKey },
+  it("should rotate to the ML-DSA-65 key", async () => {
+    // Given
+    const dto = await updatePublicKeyDto({
+      userAlias,
       newPublicKey: mlDsaKey.publicKey,
-      proofKey: mlDsaKey
+      proofKey: mlDsaKey,
+      currentKey: secpKey
     });
 
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
     expect(response).toEqual(transactionSuccess());
-  });
-
-  test("Then: ML-DSA-65 signatures work with the alias or the new address as signerAddress", async () => {
-    expect(await whoAmI(chaincode, { key: mlDsaKey, signerAddress: alias })).toEqual(
-      transactionSuccess(alias)
-    );
-    expect(await whoAmI(chaincode, { key: mlDsaKey, signerAddress: newAddress })).toEqual(
-      transactionSuccess(alias)
+    expect(await getPublicKey(chaincode, userAlias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(mlDsaKey.publicKey) })
     );
   });
 
-  test("Then: the old secp256k1 key is retired", async () => {
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  it("should accept the alias or the new address as signerAddress", async () => {
+    // Given
+    const aliasDto = await whoAmIDto(mlDsaKey, userAlias);
+    const addressDto = await whoAmIDto(mlDsaKey, mlDsaAddress);
+
+    // When
+    const aliasResponse = await chaincode.invoke("TestContract:WhoAmI", aliasDto);
+    const addressResponse = await chaincode.invoke("TestContract:WhoAmI", addressDto);
+
+    // Then
+    expect(aliasResponse).toEqual(transactionSuccess(userAlias));
+    expect(addressResponse).toEqual(transactionSuccess(userAlias));
+  });
+
+  it("should reject the old secp256k1 key", async () => {
+    // Given
+    const dto = await whoAmIDto(secpKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
   });
 });
 
@@ -308,25 +453,36 @@ describe("secp256k1 user (no ML-DSA-65): the stored-key comparison protects it t
   const state: Record<string, string> = {};
   const chaincode = new TestChaincode([PublicKeyContract, TestContract], state);
 
-  const alias = `client|user-${randomUUID()}` as UserAlias;
+  const userAlias = asValidUserAlias(`client|user-${randomUUID()}`);
   const secpKey = signatures.genKeyPair();
 
-  test("Given: client| user registered with a secp256k1 key", async () => {
-    const dto = (await createValidSubmitDTO(RegisterUserDto, { user: alias, publicKey: secpKey.publicKey }))
-      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
-      .withPublicKeySignedBy(secpKey.privateKey)
-      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+  it("should register the user with a secp256k1 key", async () => {
+    // Given
+    const dto = await registerUserDto(userAlias, secpKey);
 
-    expect(await chaincode.invoke("PublicKeyContract:RegisterUser", dto)).toEqual(transactionSuccess(alias));
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(userAlias));
   });
 
-  test("Then: a different secp256k1 key at a (simulated) colliding address is rejected", async () => {
+  it("should reject a different secp256k1 key whose address collides with the user's address", async () => {
+    // Given
+    // Simulated collision, as in the eth| story above
     const collidingKey = signatures.genKeyPair();
-    await putProfileAt(state, signatures.getEthAddress(collidingKey.publicKey), alias);
+    const collidingAddress = signatures.getEthAddress(collidingKey.publicKey);
+    await putUserProfile(state, collidingAddress, userAlias);
 
-    expect(await whoAmI(chaincode, { key: collidingKey })).toEqual(
-      transactionErrorKey("STORED_PUBLIC_KEY_MISMATCH")
-    );
-    expect(await whoAmI(chaincode, { key: secpKey })).toEqual(transactionSuccess(alias));
+    const collidingKeyDto = await whoAmIDto(collidingKey);
+    const userKeyDto = await whoAmIDto(secpKey);
+
+    // When
+    const collidingKeyResponse = await chaincode.invoke("TestContract:WhoAmI", collidingKeyDto);
+    const userKeyResponse = await chaincode.invoke("TestContract:WhoAmI", userKeyDto);
+
+    // Then
+    expect(collidingKeyResponse).toEqual(transactionErrorKey("STORED_PUBLIC_KEY_MISMATCH"));
+    expect(userKeyResponse).toEqual(transactionSuccess(userAlias));
   });
 });
