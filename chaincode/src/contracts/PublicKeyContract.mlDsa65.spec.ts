@@ -66,6 +66,7 @@ class TestContract extends GalaContract {
   }
 
   @Submit({ in: SubmitCallDTO, out: "string" })
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   public async WhoAmI(ctx: GalaChainContext, dto: SubmitCallDTO): Promise<string> {
     return ctx.callingUser;
   }
