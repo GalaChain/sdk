@@ -26,5 +26,8 @@ export class PublicKey extends ChainObject {
 export const PK_INDEX_KEY = "GCPK";
 
 export function normalizePublicKey(input: string): string {
+  if (signatures.mlDsa65.isPublicKey(input)) {
+    return signatures.mlDsa65.normalizePublicKey(input);
+  }
   return signatures.normalizePublicKey(input).toString("base64");
 }

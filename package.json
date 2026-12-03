@@ -27,6 +27,7 @@
   },
   "private": true,
   "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "^7.24.7",
     "@nx/eslint": "21.4.0",
     "@nx/eslint-plugin": "21.4.0",
     "@nx/jest": "21.4.0",
@@ -41,6 +42,7 @@
     "@types/node": "^24.0.0",
     "@typescript-eslint/eslint-plugin": "6.13.2",
     "@typescript-eslint/parser": "6.13.2",
+    "babel-jest": "^29.7.0",
     "eslint": "8.55.0",
     "eslint-config-prettier": "^10.0.0",
     "eslint-plugin-prettier": "5.0.1",

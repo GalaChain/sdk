@@ -116,6 +116,24 @@ class MissingSignerError extends ValidationFailedError {
   }
 }
 
+class MlDsaSignerPublicKeyNotAllowedError extends ValidationFailedError {
+  constructor() {
+    super(
+      "ML-DSA-65 public keys are not accepted in signerPublicKey. " +
+        "Rotate to the key with UpdatePublicKey, then sign with signerAddress."
+    );
+  }
+}
+
+class StoredPublicKeyMismatchError extends UnauthorizedError {
+  constructor(address: string, alias: UserAlias) {
+    super(`Public key at address ${address} does not match the key registered for user ${alias}.`, {
+      address,
+      alias
+    });
+  }
+}
+
 class UserNotRegisteredError extends ValidationFailedError {
   constructor(userId: string) {
     super(`User ${userId} is not registered.`, { userId });
@@ -240,6 +258,10 @@ export async function authenticateSingleSignature(
 
     return singleSignAuthResult(resp.profile);
   } else if (dto.signerPublicKey !== undefined) {
+    if (signatures.mlDsa65.isPublicKey(dto.signerPublicKey)) {
+      throw new MlDsaSignerPublicKeyNotAllowedError();
+    }
+
     if (!dto.isSignatureValid(dto.signerPublicKey)) {
       const address = PublicKeyService.getUserAddress(dto.signerPublicKey);
       throw new PkInvalidSignatureError(address);
@@ -304,15 +326,41 @@ async function authenticateMultipleSignatures(
   return multisigAuthResult(multisigProfile, signedBy);
 }
 
+/**
+ * Finds the profile of the user who owns the public key. Profiles are indexed by the
+ * address of the key, and an address is only 20 bytes, so a different key with the same
+ * address must not authenticate as the user: when a key is stored for the user, it has
+ * to be this key.
+ */
 async function getUserProfile(ctx: GalaChainContext, publicKey: string): Promise<UserProfileStrict> {
   const address = PublicKeyService.getUserAddress(publicKey);
   const profile = await PublicKeyService.getUserProfile(ctx, address);
 
   if (profile !== undefined) {
+    await ensureStoredPublicKeyMatches(ctx, profile, address, publicKey);
     return profile;
   }
 
   return PublicKeyService.getDefaultUserProfile(address);
+}
+
+async function ensureStoredPublicKeyMatches(
+  ctx: GalaChainContext,
+  profile: UserProfileStrict,
+  address: string,
+  publicKey: string
+): Promise<void> {
+  // No stored key: an unregistered eth| user with a role-only profile, or a retired
+  // key (invalidated profile, rejected later by ensureKeyIsNotRetired).
+  const stored = await PublicKeyService.getPublicKey(ctx, profile.alias);
+  if (stored?.publicKey === undefined) {
+    return;
+  }
+
+  const normalize = PublicKeyService.normalizePublicKey;
+  if (normalize(stored.publicKey) !== normalize(publicKey)) {
+    throw new StoredPublicKeyMismatchError(address, profile.alias);
+  }
 }
 
 async function getUserProfileAndPublicKey(

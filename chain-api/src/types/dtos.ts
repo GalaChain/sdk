@@ -400,6 +400,18 @@ export class ChainCallDTO {
 
     stampSigningDomain(this);
 
+    // ML-DSA-65 keys cannot be recovered from a signature, and are too large to send
+    // in every DTO, so the chain looks the key up by signerAddress.
+    if (signatures.mlDsa65.isSecretKey(privateKey)) {
+      if (useMultisig || useDer || this.signerAddress === undefined) {
+        throw new ValidationFailedError(
+          "ML-DSA-65 keys sign single-signature DTOs only, without DER, and require signerAddress"
+        );
+      }
+      this.signature = signatures.mlDsa65.getSignature(this, privateKey);
+      return;
+    }
+
     if (useMultisig && !this.signerAddress) {
       throw new ValidationFailedError("signerAddress is required for multisignature DTOs");
     }
@@ -478,7 +490,7 @@ export class ChainCallDTO {
       throw new NotImplementedError("isSignatureValid is not supported for multisig DTOs");
     }
 
-    return signatures.isValid(this.signature, this, publicKey);
+    return signatures.isValidSignature(this.signature, this, publicKey);
   }
 }
 
@@ -876,9 +888,9 @@ export class RegisterUserDto extends SubmitCallDTO {
 export class UpdatePublicKeyDto extends SubmitCallDTO {
   @JSONSchema({
     description:
-      "New public key for the user. " +
-      "For users with ETH signing scheme it is public secp256k1 key (compact or non-compact, hex or base64). " +
-      "For users with TON signing scheme it is public Ed25519 key (base64)."
+      "New public key for the user: a secp256k1 key (compact or non-compact, hex or base64), " +
+      "or an ML-DSA-65 key (1952 bytes, hex or base64). " +
+      "A user with an ML-DSA-65 key signs DTOs with signerAddress, not signerPublicKey."
   })
   @IsNotEmpty()
   publicKey: string;

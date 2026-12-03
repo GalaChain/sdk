@@ -127,6 +127,9 @@ export class PublicKeyService {
   }
 
   public static getUserAddress(publicKey: string): string {
+    if (signatures.mlDsa65.isPublicKey(publicKey)) {
+      return signatures.mlDsa65.getAddress(publicKey);
+    }
     return signatures.getEthAddress(signatures.getNonCompactHexPublicKey(publicKey));
   }
 
@@ -376,6 +379,13 @@ export class PublicKeyService {
   ): Promise<string> {
     if (publicKey && signers) {
       throw new ValidationFailedError("Cannot use both publicKey and signers");
+    }
+
+    if (publicKey && signatures.mlDsa65.isPublicKey(publicKey)) {
+      throw new ValidationFailedError(
+        "Registration with an ML-DSA-65 key is not supported. Register with a secp256k1 key, " +
+          "then rotate to the ML-DSA-65 key with UpdatePublicKey."
+      );
     }
 
     const isMultisig = signers && !publicKey;

@@ -4,6 +4,7 @@
   "description": "Common types, DTOs (Data Transfer Objects), APIs, signatures, and utils for GalaChain.",
   "license": "Apache-2.0",
   "dependencies": {
+    "@noble/post-quantum": "^0.7.1",
     "bignumber.js": "^9.0.2",
     "bn.js": "5.2.1",
     "bs58": "^6.0.0",
