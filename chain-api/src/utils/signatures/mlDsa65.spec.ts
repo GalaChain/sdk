@@ -124,11 +124,28 @@ describe("signing DTOs", () => {
     expect(dto.isSignatureValid(publicKey)).toBe(false);
   });
 
-  it("requires signerAddress, and refuses DER and multisig", () => {
+  it("requires signerAddress, and refuses DER", () => {
     const noSigner = unsignedDto(address);
     delete noSigner.signerAddress;
 
     expect(() => noSigner.signed(privateKey)).toThrow("require signerAddress");
-    expect(() => unsignedDto(address).signed(privateKey, true)).toThrow("without DER");
+    expect(() => unsignedDto(address).signed(privateKey, true)).toThrow("cannot sign with DER");
+  });
+
+  it("adds multisig votes, one per key", () => {
+    // Given
+    const other = mlDsa65.genKeyPair();
+    const dto = unsignedDto("client|multisig");
+    dto.dtoOperation = "test-operation";
+    dto.dtoExpiresAt = Date.now() + 60_000;
+
+    // When
+    const signed = dto.signed(privateKey).signed(other.privateKey);
+
+    // Then
+    expect(signed.signature).toBeUndefined();
+    expect(signed.multisig).toHaveLength(2);
+    expect(mlDsa65.isValid(signed.multisig![0], signed, publicKey)).toBe(true);
+    expect(mlDsa65.isValid(signed.multisig![1], signed, other.publicKey)).toBe(true);
   });
 });

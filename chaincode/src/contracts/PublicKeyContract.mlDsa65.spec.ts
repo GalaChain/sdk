@@ -487,3 +487,127 @@ describe("secp256k1 user (no ML-DSA-65): the stored-key comparison protects it t
     expect(userKeyResponse).toEqual(transactionSuccess(userAlias));
   });
 });
+
+describe("multisig member migrates to ML-DSA-65", () => {
+  const chaincode = new TestChaincode([PublicKeyContract, TestContract]);
+
+  const memberAlias = asValidUserAlias(`client|member-${randomUUID()}`);
+  const memberSecpKey = signatures.genKeyPair();
+  const memberMlDsaKey = signatures.mlDsa65.genKeyPair();
+
+  const otherMemberAlias = asValidUserAlias(`client|other-member-${randomUUID()}`);
+  const otherMemberKey = signatures.genKeyPair();
+
+  const multisigAlias = asValidUserAlias(`client|multisig-${randomUUID()}`);
+
+  /** WhoAmI as the 2-of-2 multisig, with one vote per key, in order. */
+  async function multisigWhoAmIDto(...votes: KeyPair[]): Promise<SubmitCallDTO> {
+    const dto = (await createValidSubmitDTO(SubmitCallDTO, {}))
+      .withOperation("asset-channel_basic-asset_TestContract:WhoAmI")
+      .withSigner(multisigAlias);
+    dto.dtoExpiresAt = Date.now() + 60_000;
+    return votes.reduce((signed, key) => signed.signed(key.privateKey), dto);
+  }
+
+  it("should register a 2-of-2 multisig of two secp256k1 users", async () => {
+    // Given
+    await chaincode.invoke(
+      "PublicKeyContract:RegisterUser",
+      await registerUserDto(memberAlias, memberSecpKey)
+    );
+    await chaincode.invoke(
+      "PublicKeyContract:RegisterUser",
+      await registerUserDto(otherMemberAlias, otherMemberKey)
+    );
+    const dto = (
+      await createValidSubmitDTO(RegisterUserDto, {
+        user: multisigAlias,
+        signers: [memberAlias, otherMemberAlias],
+        signatureQuorum: 2
+      })
+    )
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(multisigAlias));
+    expect(
+      await chaincode.invoke("TestContract:WhoAmI", await multisigWhoAmIDto(memberSecpKey, otherMemberKey))
+    ).toEqual(transactionSuccess(multisigAlias));
+  });
+
+  it("should rotate one member to the ML-DSA-65 key", async () => {
+    // Given
+    const dto = await updatePublicKeyDto({
+      userAlias: memberAlias,
+      newPublicKey: memberMlDsaKey.publicKey,
+      proofKey: memberMlDsaKey,
+      currentKey: memberSecpKey
+    });
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should accept the ML-DSA-65 vote together with the secp256k1 vote", async () => {
+    // Given
+    const dto = await multisigWhoAmIDto(memberMlDsaKey, otherMemberKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(multisigAlias));
+  });
+
+  it("should count a single ML-DSA-65 vote as one signature", async () => {
+    // Given
+    const dto = await multisigWhoAmIDto(memberMlDsaKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("got 1, required 2"));
+  });
+
+  it("should reject the retired secp256k1 vote", async () => {
+    // Given
+    const dto = await multisigWhoAmIDto(memberSecpKey, otherMemberKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+
+  it("should reject an ML-DSA-65 vote by a key outside the roster", async () => {
+    // Given
+    const outsiderKey = signatures.mlDsa65.genKeyPair();
+    const dto = await multisigWhoAmIDto(outsiderKey, otherMemberKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("Cannot recover public key"));
+  });
+
+  it("should reject the same ML-DSA-65 vote twice", async () => {
+    // Given
+    const dto = await multisigWhoAmIDto(memberMlDsaKey, memberMlDsaKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("Duplicate signer"));
+  });
+});

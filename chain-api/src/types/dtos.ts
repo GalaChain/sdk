@@ -402,14 +402,9 @@ export class ChainCallDTO {
 
     // ML-DSA-65 keys cannot be recovered from a signature, and are too large to send
     // in every DTO, so the chain looks the key up by signerAddress.
-    if (signatures.mlDsa65.isSecretKey(privateKey)) {
-      if (useMultisig || useDer || this.signerAddress === undefined) {
-        throw new ValidationFailedError(
-          "ML-DSA-65 keys sign single-signature DTOs only, without DER, and require signerAddress"
-        );
-      }
-      this.signature = signatures.mlDsa65.getSignature(this, privateKey);
-      return;
+    const useMlDsa = signatures.mlDsa65.isSecretKey(privateKey);
+    if (useMlDsa && (useDer || this.signerAddress === undefined)) {
+      throw new ValidationFailedError("ML-DSA-65 keys require signerAddress and cannot sign with DER");
     }
 
     if (useMultisig && !this.signerAddress) {
@@ -446,8 +441,9 @@ export class ChainCallDTO {
     }
 
     // non-DER signatures, and either single-sig or multisig
-    const keyBuffer = signatures.normalizePrivateKey(privateKey);
-    const signature = signatures.getSignature(this, keyBuffer);
+    const signature = useMlDsa
+      ? signatures.mlDsa65.getSignature(this, privateKey)
+      : signatures.getSignature(this, signatures.normalizePrivateKey(privateKey));
 
     if (useMultisig) {
       delete this.signature;

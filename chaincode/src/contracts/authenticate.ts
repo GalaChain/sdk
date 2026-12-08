@@ -250,6 +250,18 @@ export async function authenticateSingleSignature(
       throw new RedundantSignerPublicKeyError(dto.signerAddress, dto.signerPublicKey);
     }
 
+    // a vote of a multisig member with an ML-DSA-65 key; multisig profiles are keyed by alias
+    if (signatures.mlDsa65.isSignature(dto.signature) && isClientAlias(dto.signerAddress)) {
+      const p = await PublicKeyService.getUserProfile(ctx, dto.signerAddress);
+      if (p?.signers !== undefined) {
+        const signer = await findMlDsaSigner(ctx, p.signers, dto.signature, dto);
+        if (signer === undefined) {
+          throw new PkInvalidSignatureError(p.alias);
+        }
+        return multisigAuthResult(p, [signer]);
+      }
+    }
+
     const resp = await getUserProfileAndPublicKey(ctx, dto.signerAddress);
 
     if (!dto.isSignatureValid(resp.publicKey.publicKey)) {
@@ -304,26 +316,64 @@ async function authenticateMultipleSignatures(
   assertSigningDomainName(dto);
   for (const [index, signature] of dto.multisig.entries()) {
     const recoveredEth = tryRecoverEthPublicKey(signature, dto);
-    if (recoveredEth === undefined) {
-      throw new CannotRecoverPublicKeyError(index, signature);
-    }
-    const profile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
-    ensureKeyIsNotRetired(profile);
+    let signer: UserAlias;
 
-    if (!multisigProfile.signers.includes(profile.alias)) {
-      const msg = `Signer ${profile.alias} is not allowed to sign ${dto.signerAddress}.`;
-      throw new UnauthorizedError(msg, { signer: profile.alias, signerAddress: dto.signerAddress });
+    if (recoveredEth !== undefined) {
+      const profile = await getUserProfile(ctx, recoveredEth.publicKeyHex);
+      ensureKeyIsNotRetired(profile);
+      signer = profile.alias;
+    } else {
+      const mlDsaSigner = await findMlDsaSigner(ctx, multisigProfile.signers, signature, dto);
+      if (mlDsaSigner === undefined) {
+        throw new CannotRecoverPublicKeyError(index, signature);
+      }
+      signer = mlDsaSigner;
     }
 
-    if (signedBySet.has(profile.alias)) {
-      throw new DuplicateSignerError([...signedBy, profile.alias]);
+    if (!multisigProfile.signers.includes(signer)) {
+      const msg = `Signer ${signer} is not allowed to sign ${dto.signerAddress}.`;
+      throw new UnauthorizedError(msg, { signer, signerAddress: dto.signerAddress });
     }
 
-    signedBySet.add(profile.alias);
-    signedBy.push(profile.alias);
+    if (signedBySet.has(signer)) {
+      throw new DuplicateSignerError([...signedBy, signer]);
+    }
+
+    signedBySet.add(signer);
+    signedBy.push(signer);
   }
 
   return multisigAuthResult(multisigProfile, signedBy);
+}
+
+/**
+ * An ML-DSA-65 key cannot be recovered from a signature, so a multisig vote is matched
+ * against the stored keys of the roster members. Only current keys are stored, so a key
+ * retired by rotation matches no member. The roster has at most UserProfile.MAX_SIGNERS
+ * members.
+ */
+async function findMlDsaSigner(
+  ctx: GalaChainContext,
+  roster: UserAlias[],
+  signature: string,
+  dto: ChainCallDTO
+): Promise<UserAlias | undefined> {
+  if (!signatures.mlDsa65.isSignature(signature)) {
+    return undefined;
+  }
+
+  for (const member of roster) {
+    const stored = (await PublicKeyService.getPublicKey(ctx, member))?.publicKey;
+    if (
+      stored !== undefined &&
+      signatures.mlDsa65.isPublicKey(stored) &&
+      signatures.mlDsa65.isValid(signature, dto, stored)
+    ) {
+      return member;
+    }
+  }
+
+  return undefined;
 }
 
 /**
@@ -363,13 +413,18 @@ async function ensureStoredPublicKeyMatches(
   }
 }
 
+function isClientAlias(signerAddress: string): boolean {
+  return (
+    validateUserRef(signerAddress) === UserRefValidationResult.VALID_USER_ALIAS &&
+    !signerAddress.startsWith("eth|")
+  );
+}
+
 async function getUserProfileAndPublicKey(
   ctx: GalaChainContext,
   signerAddress: string
 ): Promise<{ profile: UserProfileStrict; publicKey: PublicKey }> {
   const result = validateUserRef(signerAddress);
-  const isClientAlias =
-    result === UserRefValidationResult.VALID_USER_ALIAS && !signerAddress.startsWith("eth|");
 
   // it is allowed to use a prefixed or noncanonical eth address spelling
   const addr =
@@ -381,7 +436,7 @@ async function getUserProfileAndPublicKey(
 
   let profile = await PublicKeyService.getUserProfile(ctx, addr);
 
-  if (profile === undefined && isClientAlias) {
+  if (profile === undefined && isClientAlias(signerAddress)) {
     // A client alias registered with its own public key (not a multisig roster)
     // is keyed on chain by its derived eth address, not by the alias itself.
     // Resolve it through the registered public key before giving up.
