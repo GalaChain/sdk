@@ -61,6 +61,12 @@ describe("key material", () => {
     expect(() => signatures.normalizePublicKey(publicKey)).toThrow(); // secp256k1 normalizer
   });
 
+  it("rejects input of a wrong length", () => {
+    expect(mlDsa65.isPublicKey(publicKey + "AAAA")).toBe(false);
+    expect(mlDsa65.isPublicKey(publicKey.slice(0, -4))).toBe(false);
+    expect(mlDsa65.isPublicKey("A".repeat(1_000_000))).toBe(false);
+  });
+
   it("accepts hex and base64 keys, and normalizes them to the same base64", () => {
     const hex = Buffer.from(publicKey, "base64").toString("hex");
 

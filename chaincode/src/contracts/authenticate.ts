@@ -59,9 +59,19 @@ class MultipleSignaturesNotAllowedError extends ValidationFailedError {
   }
 }
 
+// An ML-DSA-65 signature is about 4.4 KB in base64. Errors carry a short form of such
+// long signatures, so the complete value is not reflected back twice in every response.
+const MAX_SIGNATURE_LENGTH_IN_ERROR = 200;
+function signatureForError(signature: string): string {
+  return signature.length <= MAX_SIGNATURE_LENGTH_IN_ERROR
+    ? signature
+    : `${signature.slice(0, 16)}... (${signature.length} characters)`;
+}
+
 class CannotRecoverPublicKeyError extends ValidationFailedError {
   constructor(index: number, signature: string) {
-    super(`Cannot recover public key from signature: ${signature}.`, { index, signature });
+    const short = signatureForError(signature);
+    super(`Cannot recover public key from signature: ${short}.`, { index, signature: short });
   }
 }
 
@@ -112,7 +122,10 @@ class AddressMismatchError extends ValidationFailedError {
 
 class MissingSignerError extends ValidationFailedError {
   constructor(signature: string) {
-    super(`Missing signerPublicKey or signerAddress field in dto. Signature: ${signature}.`, { signature });
+    const short = signatureForError(signature);
+    super(`Missing signerPublicKey or signerAddress field in dto. Signature: ${short}.`, {
+      signature: short
+    });
   }
 }
 

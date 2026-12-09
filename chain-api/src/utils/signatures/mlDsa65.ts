@@ -49,6 +49,13 @@ function context(): Uint8Array {
 }
 
 function decode(input: string, expectedBytes: number): Uint8Array | undefined {
+  // Check the length first: the input may be caller-controlled and of any size
+  const hexLength = expectedBytes * 2;
+  const base64Length = Math.ceil(expectedBytes / 3) * 4;
+  if (input.length !== hexLength && input.length !== hexLength + 2 && input.length !== base64Length) {
+    return undefined;
+  }
+
   const noPrefix = input.startsWith("0x") ? input.slice(2) : input;
 
   if (noPrefix.length === expectedBytes * 2 && /^[0-9a-fA-F]+$/.test(noPrefix)) {
