@@ -18,6 +18,7 @@ import {
   GetMyProfileDto,
   RegisterUserDto,
   SubmitCallDTO,
+  TokenBalance,
   UpdatePublicKeyDto,
   UserAlias,
   UserProfile,
@@ -33,10 +34,12 @@ import {
   transactionErrorMessageContains,
   transactionSuccess
 } from "@gala-chain/test";
+import BigNumber from "bignumber.js";
 import { randomUUID } from "crypto";
 
 import { PublicKeyService } from "../services";
 import { invalidatedUserAlias } from "../services/resolveUserAlias";
+import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
 import { GalaContract } from "./GalaContract";
 import { Submit } from "./GalaTransaction";
@@ -485,6 +488,52 @@ describe("secp256k1 user (no ML-DSA-65): the stored-key comparison protects it t
     // Then
     expect(collidingKeyResponse).toEqual(transactionErrorKey("STORED_PUBLIC_KEY_MISMATCH"));
     expect(userKeyResponse).toEqual(transactionSuccess(userAlias));
+  });
+});
+
+describe("assets sent to the address of an ML-DSA-65 key", () => {
+  const userAlias = asValidUserAlias(`client|user-${randomUUID()}`);
+  const secpKey = signatures.genKeyPair();
+
+  const mlDsaKey = signatures.mlDsa65.genKeyPair();
+  const mlDsaAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
+
+  // Someone sent tokens to eth|<address of the ML-DSA-65 key> before the rotation
+  const classKey = currency.tokenClassKey();
+  const balance = new TokenBalance({
+    owner: asValidUserAlias(`eth|${mlDsaAddress}`),
+    collection: classKey.collection,
+    category: classKey.category,
+    type: classKey.type,
+    additionalKey: classKey.additionalKey
+  });
+  balance.addQuantity(new BigNumber(1));
+
+  const chaincode = new TestChaincode([PublicKeyContract, TestContract], {
+    [balance.getCompositeKey()]: balance.serialize()
+  });
+
+  it("should not block the rotation", async () => {
+    // Given
+    await chaincode.invoke("PublicKeyContract:RegisterUser", await registerUserDto(userAlias, secpKey));
+    const dto = await updatePublicKeyDto({
+      userAlias,
+      newPublicKey: mlDsaKey.publicKey,
+      proofKey: mlDsaKey,
+      currentKey: secpKey
+    });
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
+    // A secp256k1 key would get ORPHANED_STATE here, and its owner could move the assets
+    // first, as the eth| user of the address. An ML-DSA-65 key cannot act as that user,
+    // so the check would only let anyone block the rotation.
+    expect(response).toEqual(transactionSuccess());
+    expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(mlDsaKey, userAlias))).toEqual(
+      transactionSuccess(userAlias)
+    );
   });
 });
 

@@ -575,8 +575,13 @@ export class PublicKeyService {
     // would leave that state unreachable under the alias, so reject the
     // rotation until the owner moves or uses it first. Skipped when the alias
     // is that same eth| alias, where there is no such transition.
+    //
+    // Skipped also for an ML-DSA-65 key. Such a key cannot act as the eth| user of
+    // its address (it authenticates only against a stored key), so state held there
+    // is unreachable with or without the rotation. The check would protect nothing,
+    // and would let anyone block the rotation by sending assets to the address.
     const newSelfCustodyAlias = asValidUserAlias(`eth|${newAddress}`);
-    if (userAlias !== newSelfCustodyAlias) {
+    if (userAlias !== newSelfCustodyAlias && !signatures.mlDsa65.isPublicKey(newPublicKey)) {
       await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, newSelfCustodyAlias);
     }
 
