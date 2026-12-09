@@ -127,6 +127,9 @@ export class PublicKeyService {
   }
 
   public static getUserAddress(publicKey: string): string {
+    if (signatures.mlDsa65.isPublicKey(publicKey)) {
+      return signatures.mlDsa65.getAddress(publicKey);
+    }
     return signatures.getEthAddress(signatures.getNonCompactHexPublicKey(publicKey));
   }
 
@@ -378,6 +381,13 @@ export class PublicKeyService {
       throw new ValidationFailedError("Cannot use both publicKey and signers");
     }
 
+    if (publicKey && signatures.mlDsa65.isPublicKey(publicKey)) {
+      throw new ValidationFailedError(
+        "Registration with an ML-DSA-65 key is not supported. Register with a secp256k1 key, " +
+          "then rotate to the ML-DSA-65 key with UpdatePublicKey."
+      );
+    }
+
     const isMultisig = signers && !publicKey;
 
     if (!isMultisig && signatureQuorum !== 1) {
@@ -565,8 +575,13 @@ export class PublicKeyService {
     // would leave that state unreachable under the alias, so reject the
     // rotation until the owner moves or uses it first. Skipped when the alias
     // is that same eth| alias, where there is no such transition.
+    //
+    // Skipped also for an ML-DSA-65 key. Such a key cannot act as the eth| user of
+    // its address (it authenticates only against a stored key), so state held there
+    // is unreachable with or without the rotation. The check would protect nothing,
+    // and would let anyone block the rotation by sending assets to the address.
     const newSelfCustodyAlias = asValidUserAlias(`eth|${newAddress}`);
-    if (userAlias !== newSelfCustodyAlias) {
+    if (userAlias !== newSelfCustodyAlias && !signatures.mlDsa65.isPublicKey(newPublicKey)) {
       await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, newSelfCustodyAlias);
     }
 

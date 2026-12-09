@@ -19,9 +19,14 @@ export default {
   preset: '../jest.preset.js',
   testEnvironment: 'node',
   transform: {
-    '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }]
+    '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
+    // @noble/post-quantum is ESM-only, and Jest 29 cannot require ESM: convert it to CommonJS
+    '/node_modules/@noble/.+\\.js$': [
+      'babel-jest',
+      { babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'] }
+    ]
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
-  transformIgnorePatterns: ["/node_modules/", ".*/lib/.*"],
+  transformIgnorePatterns: ["/node_modules/(?!@noble/)", ".*/lib/.*"],
   coverageDirectory: '../coverage/chain-api'
 };
