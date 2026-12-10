@@ -77,6 +77,7 @@ function swapLegInstanceId(leg: TokenInstanceQuantity): string {
 })
 export class RequestTokenSwapDto extends SubmitCallDTO {
   static DEFAULT_EXPIRES = 0;
+  static MAX_LEGS_PER_SIDE = 100;
 
   @JSONSchema({
     description:
@@ -107,6 +108,7 @@ export class RequestTokenSwapDto extends SubmitCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
+  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public offered: Array<TokenInstanceQuantity>;
 
@@ -116,6 +118,7 @@ export class RequestTokenSwapDto extends SubmitCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
+  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public wanted: Array<TokenInstanceQuantity>;
 
@@ -150,6 +153,7 @@ export class ExpectedTokenSwap extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
+  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public offered: Array<TokenInstanceQuantity>;
 
@@ -160,6 +164,7 @@ export class ExpectedTokenSwap extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
+  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public wanted: Array<TokenInstanceQuantity>;
 }

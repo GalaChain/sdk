@@ -35,7 +35,6 @@ import { BigNumber } from "bignumber.js";
 import { instanceToPlain } from "class-transformer";
 
 import { fetchBalances } from "../balances";
-import { fetchKnownBurnCount } from "../burns/fetchBurns";
 import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
 import { readMintSupply } from "../mint/fetchMintSupply";
 import { resolveUserAlias } from "../services";
@@ -617,7 +616,6 @@ export async function grantAllowance(
     // using the legacy grantAllowance for mints and patching in an accurate supply counter can't work, supporting this method has the above tradeoff
     await ensureLatestMintAllowanceGrant(ctx, tokenClass);
     const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 1);
-    const knownBurnsCount = await fetchKnownBurnCount(ctx, tokenClass);
 
     // The reconstruction only counts grants recorded since the first request row, so add the
     // historical baseline seeded on the class at creation before checking cumulative capacity,
@@ -629,7 +627,7 @@ export async function grantAllowance(
     // admitted against a stale lower total that redemption would later reject.
     tokenClass.totalSupply = await readMintSupply(ctx, tokenClass);
 
-    ensureQuantityCanBeMinted(tokenClass, totalQuantity, totalKnownMintAllowanceSupply, knownBurnsCount);
+    ensureQuantityCanBeMinted(tokenClass, totalQuantity, totalKnownMintAllowanceSupply);
 
     const tokenAllowances = await putAllowancesOnChain(
       ctx,

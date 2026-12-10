@@ -719,9 +719,7 @@ describe("TypedDataEncoder type-token length guard", () => {
 
   it("rejects a field type exceeding the length limit", () => {
     const longFieldType = "x" + "[]".repeat(600);
-    expect(
-      () => new TypedDataEncoder({ Foo: [{ name: "a", type: longFieldType }] })
-    ).toThrow(/exceeds 1024/);
+    expect(() => new TypedDataEncoder({ Foo: [{ name: "a", type: longFieldType }] })).toThrow(/exceeds 1024/);
   });
 
   it("completes in bounded time for a crafted bracket-heavy type", () => {
