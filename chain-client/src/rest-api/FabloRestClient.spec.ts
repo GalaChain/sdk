@@ -194,6 +194,26 @@ describe("Fablo REST client", () => {
     }
   });
 
+  it("stops waiting for the token when the caller aborts, without dispatching", async () => {
+    // Given a token that is still being issued
+    const post = jest.spyOn(axios, "post");
+    let issueToken: (token: string) => void = () => undefined;
+    const token = new Promise<string>((resolve) => (issueToken = resolve));
+    const client = new FabloRestClient(builder, url, contract, credentials, token, "Org1");
+    const controller = new AbortController();
+
+    // When
+    const call = client.evaluateTransaction("Ping", undefined, undefined, { signal: controller.signal });
+    controller.abort(new Error("caller gave up"));
+
+    // Then
+    await expect(call).rejects.toThrow("caller gave up");
+    issueToken("token-a");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(post).not.toHaveBeenCalled();
+    await expect(client.isReady()).resolves.toBe(true);
+  });
+
   it("does not leave the derived readiness promise unobserved when its builder fails", async () => {
     // Given a builder that rejects during initialization
     const unhandled: unknown[] = [];

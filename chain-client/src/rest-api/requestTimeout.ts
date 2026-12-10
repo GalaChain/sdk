@@ -91,3 +91,25 @@ export function withRequestTimeout<T extends object>(
     }
   };
 }
+
+// Waits for a value shared with other callers, giving up when this request's deadline signal
+// fires. The shared promise itself is left running for its other waiters.
+export function awaitWithinDeadline<T>(value: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    value.then(
+      (result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}

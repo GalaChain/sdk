@@ -35,7 +35,7 @@ import {
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
-import { withRequestTimeout } from "./requestTimeout";
+import { RequestDeadline, awaitWithinDeadline, withRequestTimeout } from "./requestTimeout";
 
 async function getPath(
   restApiUrl: string,
@@ -97,9 +97,15 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true, this.scope);
-
-    return this.post(path, dtoOrResp, resp, options);
+    // The caller's deadline covers waiting for the builder as well as the request itself.
+    const deadline = withRequestTimeout(undefined, options);
+    try {
+      const restApiUrl = await awaitWithinDeadline(this.restApiUrl, deadline.config.signal);
+      const path = await getPath(restApiUrl, this.contractConfig, method, true, this.scope);
+      return await this.postWithin(path, dtoOrResp, resp, deadline.config);
+    } finally {
+      deadline.release();
+    }
   }
 
   async evaluateTransaction<T>(
@@ -108,9 +114,15 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false, this.scope);
-
-    return this.post(path, dtoOrResp, resp, options);
+    // The caller's deadline covers waiting for the builder as well as the request itself.
+    const deadline = withRequestTimeout(undefined, options);
+    try {
+      const restApiUrl = await awaitWithinDeadline(this.restApiUrl, deadline.config.signal);
+      const path = await getPath(restApiUrl, this.contractConfig, method, false, this.scope);
+      return await this.postWithin(path, dtoOrResp, resp, deadline.config);
+    } finally {
+      deadline.release();
+    }
   }
 
   public async post<T>(
@@ -119,18 +131,26 @@ export class RestApiClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
-    const serialized = JSON.parse(dto ? serialize(dto) : "{}");
-
     const { config, release } = withRequestTimeout(undefined, options);
-    let response;
     try {
-      response = await axios
-        .post<Record<string, unknown>>(path, serialized, config)
-        .catch((e) => catchAxiosError(e));
+      return await this.postWithin(path, dtoOrResp, resp, config);
     } finally {
       release();
     }
+  }
+
+  private async postWithin<T>(
+    path: string,
+    dtoOrResp: Serializable | ClassType<Inferred<T>> | undefined,
+    resp: ClassType<Inferred<T>> | undefined,
+    config: RequestDeadline<object>["config"]
+  ): Promise<GalaChainResponse<T>> {
+    const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
+    const serialized = JSON.parse(dto ? serialize(dto) : "{}");
+
+    const response = await axios
+      .post<Record<string, unknown>>(path, serialized, config)
+      .catch((e) => catchAxiosError(e));
 
     return GalaChainResponse.deserialize<T>(responseType, response.data ?? {});
   }

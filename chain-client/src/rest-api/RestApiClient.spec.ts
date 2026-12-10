@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import axios from "axios";
+
 import { ChainClientBuilder } from "../generic";
 import { RestApiClient } from "./RestApiClient";
 
@@ -19,6 +21,24 @@ const url = "https://gcrest.example";
 const contract = { channel: "product", chaincode: "assets", contract: "GalaChainToken" };
 
 describe("chain REST client instance", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("applies the caller's deadline while the builder is still pending", async () => {
+    // Given a builder that never becomes ready
+    const post = jest.spyOn(axios, "post");
+    const pendingBuilder = new Promise<ChainClientBuilder>(() => undefined);
+    const client = new RestApiClient(pendingBuilder, url, contract, "Org1");
+
+    // When
+    const call = client.evaluateTransaction("Ping", undefined, undefined, { timeoutMs: 20 });
+
+    // Then
+    await expect(call).rejects.toThrow("Request timed out after 20 ms");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("does not leave the derived readiness promise unobserved when its builder fails", async () => {
     // Given a builder that rejects during initialization
     const unhandled: unknown[] = [];

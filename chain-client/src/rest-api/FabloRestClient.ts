@@ -35,7 +35,7 @@ import {
 } from "./GlobalRestApiConfig";
 import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
-import { withRequestTimeout } from "./requestTimeout";
+import { awaitWithinDeadline, withRequestTimeout } from "./requestTimeout";
 
 async function getPath(
   restApiUrl: string,
@@ -119,9 +119,7 @@ export class FabloRestClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, true);
-
-    return this.post(path, method, dtoOrResp, resp, options);
+    return this.post(method, true, dtoOrResp, resp, options);
   }
 
   async evaluateTransaction<T>(
@@ -130,14 +128,12 @@ export class FabloRestClient extends ChainClient {
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
   ): Promise<GalaChainResponse<T>> {
-    const path = await getPath(await this.restApiUrl, this.contractConfig, method, false);
-
-    return this.post(path, method, dtoOrResp, resp, options);
+    return this.post(method, false, dtoOrResp, resp, options);
   }
 
   private async post<T>(
-    path: string,
     methodName: string,
+    isWrite: boolean,
     dtoOrResp?: Serializable | ClassType<Inferred<T>>,
     resp?: ClassType<Inferred<T>>,
     options?: ChainClientRequestOptions
@@ -146,14 +142,15 @@ export class FabloRestClient extends ChainClient {
     const args = dto ? [serialize(dto)] : [];
     const payload = { method: `${this.contractConfig.contract}:${methodName}`, args };
 
-    const headers = {
-      Authorization: `Bearer ${await this.token}`
-    };
-
-    const { config, release } = withRequestTimeout({ headers }, options);
+    // The caller's deadline covers waiting for the builder and token as well as the request.
+    const { config, release } = withRequestTimeout({}, options);
     let response;
     try {
-      response = await axios.post(path, payload, config).catch((e) => catchAxiosError(e));
+      const restApiUrl = await awaitWithinDeadline(this.restApiUrl, config.signal);
+      const token = await awaitWithinDeadline(this.token, config.signal);
+      const path = await getPath(restApiUrl, this.contractConfig, methodName, isWrite);
+      const headers = { Authorization: `Bearer ${token}` };
+      response = await axios.post(path, payload, { ...config, headers }).catch((e) => catchAxiosError(e));
     } finally {
       release();
     }
