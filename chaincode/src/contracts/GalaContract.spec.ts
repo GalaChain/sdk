@@ -894,6 +894,32 @@ describe("GalaContract.Batch", () => {
     expect(evaluateResp).toEqual(transactionSuccess(expectedEvaluateResponses));
   });
 
+  it("should not report kept reservations when an atomic batch aborts after an external call", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      noPartialSuccess: true,
+      operations: [
+        {
+          method: "PutKvAfterExternalCall",
+          dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" }
+        },
+        { method: "ErrorAfterPutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } }
+      ]
+    });
+
+    // When
+    const error = await chaincode
+      .invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize())
+      .catch((e: string) => e);
+
+    // Then
+    expect(error).toEqual(expect.stringMatching(/External chaincode call succeeded/));
+    expect(error).not.toEqual(expect.stringMatching(/reservations are kept/));
+    expect(chaincode.getWrites()).toEqual({});
+  });
+
   it("should fail the batch when an operation invokes external chaincode and then fails", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

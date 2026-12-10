@@ -226,6 +226,17 @@ export default class TestGalaContract extends GalaContract {
     return GalaChainResponse.Error(new NotImplementedError("Some error returned before the after hook"));
   }
 
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"]
+  })
+  public async PutKvAfterExternalCall(ctx: GalaChainContext, dto: KVDto): Promise<void> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+  }
+
   @UnsignedEvaluate({
     in: KVDto
   })

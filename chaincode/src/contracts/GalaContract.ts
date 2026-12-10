@@ -432,7 +432,11 @@ export abstract class GalaContract extends Contract {
 
       // Store the first error if it's the first error we encounter.
       if (batchDto.noPartialSuccess === true && GalaChainResponse.isError(response)) {
-        const retainedUniqueKeys = UniqueTransactionService.retainedUniqueKeys(ctx.stub.getWrites());
+        // After an external call the transaction aborts instead of committing the error, so
+        // the staged reservations are discarded too and must not be reported as kept.
+        const retainedUniqueKeys = ctx.stub.externalChaincodeWasInvoked
+          ? []
+          : UniqueTransactionService.retainedUniqueKeys(ctx.stub.getWrites());
         throw new BatchPartialSuccessRequiredError(index, response, retainedUniqueKeys);
       }
     }
