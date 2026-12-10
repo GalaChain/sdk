@@ -36,6 +36,7 @@ import { Object as DTOObject, Transaction } from "fabric-contract-api";
 import { inspect } from "util";
 
 import { UniqueTransactionService } from "../services";
+import { setSpanFailed } from "../tracing";
 import { GalaChainContext } from "../types";
 import { GalaContract } from "./GalaContract";
 import { DECORATED_TRANSACTION_METHOD, updateApi } from "./GalaContractApi";
@@ -217,7 +218,7 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
               "gala.method": method.name,
               "gala.tx_type": options.type === GalaTransactionType.SUBMIT ? "SUBMIT" : "EVALUATE"
             },
-            async () => {
+            async (txSpan) => {
               // Parse & validate - may throw an exception
               const dtoClass = options.in ?? (ChainCallDTO as unknown as ClassConstructor<Inferred<In>>);
               const validationOptions =
@@ -290,7 +291,14 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
               const result = await ctx.otel.send(
                 "gala.handle",
                 { "gala.contract": className, "gala.method": method.name },
-                async () => method?.apply(this, argArray)
+                async (handleSpan) => {
+                  const handled = await method?.apply(this, argArray);
+                  // A returned error response is a failure even though nothing was thrown.
+                  if (handled instanceof GalaChainResponse && GalaChainResponse.isError(handled)) {
+                    setSpanFailed(handleSpan, handled.Message);
+                  }
+                  return handled;
+                }
               );
 
               // Only an actual response envelope passes through unchanged. A plain
@@ -328,6 +336,10 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 throw new RuntimeError(
                   normalizedResult.Message ?? "Transaction failed after an external chaincode call"
                 );
+              }
+
+              if (GalaChainResponse.isError(normalizedResult)) {
+                setSpanFailed(txSpan, normalizedResult.Message);
               }
 
               return normalizedResult;

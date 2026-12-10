@@ -414,8 +414,10 @@ export abstract class GalaContract extends Contract {
             opResponse = await this[method.methodName](sandboxCtx, op.dto);
           } catch (error) {
             // An external invoke cannot be rolled back by discarding the local
-            // write cache, so the whole transaction has to fail.
+            // write cache, so the whole transaction has to fail. End the nested
+            // span first, since the code below that ends it is skipped.
             if (sandboxCtx.stub.externalChaincodeWasInvoked) {
+              await sandboxCtx.otel.end(true);
               throw error;
             }
             opResponse = GalaChainResponse.Error(error);
@@ -535,6 +537,7 @@ export abstract class GalaContract extends Contract {
             // An operation that aborts after an external invoke must abort the whole
             // evaluation, as it does in a batch submit, rather than become an item error.
             if (sandboxCtx.stub.externalChaincodeWasInvoked) {
+              await sandboxCtx.otel.end(true);
               throw error;
             }
             opResponse = GalaChainResponse.Error(error);

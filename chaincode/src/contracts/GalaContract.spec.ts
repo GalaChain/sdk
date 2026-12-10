@@ -48,8 +48,9 @@ import TestGalaContract, {
   SuperheroDto,
   SuperheroQueryDto
 } from "../__test__/TestGalaContract";
+import * as tracing from "../tracing";
 import { _resetTracingForTests } from "../tracing";
-import { GalaChainContext } from "../types";
+import { GalaChainContext, GalaChainOtel } from "../types";
 
 /*
  * Test below verifies that the base class of TestGalaContract (i.e. GalaContract) provides stub to
@@ -937,6 +938,49 @@ describe("GalaContract.Batch", () => {
     // Then
     expect(submitResp).toEqual(transactionSuccess(expectedSubmitResponses));
     expect(evaluateResp).toEqual(transactionSuccess(expectedEvaluateResponses));
+  });
+
+  it("should mark spans failed when a handler returns an error response", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const failedSpans = jest.spyOn(tracing, "setSpanFailed");
+    const dto = plainToInstance(KVDto, {
+      key: "test-key-return-put",
+      value: "zerg",
+      uniqueKey: "unique-key-return-put"
+    });
+
+    // When
+    await chaincode.invoke("TestGalaContract:ReturnErrorAfterPutState", dto.serialize());
+
+    // Then
+    expect(failedSpans).toHaveBeenCalledWith(undefined, "Some error returned after put");
+    failedSpans.mockRestore();
+  });
+
+  it("should end the nested span when a batch operation aborts after an external call", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const spanEnds = jest.spyOn(GalaChainOtel.prototype, "end");
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch",
+      operations: [
+        {
+          method: "ErrorAfterExternalCall",
+          dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" }
+        }
+      ]
+    });
+
+    // When
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize()).catch(() => undefined);
+
+    // Then — both the outer and the nested operation's own span are ended as failed
+    const failedEndInstances = new Set(
+      spanEnds.mock.instances.filter((_, i) => spanEnds.mock.calls[i][0] === true)
+    );
+    expect(failedEndInstances.size).toBe(2);
+    spanEnds.mockRestore();
   });
 
   it("should not report kept reservations when an atomic batch aborts after an external call", async () => {
