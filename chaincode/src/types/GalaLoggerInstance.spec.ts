@@ -160,3 +160,32 @@ it("should print a string error stack in readable output", () => {
   expect(output).toContain("Error: boom");
   expect(output).toContain("at somewhere");
 });
+
+it("should keep a caller-controlled message on one readable line", () => {
+  // Given
+  const chunks: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding: string, callback: () => void) {
+      chunks.push(chunk.toString());
+      callback();
+    }
+  });
+  const logger = winston.createLogger({
+    level: "info",
+    format: createReadableLogger().format,
+    transports: [new winston.transports.Stream({ stream })]
+  });
+
+  // When
+  logger.log({
+    level: "info",
+    message: "first line\n2026-01-01T00:00:00.000Z error [forged] fake record\u001b[2J",
+    context: "ctx"
+  });
+
+  // Then
+  const output = chunks.join("").replace(/\n$/, "");
+  expect(output.split("\n")).toHaveLength(1);
+  expect(output).toContain("first line\\x0a2026-01-01");
+  expect(output).not.toContain("\u001b[2J");
+});

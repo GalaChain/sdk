@@ -21,6 +21,7 @@ import * as winston from "winston";
 import { Logger } from "winston";
 
 import { GalaChainContext } from ".";
+import { escapeControlCharacters } from "../services/UniqueTransactionError";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const logger = require("fabric-contract-api/lib/logger") as {
@@ -28,23 +29,28 @@ const logger = require("fabric-contract-api/lib/logger") as {
   getLogger: (name?: string) => Logger;
 };
 
+// Message, stack and context can carry caller-controlled text. Escape control characters
+// so one entry stays one line and cannot add apparent records or terminal commands. The
+// level is left as is: colorize adds its terminal colors there.
+const readable = (value: unknown): string => escapeControlCharacters(String(value));
+
 const print = winston.format.printf((param: winston.Logform.TransformableInfo) => {
   const { level, message } = param;
   const timestamp = param.timestamp as string;
-  const context = param.context as string;
+  const context = readable(param.context);
   const stack = param.stack as string | string[] | undefined;
 
   // If an error and has a stack trace, print it whether it arrives as an array
   // (winston's errors format) or as a plain string (supplied by logTimeline).
   if (stack instanceof Array && stack.length) {
-    return `${timestamp} ${level} [${context}] ${stack[0]}`;
+    return `${timestamp} ${level} [${context}] ${readable(stack[0])}`;
   }
 
   if (typeof stack === "string" && stack.length) {
-    return `${timestamp} ${level} [${context}] ${stack}`;
+    return `${timestamp} ${level} [${context}] ${readable(stack)}`;
   }
 
-  return `${timestamp} ${level} [${context}] ${message}`;
+  return `${timestamp} ${level} [${context}] ${readable(message)}`;
 });
 
 const readableFormat = winston.format.combine(
