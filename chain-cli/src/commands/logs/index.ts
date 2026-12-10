@@ -40,6 +40,71 @@ const VALID_FILTERS = ["info", "warn", "debug", "error"];
 // Bounds a single pending SSE event while it waits for its terminating blank line.
 const MAX_PENDING_SSE_EVENT_SIZE = 1_000_000;
 
+// Splits a server-sent event stream into event blocks. CR, LF and CRLF all end a line, also
+// when a CRLF pair arrives in separate chunks, and one leading byte order mark is dropped.
+export class SseEventSplitter {
+  private buffer = "";
+  private lines: string[] = [];
+  private pendingSize = 0;
+  private started = false;
+
+  constructor(private readonly onEvent: (eventBlock: string) => void) {}
+
+  push(data: string): void {
+    this.buffer += data;
+    if (!this.started) {
+      if (this.buffer.length === 0) {
+        return;
+      }
+      if (this.buffer.startsWith("\uFEFF")) {
+        this.buffer = this.buffer.slice(1);
+      }
+      this.started = true;
+    }
+
+    let start = 0;
+    const lineEnd = /\r\n|\r|\n/g;
+    let match: RegExpExecArray | null;
+    while ((match = lineEnd.exec(this.buffer)) !== null) {
+      // A CR at the end of the data may be the first half of a CRLF that arrives next.
+      if (match[0] === "\r" && match.index === this.buffer.length - 1) {
+        break;
+      }
+      this.takeLine(this.buffer.slice(start, match.index));
+      start = match.index + match[0].length;
+    }
+    this.buffer = this.buffer.slice(start);
+
+    if (this.pendingSize + this.buffer.length > MAX_PENDING_SSE_EVENT_SIZE) {
+      throw new FetchLogsError(
+        `Log stream event exceeded the maximum pending size of ${MAX_PENDING_SSE_EVENT_SIZE} characters without a terminating blank line.`
+      );
+    }
+  }
+
+  // At the end of the stream a held CR can no longer start a CRLF, so it ends its line.
+  end(): void {
+    if (this.buffer.endsWith("\r")) {
+      this.takeLine(this.buffer.slice(0, -1));
+      this.buffer = "";
+    }
+  }
+
+  private takeLine(line: string): void {
+    if (line.length > 0) {
+      this.lines.push(line);
+      this.pendingSize += line.length + 1;
+      return;
+    }
+    if (this.lines.length > 0) {
+      const eventBlock = this.lines.join("\n");
+      this.lines = [];
+      this.pendingSize = 0;
+      this.onEvent(eventBlock);
+    }
+  }
+}
+
 export default class Log extends BaseCommand<typeof Log> {
   static override flags = {
     developerPrivateKey: Flags.string({
@@ -160,23 +225,9 @@ export default class Log extends BaseCommand<typeof Log> {
 
   async streamLogs(params: LogQueryParams): Promise<void> {
     try {
-      let buffer = "";
-      await streamLogs(params, (data) => {
-        buffer += data;
-
-        const events = buffer.split(/\r?\n\r?\n/);
-        buffer = events.pop() || "";
-
-        if (buffer.length > MAX_PENDING_SSE_EVENT_SIZE) {
-          throw new FetchLogsError(
-            `Log stream event exceeded the maximum pending size of ${MAX_PENDING_SSE_EVENT_SIZE} characters without a terminating blank line.`
-          );
-        }
-
-        events.forEach((eventBlock) => {
-          this.handleSSEEvent(eventBlock);
-        });
-      });
+      const splitter = new SseEventSplitter((eventBlock) => this.handleSSEEvent(eventBlock));
+      await streamLogs(params, (data) => splitter.push(data));
+      splitter.end();
     } catch (error) {
       if (
         error instanceof UnauthorizedError ||

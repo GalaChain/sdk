@@ -88,6 +88,48 @@ describe("Logs Command", () => {
     expect(logSpy).toHaveBeenCalledWith("line one\nline two");
   });
 
+  it.each([
+    ["LF", ["event: error\ndata: boom\n\n"]],
+    ["CRLF", ["event: error\r\ndata: boom\r\n\r\n"]],
+    ["bare CR", ["event: error\rdata: boom\r\r"]],
+    ["a leading byte order mark", ["\uFEFFevent: error\ndata: boom\n\n"]],
+    ["a byte order mark in its own chunk", ["\uFEFF", "event: error\r", "\ndata: boom\r", "\n\r", "\n"]]
+  ])("fails on a streamed error event framed with %s", async (_, chunks) => {
+    // Given
+    jest.spyOn(utils, "streamLogs").mockImplementation(async (_params, onData) => {
+      chunks.forEach((chunk) => onData(chunk));
+    });
+    jest.spyOn(utils, "getPrivateKey").mockResolvedValue(consts.developerPrivateKey);
+    jest.spyOn(utils, "getChaincodeDefinition").mockResolvedValue({
+      name: consts.chaincodeName,
+      adminPublicKey: consts.chaincodeAdminPublicKey
+    });
+
+    // When & Then
+    await expect(Log.run(["--follow"])).rejects.toThrow(/boom/);
+  });
+
+  it("keeps a CRLF split across chunks as one line ending", async () => {
+    // Given
+    jest.spyOn(utils, "streamLogs").mockImplementation(async (_params, onData) => {
+      onData("data: line one\r");
+      onData("\ndata: line two\r\n\r\n");
+    });
+    jest.spyOn(utils, "getPrivateKey").mockResolvedValue(consts.developerPrivateKey);
+    jest.spyOn(utils, "getChaincodeDefinition").mockResolvedValue({
+      name: consts.chaincodeName,
+      adminPublicKey: consts.chaincodeAdminPublicKey
+    });
+    const logSpy = jest.spyOn(Log.prototype, "log").mockImplementation(() => {});
+
+    // When
+    await Log.run(["--follow"]);
+
+    // Then
+    expect(logSpy).toHaveBeenCalledWith("line one\nline two");
+    expect(logSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects a pending SSE event that exceeds the maximum size without a terminating blank line", async () => {
     const oversizedEvent = "data: " + "a".repeat(1_000_001);
     jest.spyOn(utils, "streamLogs").mockImplementation(async (_params, onData) => {
