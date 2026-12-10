@@ -868,7 +868,8 @@ export class RegisterUserDto extends SubmitCallDTO {
     delete copied.publicKeySignature;
     stampSigningDomain(copied);
 
-    copied.publicKeySignature = signatures.getSignature(copied, privateKey);
+    const proofPayload = signatures.newKeyProofPayload(copied);
+    copied.publicKeySignature = signatures.getSignature(proofPayload, privateKey);
     return copied;
   }
 }
@@ -907,7 +908,8 @@ export class UpdatePublicKeyDto extends SubmitCallDTO {
     delete copied.publicKeySignature;
     stampSigningDomain(copied);
 
-    copied.publicKeySignature = signatures.getSignature(copied, privateKey);
+    const proofPayload = signatures.newKeyProofPayload(copied);
+    copied.publicKeySignature = signatures.getSignature(proofPayload, privateKey);
     return copied;
   }
 }

@@ -13,7 +13,12 @@
  * limitations under the License.
  */
 import { TypedDataEncoder } from "../../ethers/hash/typed-data";
-import { ethereumPersonalSignPrefix, getPayloadToSign, personalSignMessage } from "./getPayloadToSign";
+import {
+  ethereumPersonalSignPrefix,
+  getPayloadToSign,
+  newKeyProofPayload,
+  personalSignMessage
+} from "./getPayloadToSign";
 
 describe("getPayloadToSign", () => {
   it("should sort keys", () => {
@@ -649,5 +654,57 @@ describe("personalSignMessage", () => {
     const prefix = ethereumPersonalSignPrefix(message);
 
     expect(getPayloadToSign({ quantity: "1", prefix }).toString("utf8")).toBe(prefix + message);
+  });
+});
+
+describe("newKeyProofPayload", () => {
+  it("strips signing and proof metadata but keeps data fields", () => {
+    // Given
+    const dto = {
+      publicKey: "new-pk",
+      userAlias: "client|alice",
+      dtoOperation: "ch_cc_Pk:UpdatePublicKey",
+      domainName: "GalaChainDev",
+      publicKeySignature: "proof-sig",
+      signature: "main-sig",
+      multisig: ["sig1"],
+      prefix: "pre",
+      types: { Pk: [] },
+      domain: { name: "GalaChain" },
+      trace: { traceId: "abc" }
+    };
+
+    // When
+    const payload = newKeyProofPayload(dto);
+
+    // Then
+    expect(payload).toEqual({
+      publicKey: "new-pk",
+      userAlias: "client|alice",
+      dtoOperation: "ch_cc_Pk:UpdatePublicKey",
+      domainName: "GalaChainDev"
+    });
+  });
+
+  it("produces a payload that getPayloadToSign treats as personal-sign", () => {
+    // Given
+    const dto = {
+      publicKey: "new-pk",
+      userAlias: "client|alice",
+      dtoOperation: "ch_cc_Pk:UpdatePublicKey",
+      domain: { name: "GalaChain" },
+      types: { Pk: [] }
+    };
+
+    // When
+    const payload = newKeyProofPayload(dto);
+    const toSign = getPayloadToSign(payload);
+
+    // Then — no domain/types, so personal-sign path
+    expect(JSON.parse(toSign.toString("utf8"))).toEqual({
+      dtoOperation: "ch_cc_Pk:UpdatePublicKey",
+      publicKey: "new-pk",
+      userAlias: "client|alice"
+    });
   });
 });

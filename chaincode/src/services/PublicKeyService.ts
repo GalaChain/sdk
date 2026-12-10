@@ -44,19 +44,6 @@ import {
   UserProfileNotFoundError
 } from "./PublicKeyError";
 
-/**
- * The payload a new-key proof covers. The proof is taken before the account's main
- * signature is added, so the proof itself and the main signature's own fields
- * (signature, multisig, personal sign prefix, EIP-712 types and domain) are left out.
- */
-function newKeyProofPayload(dto: object): object {
-  const payload: Record<string, unknown> = { ...dto };
-  for (const field of ["publicKeySignature", "signature", "multisig", "prefix", "types", "domain"]) {
-    delete payload[field];
-  }
-  return payload;
-}
-
 export class PublicKeyService {
   private static PK_INDEX_KEY = PK_INDEX_KEY;
   private static UP_INDEX_KEY = UP_INDEX_KEY;
@@ -413,7 +400,7 @@ export class PublicKeyService {
 
       const isSignatureValid = signatures.isValidSignature(
         publicKeySignature,
-        newKeyProofPayload(dto),
+        signatures.newKeyProofPayload(dto),
         publicKey
       );
       if (!isSignatureValid) {
@@ -511,7 +498,7 @@ export class PublicKeyService {
 
     const isSignatureValid = signatures.isValidSignature(
       newPublicKeySignature,
-      newKeyProofPayload(dto),
+      signatures.newKeyProofPayload(dto),
       newPublicKey
     );
     if (!isSignatureValid) {

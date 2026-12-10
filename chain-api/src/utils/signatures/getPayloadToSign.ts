@@ -263,6 +263,34 @@ function flattenArrays(value: unknown, depth: number, path: string, type: string
   return leaves;
 }
 
+const proofExcludedKeys = [
+  "publicKeySignature",
+  "signature",
+  "multisig",
+  "trace",
+  "prefix",
+  "domain",
+  "types"
+];
+
+/**
+ * The canonical payload a new-key proof covers. Both the signer
+ * (withPublicKeySignedBy) and the chaincode verifier must use this
+ * function so that the signed bytes match the verified bytes.
+ *
+ * The proof is taken before the account's main signature is added, so
+ * the proof itself and the main signature's own fields are left out.
+ * Class-transformer metadata is applied before stripping so that
+ * decorated fields (e.g. BigNumber) serialize the same way on both sides.
+ */
+export function newKeyProofPayload(dto: object): Record<string, unknown> {
+  const plain = instanceToPlain(dto) as Record<string, unknown>;
+  for (const key of proofExcludedKeys) {
+    delete plain[key];
+  }
+  return plain;
+}
+
 const personalSignExcludedKeys = ["signature", "multisig", "trace", "prefix", "domain", "types"];
 
 /**
@@ -277,9 +305,16 @@ export function personalSignMessage(obj: object): string {
   return serialize(plain);
 }
 
+function utf8ByteLength(message: string): number {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.byteLength(message, "utf8");
+  }
+  return new TextEncoder().encode(message).length;
+}
+
 /** Ethereum message prefix for the UTF-8 length of a personal-sign message. */
 export function ethereumPersonalSignPrefix(message: string): string {
-  return "\u0019Ethereum Signed Message:\n" + Buffer.byteLength(message, "utf8");
+  return "\u0019Ethereum Signed Message:\n" + utf8ByteLength(message);
 }
 
 // The EIP-712 domain chain id is a uint256, so its text form needs at most 78 decimal digits

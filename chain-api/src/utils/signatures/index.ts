@@ -13,7 +13,12 @@
  * limitations under the License.
  */
 import eth from "./eth";
-import { ethereumPersonalSignPrefix, getPayloadToSign, personalSignMessage } from "./getPayloadToSign";
+import {
+  ethereumPersonalSignPrefix,
+  getPayloadToSign,
+  newKeyProofPayload,
+  personalSignMessage
+} from "./getPayloadToSign";
 
 function isValidSignature(signature: string, obj: object, publicKey: string): boolean {
   return eth.isValid(signature, obj, publicKey);
@@ -28,6 +33,7 @@ export default {
   ...eth,
   ethereumPersonalSignPrefix,
   getPayloadToSign,
+  newKeyProofPayload,
   personalSignMessage,
   isValidSignature,
   getSignature

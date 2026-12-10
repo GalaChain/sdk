@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
+import { instanceToPlain } from "class-transformer";
 import {
   BrowserProvider,
   Eip1193Provider,
@@ -188,7 +189,8 @@ export class BrowserConnectClient extends WebSigner {
 
     const session = this.signingSession();
     try {
-      const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const canonical = instanceToPlain(payload) as T;
+      const stamped = requireDtoOperation(canonical, configuredDtoOperation(this.operationParts(), method));
       const record = stamped as T & Record<string, unknown>;
       const existing = existingSignatures(record);
       const signer = await this.provider.getSigner();

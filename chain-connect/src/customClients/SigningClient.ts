@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import { configuredDtoOperation, requireDtoOperation, signatures } from "@gala-chain/api";
+import { instanceToPlain } from "class-transformer";
 import { TypedDataEncoder, TypedDataField, ethers } from "ethers";
 
 import { CustomClient, GalaChainProviderOptions } from "../GalaChainClient";
@@ -50,7 +51,8 @@ export class SigningClient extends CustomClient {
     signingType: SigningType = this.options?.signingType ?? SigningType.SIGN_TYPED_DATA
   ): Promise<U & { signature?: string; multisig?: string[]; prefix?: string }> {
     try {
-      const stamped = requireDtoOperation(payload, configuredDtoOperation(this.operationParts(), method));
+      const canonical = instanceToPlain(payload) as U;
+      const stamped = requireDtoOperation(canonical, configuredDtoOperation(this.operationParts(), method));
       const record = stamped as U & Record<string, unknown>;
       const existing = existingSignatures(record);
 
