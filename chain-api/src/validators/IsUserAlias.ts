@@ -24,6 +24,7 @@ import { UserAlias } from "../types";
 import { ChainObject } from "../types/ChainObject";
 import { signatures } from "../utils";
 import { excerptRejectedValue, excerptRejectedValues } from "./rejectedValueExcerpt";
+import { ValidationResultCache } from "./validationResultCache";
 
 export enum UserAliasValidationResult {
   VALID_USER_ALIAS,
@@ -120,25 +121,16 @@ const genericMessage =
   "Expected string following the format of 'client|<user-id>', or 'eth|<checksumed-eth-addr>', " +
   "or valid system-level username.";
 
-const MAX_CACHED_VALUE_LENGTH = 256;
+const aliasResults = new ValidationResultCache<UserAliasValidationResult>();
 
 @ValidatorConstraint({ async: false })
 class IsUserAliasConstraint implements ValidatorConstraintInterface {
-  // Set by validate() right before class-validator calls defaultMessage() for the same value,
-  // so the failure message can reuse the already-computed result instead of parsing it again.
-  private lastValidatedValue: unknown;
-  private lastValidationResult: UserAliasValidationResult | undefined;
-
   validate(value: unknown, args: ValidationArguments): boolean {
     if (Array.isArray(value)) {
       return false;
     }
     const result = validateUserAlias(value);
-    // Only a short string is kept: the constraint instance outlives the request, so caching an
-    // object or a long string would keep request data alive after validation.
-    const cacheable = typeof value === "string" && value.length <= MAX_CACHED_VALUE_LENGTH;
-    this.lastValidatedValue = cacheable ? value : undefined;
-    this.lastValidationResult = cacheable ? result : undefined;
+    aliasResults.remember(args.object, value, result);
 
     if (requiresClientAliasOnly(args)) {
       return meansValidUserAlias(result) && (value as string)?.startsWith("client|");
@@ -150,14 +142,14 @@ class IsUserAliasConstraint implements ValidatorConstraintInterface {
   defaultMessage(args: ValidationArguments): string {
     const value = args.value;
     const defaultMessage = requiresClientAliasOnly(args) ? clientAliasOnlyMessage : genericMessage;
+    const resultFor = (v: unknown) => aliasResults.resultFor(args.object, v, validateUserAlias);
 
     if (Array.isArray(value)) {
-      const invalidValues = value.filter((val) => !meansValidUserAlias(validateUserAlias(val)));
+      const invalidValues = value.filter((val) => !meansValidUserAlias(resultFor(val)));
       const shownText = excerptRejectedValues(invalidValues);
       return `${args.property} property with values ${shownText} are not valid GalaChain user aliases. ${defaultMessage}`;
     }
-    const cachedResult = value === this.lastValidatedValue ? this.lastValidationResult : undefined;
-    const result = cachedResult ?? validateUserAlias(value);
+    const result = resultFor(value);
     const details = customMessages[result] ?? defaultMessage;
     return (
       `${args.property} property with value ${excerptRejectedValue(value)} is not a valid ` +

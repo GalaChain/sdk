@@ -172,6 +172,20 @@ it("should check the eth alias format only once when building the error message"
   checksumSpy.mockRestore();
 });
 
+it("should check each eth alias in an array only once when building the error message", async () => {
+  // Given
+  const checksumSpy = jest.spyOn(signatures, "isChecksumedEthAddress");
+  const plain = { users: [`eth|${lowerCasedEth}`, "client|valid"] as UserAlias[] };
+
+  // When
+  const failed = createValidDTO(TestArrayDto, plain);
+  await expect(failed).rejects.toThrow("are not valid GalaChain user aliases");
+
+  // Then
+  expect(checksumSpy).toHaveBeenCalledTimes(1);
+  checksumSpy.mockRestore();
+});
+
 it("should validate client alias only", async () => {
   // Given
   const validPlain = { user: "client|123" as UserAlias };
