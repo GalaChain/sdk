@@ -484,7 +484,12 @@ export async function requestTokenBridgeOutFeeGate(
   // A maxQuantity of zero means the component has no upper bound.
   const gasFeeCap = txFeeAccelerationDefinition?.maxQuantity;
   if (gasFeeCap !== undefined && gasFeeCap.isFinite() && gasFeeCap.isGreaterThan(0)) {
-    paddedGasFeeQuantity = BigNumber.minimum(paddedGasFeeQuantity, gasFeeCap);
+    // A cap stored before definitions were limited to the fee grid can be finer than the
+    // padded fee; round it down to the grid so the capped fee stays representable.
+    paddedGasFeeQuantity = BigNumber.minimum(
+      paddedGasFeeQuantity,
+      gasFeeCap.decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION, BigNumber.ROUND_DOWN)
+    );
   }
 
   const combinedFeeTotal = paddedGasFeeQuantity.plus(individualUsageFee);

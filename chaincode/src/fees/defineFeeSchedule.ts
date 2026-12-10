@@ -48,6 +48,19 @@ export async function defineFeeSchedule(
   // Reject fixed fee amounts finer than the configured payment token, when its precision can be
   // read here, so a schedule cannot assess an amount the token cannot represent. A channel that
   // does not hold the fee token leaves the decimals unavailable and keeps the schedule definable.
+  // Fee amounts are computed on a fixed grid of FeeCodeDefinition.DECIMAL_PRECISION places, so a
+  // finer amount cannot be charged as defined even where the fee token's own precision is unknown.
+  assertFeeTokenPrecision(
+    `baseQuantity for fee code ${feeCode}`,
+    baseQuantity,
+    FeeCodeDefinition.DECIMAL_PRECISION
+  );
+  assertFeeTokenPrecision(
+    `maxQuantity for fee code ${feeCode}`,
+    maxQuantity,
+    FeeCodeDefinition.DECIMAL_PRECISION
+  );
+
   const feeTokenDecimals = await fetchGalaFeeTokenDecimals(ctx);
   if (feeTokenDecimals !== undefined) {
     assertFeeTokenPrecision(`baseQuantity for fee code ${feeCode}`, baseQuantity, feeTokenDecimals);

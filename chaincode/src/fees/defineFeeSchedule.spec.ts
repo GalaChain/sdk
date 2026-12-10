@@ -124,4 +124,33 @@ describe("defineFeeSchedule", () => {
     // Then
     expect(response).toEqual(transactionErrorMessageContains("decimal places"));
   });
+
+  it("should reject a fixed fee amount finer than the fee grid when the fee token is not on this channel", async () => {
+    // Given
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+
+    const { ctx, contract } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(feeAuthority)
+      .savedRangeState([]);
+
+    const dto = await createValidSubmitDTO(FeeCodeDefinitionDto, {
+      feeCode: "TestFeeContractFunction",
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("0"),
+      maxQuantity: new BigNumber("0.000000001"),
+      feeAccelerationRateType: FeeAccelerationRateType.CuratorDefined,
+      feeAccelerationRate: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:DefineFeeSchedule")
+      .signed(feeAuthority.privateKey);
+
+    // When
+    const response = await contract.DefineFeeSchedule(ctx, dto);
+
+    // Then
+    expect(response).toEqual(
+      transactionErrorMessageContains("maxQuantity for fee code TestFeeContractFunction")
+    );
+  });
 });

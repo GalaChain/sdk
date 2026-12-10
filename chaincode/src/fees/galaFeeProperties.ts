@@ -60,7 +60,13 @@ export async function fetchGalaFeeTokenDecimals(ctx: GalaChainContext): Promise<
   const feeProperties = await fetchGalaFeeProperties(ctx);
 
   if (!(feeProperties instanceof FeeProperties)) {
-    return undefined;
+    // Only missing fee properties mean the precision is unavailable here. A read or parse
+    // failure must not silently skip the precision check.
+    const error = ChainError.from(feeProperties);
+    if (error.code === ErrorCode.NOT_FOUND) {
+      return undefined;
+    }
+    throw error;
   }
 
   const { collection, category, type, additionalKey } = feeProperties;

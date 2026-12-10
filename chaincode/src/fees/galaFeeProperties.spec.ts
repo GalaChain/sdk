@@ -28,7 +28,11 @@ import { randomUUID } from "crypto";
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
 import { GalaChainContext } from "../types";
-import { galaFeePropertiesIdentifier, setGalaFeeProperties } from "./galaFeeProperties";
+import {
+  fetchGalaFeeTokenDecimals,
+  galaFeePropertiesIdentifier,
+  setGalaFeeProperties
+} from "./galaFeeProperties";
 
 describe("setGalaFeeProperties", () => {
   it("should persist fee properties for an existing fungible token class", async () => {
@@ -202,5 +206,32 @@ describe("setGalaFeeProperties", () => {
 
     // Then
     await expect(result).rejects.toBeInstanceOf(ValidationFailedError);
+  });
+});
+
+describe("fetchGalaFeeTokenDecimals", () => {
+  it("should fail instead of skipping precision checks when stored fee properties cannot be read", async () => {
+    // Given
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract);
+    const key = ctx.stub.createCompositeKey(FeeProperties.INDEX_KEY, [galaFeePropertiesIdentifier]);
+    await ctx.stub.putState(key, Buffer.from("{not json"));
+    await ctx.stub.flushWrites();
+
+    // When
+    const decimals = fetchGalaFeeTokenDecimals(ctx);
+
+    // Then
+    await expect(decimals).rejects.toThrow();
+  });
+
+  it("should report unavailable precision when no fee properties are stored", async () => {
+    // Given
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract);
+
+    // When
+    const decimals = await fetchGalaFeeTokenDecimals(ctx);
+
+    // Then
+    expect(decimals).toBeUndefined();
   });
 });
