@@ -14,6 +14,7 @@
  */
 import {
   GalaChainResponse,
+  RequestTokenSwapDto,
   TerminateTokenSwapDto,
   TokenBalance,
   TokenSwapRequest,
@@ -101,6 +102,67 @@ describe("TerminateTokenSwap", () => {
       ...balance,
       lockedHolds: [foreignHold]
     });
+
+    expect(response).toEqual(GalaChainResponse.Success(terminatedSwap));
+    expect(getWrites()).toEqual(writesMap(balanceAfter, terminatedSwap));
+  });
+
+  test("terminates a stored swap with more legs than a new request may carry", async () => {
+    // Given
+    const currencyClass = currency.tokenClass();
+    const currencyInstance = currency.tokenInstance();
+    const currencyInstanceKey = currency.tokenInstanceKey();
+    const offeredQuantity = new BigNumber("100");
+
+    const wanted = Array.from({ length: RequestTokenSwapDto.MAX_LEGS_PER_SIDE + 1 }, () => ({
+      tokenInstance: currencyInstanceKey,
+      quantity: new BigNumber("1")
+    }));
+
+    const swap = plainToInstance(TokenSwapRequest, {
+      created: 1,
+      txid: "test-terminate-many-legs",
+      offered: [{ tokenInstance: currencyInstanceKey, quantity: offeredQuantity }],
+      wanted,
+      offeredBy: users.testUser1.identityKey,
+      fillIds: [],
+      uses: new BigNumber("1"),
+      usesSpent: new BigNumber("0"),
+      expires: 0
+    });
+    swap.swapRequestId = swap.getCompositeKey();
+
+    const balance = plainToInstance(TokenBalance, {
+      ...currency.tokenBalance(),
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("200"),
+      lockedHolds: [
+        {
+          createdBy: users.testUser1.identityKey,
+          lockAuthority: users.testUser1.identityKey,
+          instanceId: currencyInstance.instance,
+          quantity: offeredQuantity,
+          name: swap.swapRequestId,
+          created: 1,
+          expires: 0
+        }
+      ]
+    });
+
+    const { ctx, contract, getWrites } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser1)
+      .savedState(currencyClass, currencyInstance, swap, balance);
+
+    const dto = (await createValidSubmitDTO(TerminateTokenSwapDto, { swapRequestId: swap.swapRequestId }))
+      .withOperation("asset-channel_basic-asset_GalaChainToken:TerminateTokenSwap")
+      .signed(users.testUser1.privateKey);
+
+    // When
+    const response = await contract.TerminateTokenSwap(ctx, dto);
+
+    // Then
+    const terminatedSwap = plainToInstance(TokenSwapRequest, { ...swap, expires: ctx.txUnixTime });
+    const balanceAfter = plainToInstance(TokenBalance, { ...balance, lockedHolds: [] });
 
     expect(response).toEqual(GalaChainResponse.Success(terminatedSwap));
     expect(getWrites()).toEqual(writesMap(balanceAfter, terminatedSwap));

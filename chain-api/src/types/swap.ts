@@ -153,7 +153,6 @@ export class ExpectedTokenSwap extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
-  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public offered: Array<TokenInstanceQuantity>;
 
@@ -164,7 +163,6 @@ export class ExpectedTokenSwap extends ChainCallDTO {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayMinSize(1)
-  @ArrayMaxSize(RequestTokenSwapDto.MAX_LEGS_PER_SIDE)
   @ArrayUnique(swapLegInstanceId)
   public wanted: Array<TokenInstanceQuantity>;
 }

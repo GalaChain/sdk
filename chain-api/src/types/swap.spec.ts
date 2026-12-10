@@ -83,4 +83,34 @@ describe("RequestTokenSwapDto swap legs", () => {
 
     expect(errors).toHaveLength(0);
   });
+
+  it("accepts the maximum number of legs on each side", async () => {
+    // Given
+    const legs = (category: string) =>
+      Array.from({ length: RequestTokenSwapDto.MAX_LEGS_PER_SIDE }, (_, i) =>
+        leg("Game", category, "Sword", "none", `${i + 1}`, "1")
+      );
+
+    // When
+    const errors = await validationErrors(legs("Item"), legs("Other"));
+
+    // Then
+    expect(errors).toHaveLength(0);
+  });
+
+  it("rejects more legs than the maximum on either side", async () => {
+    // Given
+    const tooMany = Array.from({ length: RequestTokenSwapDto.MAX_LEGS_PER_SIDE + 1 }, (_, i) =>
+      leg("Game", "Item", "Sword", "none", `${i + 1}`, "1")
+    );
+    const one = [leg("Game", "Currency", "Gold", "none", "0", "5")];
+
+    // When
+    const offeredErrors = await validationErrors(tooMany, one);
+    const wantedErrors = await validationErrors(one, tooMany);
+
+    // Then
+    expect(offeredErrors.map((error) => error.property)).toEqual(["offered"]);
+    expect(wantedErrors.map((error) => error.property)).toEqual(["wanted"]);
+  });
 });

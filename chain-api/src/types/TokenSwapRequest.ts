@@ -15,7 +15,6 @@
 import BigNumber from "bignumber.js";
 import { Exclude, Type } from "class-transformer";
 import {
-  ArrayMaxSize,
   ArrayNotEmpty,
   IsInt,
   IsNotEmpty,
@@ -73,13 +72,11 @@ export class TokenSwapRequest extends ChainObject {
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayNotEmpty()
-  @ArrayMaxSize(100)
   public offered: Array<TokenInstanceQuantity>;
 
   @ValidateNested({ each: true })
   @Type(() => TokenInstanceQuantity)
   @ArrayNotEmpty()
-  @ArrayMaxSize(100)
   public wanted: Array<TokenInstanceQuantity>;
 
   @IsOptional()
