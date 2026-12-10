@@ -28,6 +28,7 @@ import {
   GetObjectDto,
   GetObjectHistoryDto,
   HasPendingApplyRequestsDto,
+  UserAlias,
   UserProfile,
   ValidationFailedError,
   createValidDTO,
@@ -36,7 +37,12 @@ import {
 } from "@gala-chain/api";
 import { Contract } from "fabric-contract-api";
 
-import { PublicKeyService, UniqueTransactionService, escapeControlCharacters } from "../services";
+import {
+  PublicKeyService,
+  UniqueTransactionService,
+  escapeControlCharacters,
+  invalidatedUserAlias
+} from "../services";
 import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
@@ -300,27 +306,11 @@ export abstract class GalaContract extends Contract {
       });
     }
 
-    // If the signer address is provided, we use it to set the dry run on behalf of the user.
-    // For an eth|<address> signer we load the stored profile by its address, so the preview
-    // uses the same alias, roles, signers and quorum a real authenticated call would. When no
-    // profile is saved for that address we keep the defaults below. Other alias forms (for
-    // example client| users) are not looked up and keep the defaults.
+    // If the signer address is provided, we use it to set the dry run on behalf of the user. The
+    // preview loads the profile a real authenticated call would use, so it runs with the same
+    // alias, roles, signers and quorum.
     else if (dto.signerAddress && isValidUserAlias(dto.signerAddress)) {
-      const ethAddress = dto.signerAddress.startsWith("eth|")
-        ? dto.signerAddress.slice("eth|".length)
-        : undefined;
-      const savedProfile = ethAddress ? await PublicKeyService.getUserProfile(ctx, ethAddress) : undefined;
-
-      if (savedProfile) {
-        ctx.setDryRunOnBehalfOf({
-          ...savedProfile
-        });
-      } else {
-        ctx.setDryRunOnBehalfOf({
-          alias: dto.signerAddress,
-          roles: [...UserProfile.DEFAULT_ROLES]
-        });
-      }
+      ctx.setDryRunOnBehalfOf({ ...(await dryRunProfileFor(ctx, dto.signerAddress)) });
     }
 
     // If neither callerPublicKey nor signerAddress is provided, we throw an error.
@@ -562,4 +552,31 @@ export abstract class GalaContract extends Contract {
     }
     return responses;
   }
+}
+
+/**
+ * The profile an authenticated call by this alias would run with: an eth| alias's profile by its
+ * address (following the key registered under the alias after a rotation) or the default profile
+ * of an unregistered address; a multisig profile stored under the alias; or the profile of the
+ * key registered under a client alias. An alias with none of these keeps the default roles.
+ */
+async function dryRunProfileFor(ctx: GalaChainContext, alias: UserAlias) {
+  const profileOfKeyUnder = async (keyAlias: UserAlias) => {
+    const publicKey = await PublicKeyService.getPublicKey(ctx, keyAlias);
+    return publicKey === undefined
+      ? undefined
+      : await PublicKeyService.getUserProfile(ctx, PublicKeyService.getUserAddress(publicKey.publicKey));
+  };
+
+  if (alias.startsWith("eth|")) {
+    const ethAddress = alias.slice("eth|".length);
+    const saved = await PublicKeyService.getUserProfile(ctx, ethAddress);
+    if (saved?.alias === invalidatedUserAlias) {
+      return (await profileOfKeyUnder(alias)) ?? saved;
+    }
+    return saved ?? PublicKeyService.getDefaultUserProfile(ethAddress);
+  }
+
+  const profile = (await PublicKeyService.getUserProfile(ctx, alias)) ?? (await profileOfKeyUnder(alias));
+  return profile ?? { alias, roles: [...UserProfile.DEFAULT_ROLES] };
 }

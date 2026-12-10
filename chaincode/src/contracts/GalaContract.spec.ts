@@ -24,6 +24,7 @@ import {
   PublicKey,
   UserAlias,
   UserProfile,
+  UserRole,
   createValidChainObject,
   createValidDTO,
   serialize,
@@ -48,6 +49,7 @@ import TestGalaContract, {
   SuperheroDto,
   SuperheroQueryDto
 } from "../__test__/TestGalaContract";
+import { PublicKeyService } from "../services";
 import * as tracing from "../tracing";
 import { _resetTracingForTests } from "../tracing";
 import { GalaChainContext, GalaChainOtel } from "../types";
@@ -760,6 +762,44 @@ describe("GalaContract.DryRun", () => {
     );
   });
 
+  it("loads the stored roles when simulating on behalf of a registered client alias", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys("client|dry-run-user");
+    const storedRoles = [UserRole.EVALUATE];
+    const profile = await createValidChainObject(UserProfile, {
+      alias: user.identityKey as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: storedRoles,
+      signatureQuorum: 1
+    });
+    const publicKey = await createValidChainObject(PublicKey, {
+      publicKey: PublicKeyService.normalizePublicKey(user.publicKey)
+    });
+    const chaincode = new TestChaincode([TestGalaContract], {
+      [`\u0000GCUP\u0000${user.ethAddress}\u0000`]: profile.serialize(),
+      [`\u0000GCPK\u0000${user.identityKey}\u0000`]: publicKey.serialize()
+    });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: user.identityKey as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: transactionSuccess(
+            expect.objectContaining({ callingUser: user.identityKey, roles: storedRoles })
+          )
+        })
+      )
+    );
+  });
+
   it("keeps default roles when simulating on behalf of an unknown signer address", async () => {
     // Given
     const user = ChainUser.withRandomKeys();
@@ -781,7 +821,7 @@ describe("GalaContract.DryRun", () => {
             callingUser: user.identityKey,
             roles: [...UserProfile.DEFAULT_ROLES],
             isMultisig: false,
-            signatureQuorum: 0,
+            signatureQuorum: 1,
             allowedSigners: [user.identityKey]
           })
         })
