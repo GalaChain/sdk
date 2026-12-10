@@ -422,19 +422,40 @@ export async function registerChaincode(params: {
   return response.data;
 }
 
-/**
- * The mode option on fs.mkdirSync/fs.writeFileSync restricts access on POSIX systems but has no effect
- * on Windows, which uses ACLs instead. Warn so a generated key is not assumed to be protected.
- */
-export function warnIfWindows(platform: NodeJS.Platform = process.platform): void {
-  if (platform !== "win32") {
-    return;
-  }
+// On Windows the mode option has no effect, so the file would inherit the destination folder's
+// ACL. Replace it with full control for the current user only, without inheritance.
+export function restrictToCurrentUserOnWindows(filePath: string): void {
+  const user = process.env.USERDOMAIN
+    ? `${process.env.USERDOMAIN}\\${process.env.USERNAME ?? os.userInfo().username}`
+    : os.userInfo().username;
+  execFileSync("icacls", [filePath, "/inheritance:r", "/grant:r", `${user}:F`]);
+}
 
-  console.warn(
-    "Warning: file permissions on the private key are not restricted automatically on Windows. " +
-      "Keep private key files in a location only the current user can read (for example inside the user profile)."
-  );
+// Writes a private key so it is never readable by other users: the file is created empty, its
+// access is restricted (POSIX mode, or the ACL on Windows), and only then the key is written.
+// If access cannot be restricted the file is removed and the write fails.
+export function writePrivateKeyFile(
+  filePath: string,
+  privateKey: string,
+  options: {
+    exclusive?: boolean;
+    platform?: NodeJS.Platform;
+    restrictOnWindows?: (filePath: string) => void;
+  } = {}
+): void {
+  const platform = options.platform ?? process.platform;
+  fs.writeFileSync(filePath, "", { mode: 0o600, flag: options.exclusive ? "wx" : "w" });
+  if (platform === "win32") {
+    try {
+      (options.restrictOnWindows ?? restrictToCurrentUserOnWindows)(filePath);
+    } catch (e) {
+      fs.rmSync(filePath, { force: true });
+      throw new Error(
+        `Could not restrict access to the private key file ${filePath} to the current user, so it was not written. ${e}`
+      );
+    }
+  }
+  fs.writeFileSync(filePath, privateKey, { mode: 0o600 });
 }
 
 export async function generateKeys(projectPath: string): Promise<void> {
@@ -458,12 +479,10 @@ export async function generateKeys(projectPath: string): Promise<void> {
   fs.writeFileSync(`${keysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}.pub`, devPublicKey);
 
   const adminPrivateKeyPath = `${privateKeysPath}/${DEFAULT_ADMIN_PRIVATE_KEY_NAME}`;
-  fs.writeFileSync(adminPrivateKeyPath, adminPrivateKey.toString(), { mode: 0o600 });
+  writePrivateKeyFile(adminPrivateKeyPath, adminPrivateKey.toString());
 
   const devPrivateKeyPath = `${privateKeysPath}/${DEFAULT_DEV_PRIVATE_KEY_NAME}`;
-  fs.writeFileSync(devPrivateKeyPath, devPrivateKey.toString(), { mode: 0o600 });
-
-  warnIfWindows();
+  writePrivateKeyFile(devPrivateKeyPath, devPrivateKey.toString());
 
   console.log(`Chaincode name:         ${chaincodeName}`);
   console.log(`Public keys directory:  ${keysPath}`);

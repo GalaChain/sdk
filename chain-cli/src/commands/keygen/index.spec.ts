@@ -61,22 +61,19 @@ describe("KeyGen Command", () => {
     await fs.unlink(target);
   });
 
-  it("warns that permissions are not restricted automatically on Windows", async () => {
-    // Given
-    const target = path.resolve(__dirname, "./test-key-windows-warning");
+  it("writes no key files on Windows when access cannot be restricted to the current user", async () => {
+    // Given icacls is unavailable, so the private key file's access cannot be restricted
+    const target = path.resolve(__dirname, "./test-key-windows-acl");
     const originalPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "win32" });
-    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    // When
-    await KeyGen.run([target]);
-
-    // Then
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/not restricted automatically on Windows/));
-
-    Object.defineProperty(process, "platform", { value: originalPlatform });
-    warnSpy.mockRestore();
-    await fs.unlink(`${target}.pub`);
-    await fs.unlink(target);
+    try {
+      // When & Then
+      await expect(KeyGen.run([target])).rejects.toThrow(/Could not restrict access/);
+      await expect(fs.stat(target)).rejects.toThrow();
+      await expect(fs.stat(`${target}.pub`)).rejects.toThrow();
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    }
   });
 });

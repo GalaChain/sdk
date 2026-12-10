@@ -22,7 +22,7 @@ import {
   getDeveloperPublicKeys,
   getPrivateKey,
   saveApiConfig,
-  warnIfWindows
+  writePrivateKeyFile
 } from "./galachain-utils";
 import signatures from "./signatures";
 
@@ -221,31 +221,70 @@ describe("getDeveloperPublicKeys", () => {
   });
 });
 
-describe("warnIfWindows", () => {
-  let warnSpy: jest.SpyInstance;
+describe("writePrivateKeyFile", () => {
+  let dir: string;
 
   beforeEach(() => {
-    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "private-key-"));
   });
 
   afterEach(() => {
-    warnSpy.mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("stays silent on non-Windows platforms", () => {
-    // Given & When
-    warnIfWindows("darwin");
+  it("restricts access on Windows before the key is written", () => {
+    // Given
+    const file = path.join(dir, "key");
+    const contentsWhenRestricted: string[] = [];
+    const restrictOnWindows = jest.fn((filePath: string) => {
+      contentsWhenRestricted.push(fs.readFileSync(filePath, "utf-8"));
+    });
+
+    // When
+    writePrivateKeyFile(file, "secret", { platform: "win32", restrictOnWindows });
 
     // Then
-    expect(warnSpy).not.toHaveBeenCalled();
+    expect(restrictOnWindows).toHaveBeenCalledWith(file);
+    expect(contentsWhenRestricted).toEqual([""]);
+    expect(fs.readFileSync(file, "utf-8")).toBe("secret");
   });
 
-  it("warns that permissions are not restricted automatically on Windows", () => {
-    // Given & When
-    warnIfWindows("win32");
+  it("removes the file and fails when access cannot be restricted on Windows", () => {
+    // Given
+    const file = path.join(dir, "key");
+    const restrictOnWindows = () => {
+      throw new Error("icacls failed");
+    };
+
+    // When & Then
+    expect(() => writePrivateKeyFile(file, "secret", { platform: "win32", restrictOnWindows })).toThrow(
+      /Could not restrict access/
+    );
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it("writes an owner-only file on POSIX without changing the ACL", () => {
+    // Given
+    const file = path.join(dir, "key");
+    const restrictOnWindows = jest.fn();
+
+    // When
+    writePrivateKeyFile(file, "secret", { platform: "darwin", restrictOnWindows });
 
     // Then
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/not restricted automatically on Windows/));
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/only the current user can read/));
+    expect(restrictOnWindows).not.toHaveBeenCalled();
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses to overwrite an existing file when exclusive", () => {
+    // Given
+    const file = path.join(dir, "key");
+    fs.writeFileSync(file, "existing");
+
+    // When & Then
+    expect(() => writePrivateKeyFile(file, "secret", { exclusive: true })).toThrow(
+      expect.objectContaining({ code: "EEXIST" })
+    );
+    expect(fs.readFileSync(file, "utf-8")).toBe("existing");
   });
 });
