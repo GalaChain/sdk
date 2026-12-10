@@ -81,6 +81,41 @@ describe("Fablo REST client", () => {
     expect(post.mock.calls[0][0]).toBe(`${url}/invoke/${contract.channel}/${contract.chaincode}`);
   });
 
+  it("keeps a top-level chain error that also carries a nested success response", async () => {
+    // Given a failed request whose chain error body also embeds a successful Fablo response
+    jest.spyOn(axios, "post").mockRejectedValue({
+      response: {
+        data: { error: { Status: 0, Message: "denied", response: { Status: 1, Data: "pong" } } }
+      }
+    });
+    const client = newClient();
+
+    // When
+    const result = await client.evaluateTransaction("Ping");
+
+    // Then
+    expect(GalaChainResponse.isSuccess(result)).toBe(false);
+    expect(result).toMatchObject({ Status: 0, Message: "denied" });
+  });
+
+  it("reports a metadata response without a wrapper as a failed lookup", async () => {
+    // Given a metadata endpoint that returns no body
+    jest.spyOn(axios, "post").mockResolvedValue({ data: undefined });
+
+    // When
+    const lookup = FabloRestClient.getContractApis("token-a", url, {
+      channels: [
+        {
+          channelName: contract.channel,
+          contracts: [{ chaincodeName: contract.chaincode, contractName: contract.contract }]
+        }
+      ]
+    } as never);
+
+    // Then
+    await expect(lookup).rejects.toThrow(`Failed to get ${contract.contract}:GetContractAPI`);
+  });
+
   it("does not leave the derived readiness promise unobserved when its builder fails", async () => {
     // Given a builder that rejects during initialization
     const unhandled: unknown[] = [];

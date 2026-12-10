@@ -64,6 +64,20 @@ async function getPath(
   return `${restApiUrl}/${type}/${cfg.channel}/${cfg.chaincode}`;
 }
 
+// A chain error at the top level stays an error even if the body also carries a nested
+// Fablo response; otherwise the nested response is the chaincode result.
+function unwrapFabloBody(data: unknown): Record<string, unknown> | undefined {
+  if (data === null || typeof data !== "object") {
+    return undefined;
+  }
+  const record = data as Record<string, unknown>;
+  if (record.Status === 0) {
+    return record;
+  }
+  const nested = record.response;
+  return nested !== null && typeof nested === "object" ? (nested as Record<string, unknown>) : record;
+}
+
 export class FabloRestClient extends ChainClient {
   private readonly restApiUrl: Promise<string>;
   private readonly apiUrl: string;
@@ -142,8 +156,7 @@ export class FabloRestClient extends ChainClient {
       release();
     }
 
-    const body = response?.data?.response ?? response?.data;
-    return GalaChainResponse.deserialize<T>(responseType, body ?? {});
+    return GalaChainResponse.deserialize<T>(responseType, unwrapFabloBody(response?.data) ?? {});
   }
 
   public static async getContractApis(
@@ -173,10 +186,9 @@ export class FabloRestClient extends ChainClient {
           release();
         }
 
-        if (!GalaChainResponse.isSuccess<ContractAPI>(apiResponse.data.response)) {
-          throw new Error(
-            `Failed to get ${payload.method} for ${contractPath}: ${JSON.stringify(apiResponse.data)}`
-          );
+        const apiBody = unwrapFabloBody(apiResponse?.data) as GalaChainResponse<ContractAPI> | undefined;
+        if (apiBody === undefined || !GalaChainResponse.isSuccess<ContractAPI>(apiBody)) {
+          throw new Error(`Failed to get ${payload.method} for ${contractPath}: ${JSON.stringify(apiBody)}`);
         }
 
         contractApis.push({
@@ -184,7 +196,7 @@ export class FabloRestClient extends ChainClient {
           chaincodeName: contract.chaincodeName,
           contractName: contract.contractName,
           contractPath: contractPath,
-          api: validateContractApi(apiResponse.data.response.Data, contractPath)
+          api: validateContractApi(apiBody.Data, contractPath)
         });
       }
     }
