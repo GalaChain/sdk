@@ -82,9 +82,10 @@ export class GalaChainResponseError<T> extends Error {
    * Creates a new error response.
    * @param data - The error data to construct the response from
    * @param hash - Optional transaction id from the response headers
+   * @param httpStatus - Optional HTTP status, used as the code when the body carries none
    */
-  constructor(data: GalaChainError<T>, hash?: string) {
-    const details = readResponseError(data);
+  constructor(data: GalaChainError<T>, hash?: string, httpStatus?: number) {
+    const details = readResponseError(data, httpStatus);
     super(details.message);
     this.name = "GalaChainResponseError";
     Object.setPrototypeOf(this, new.target.prototype);
@@ -96,14 +97,19 @@ export class GalaChainResponseError<T> extends Error {
   }
 }
 
-function readResponseError<T>(data: GalaChainError<T>): {
+function readResponseError<T>(
+  data: GalaChainError<T>,
+  httpStatus?: number
+): {
   error: string;
   message: string;
   code: number;
   payload?: unknown;
 } {
   const fallbackMessage = typeof data?.message === "string" ? data.message : "Request failed";
-  const fallbackCode = typeof data?.statusCode === "number" ? data.statusCode : 500;
+  const httpErrorStatus =
+    typeof httpStatus === "number" && httpStatus >= 400 && httpStatus <= 599 ? httpStatus : undefined;
+  const fallbackCode = typeof data?.statusCode === "number" ? data.statusCode : httpErrorStatus ?? 500;
 
   if (typeof data?.error === "string") {
     return { error: data.error, message: fallbackMessage, code: fallbackCode };
@@ -137,6 +143,6 @@ function isStructuredError(error: unknown): error is StructuredGalaChainError {
   return (
     typeof error === "object" &&
     error !== null &&
-    ("ErrorKey" in error || "ErrorCode" in error || "ErrorPayload" in error)
+    ("ErrorKey" in error || "ErrorCode" in error || "ErrorPayload" in error || "Message" in error)
   );
 }

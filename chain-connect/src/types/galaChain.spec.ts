@@ -57,6 +57,25 @@ describe("GalaChainResponseError", () => {
     expect(error.ErrorPayload).toEqual({ tokenClassKey: "none$none$none$none" });
   });
 
+  it.each([
+    ["direct", { Status: 0, Message: "Too many requests" }],
+    ["nested", { error: { Status: 0, Message: "Too many requests" } }]
+  ])("keeps the message of a %s message-only envelope", (_shape, body) => {
+    // When
+    const error = new GalaChainResponseError(body as never);
+
+    // Then
+    expect(error.Message).toBe("Too many requests");
+  });
+
+  it.each([401, 429])("keeps HTTP status %p when the body has no numeric code", (status) => {
+    // When
+    const error = new GalaChainResponseError({ Status: 0, Message: "rejected" } as never, undefined, status);
+
+    // Then
+    expect(error.ErrorCode).toBe(status);
+  });
+
   it("keeps a nested error's code and payload when its ErrorKey is missing", () => {
     // Given
     const error = new GalaChainResponseError({

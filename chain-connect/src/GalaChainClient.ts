@@ -237,7 +237,7 @@ export abstract class GalaChainProvider {
         throw Object.assign(new Error("Invalid JSON response"), { Hash: hash });
       }
       if (!response.ok || data?.error || data?.Status === GalaChainResponseType.Error) {
-        throw new GalaChainResponseError<T>(data, hash);
+        throw new GalaChainResponseError<T>(data, hash, response.status);
       } else if (data?.Status !== GalaChainResponseType.Success) {
         throw Object.assign(new Error("Chain response is missing a status"), { Hash: hash });
       } else {
