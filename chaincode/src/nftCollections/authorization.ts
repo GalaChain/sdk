@@ -193,11 +193,11 @@ export async function revokeNftCollectionAuthorization(
 
   // Removing yourself must leave at least one member that can still act on the collection,
   // so membership stays recoverable. A stored alias may be one that cannot authenticate (for
-  // example a key that was never registered), which would strand the collection even though
-  // the list is not empty. Require a remaining member that has a registered public key.
+  // example a retired address), which would strand the collection even though the list is
+  // not empty. Require a remaining member that some supported authentication mode accepts.
   if (resolvedUser === ctx.callingUser) {
     const remaining = authorization.authorizedUsers.filter((user) => user !== resolvedUser);
-    if (!(await anyMemberHasRegisteredKey(ctx, remaining))) {
+    if (!(await anyMemberCanAuthenticate(ctx, remaining))) {
       throw new CannotRevokeLastCollectionUserError(collection);
     }
   }
@@ -207,15 +207,32 @@ export async function revokeNftCollectionAuthorization(
   return authorization;
 }
 
-async function anyMemberHasRegisteredKey(ctx: GalaChainContext, users: UserAlias[]): Promise<boolean> {
+async function anyMemberCanAuthenticate(ctx: GalaChainContext, users: UserAlias[]): Promise<boolean> {
   for (const user of users) {
-    const publicKey = await PublicKeyService.getPublicKey(ctx, user);
-    if (publicKey !== undefined) {
+    if (await canAuthenticateAs(ctx, user)) {
       return true;
     }
   }
 
   return false;
+}
+
+async function canAuthenticateAs(ctx: GalaChainContext, user: UserAlias): Promise<boolean> {
+  // A key registered under the alias, including a stable eth| alias after rotation.
+  if ((await PublicKeyService.getPublicKey(ctx, user)) !== undefined) {
+    return true;
+  }
+
+  // A self-custody eth| account signs with the key of its address, unless that address was
+  // retired by a rotation or now belongs to a differently named account.
+  if (user.startsWith("eth|")) {
+    const profile = await PublicKeyService.getUserProfile(ctx, user.slice("eth|".length));
+    return profile === undefined || profile.alias === user;
+  }
+
+  // A multisig account whose roster can still reach its quorum.
+  const profile = await PublicKeyService.getUserProfile(ctx, user);
+  return profile?.signers !== undefined && profile.signers.length >= profile.signatureQuorum;
 }
 
 export async function fetchNftCollectionAuthorization(

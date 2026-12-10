@@ -12,7 +12,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { NftCollectionAuthorization, NftCollectionNameReservation, UserRef } from "@gala-chain/api";
+import {
+  NftCollectionAuthorization,
+  NftCollectionNameReservation,
+  UP_INDEX_KEY,
+  UserAlias,
+  UserProfile,
+  UserRef,
+  signatures
+} from "@gala-chain/api";
 import { fixture, users, writesMap } from "@gala-chain/test";
 import { plainToInstance } from "class-transformer";
 
@@ -486,5 +494,39 @@ describe("revokeNftCollectionAuthorization", () => {
     // Then
     expect(result.authorizedUsers).toEqual(expected.authorizedUsers);
     expect(getWrites()).toEqual(writesMap(expected));
+  });
+
+  it.each([
+    ["an unregistered self-custody eth| account", false],
+    ["a multisig account", true]
+  ])("should allow self-removal when the remaining member is %s", async (_kind, multisig) => {
+    // Given
+    const successor = multisig
+      ? ("client|collection-multisig" as UserAlias)
+      : (`eth|${signatures.getEthAddress(signatures.genKeyPair().publicKey)}` as UserAlias);
+    const saved = existingAuthorization([users.testUser1.identityKey, successor].sort());
+    const multisigProfile = plainToInstance(UserProfile, {
+      alias: successor,
+      roles: [...UserProfile.DEFAULT_ROLES],
+      signers: [users.testUser2.identityKey, users.testUser3.identityKey],
+      signatureQuorum: 2
+    });
+
+    const f = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(saved);
+    if (multisig) {
+      await f.ctx.stub.putState(
+        f.ctx.stub.createCompositeKey(UP_INDEX_KEY, [successor]),
+        Buffer.from(multisigProfile.serialize())
+      );
+      await f.ctx.stub.flushWrites();
+    }
+
+    // When
+    const result = await revokeNftCollectionAuthorization(f.ctx, collection, users.testUser1.identityKey);
+
+    // Then
+    expect(result.authorizedUsers).toEqual([successor]);
   });
 });
