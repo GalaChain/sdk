@@ -272,6 +272,12 @@ export abstract class GalaContract extends Contract {
   public async DryRun(ctx: GalaChainContext, dto: DryRunDto): Promise<DryRunResultDto> {
     const method = getApiMethod(this, dto.method);
 
+    // A nested dry run would record its simulated writes in this dry run's write cache and
+    // report them as this simulation's effects. Simulate the target method directly instead.
+    if (method.methodName === "DryRun") {
+      throw new ValidationFailedError("A dry run cannot simulate another dry run");
+    }
+
     // We need to deserialize the internal dto again to avoid issues with deserialization of nested classes.
     const internalDto = dto.dto
       ? ChainCallDTO.deserialize(ChainCallDTO, dto.dto as unknown as Record<string, unknown>)
@@ -341,10 +347,22 @@ export abstract class GalaContract extends Contract {
     // A failed simulated method keeps only the replay reservations that a real failed
     // transaction would keep (see afterTransaction's Error branch); its business writes
     // and deletes are discarded, so report the same effective set here.
-    const effectiveWrites = GalaChainResponse.isError(response)
+    const stagedWrites = GalaChainResponse.isError(response)
       ? UniqueTransactionService.pickUniqueTransactionWrites(gcStub.getWrites())
       : gcStub.getWrites();
-    const effectiveDeletes = GalaChainResponse.isError(response) ? {} : gcStub.getDeletes();
+    const effectiveDeletes: Record<string, true> = GalaChainResponse.isError(response)
+      ? {}
+      : { ...gcStub.getDeletes() };
+
+    // Fabric treats a put of an empty value as a delete, so report it as one.
+    const effectiveWrites: Record<string, Uint8Array> = {};
+    for (const [key, value] of Object.entries(stagedWrites)) {
+      if (value.length === 0) {
+        effectiveDeletes[key] = true;
+      } else {
+        effectiveWrites[key] = value;
+      }
+    }
 
     return await createValidDTO(DryRunResultDto, {
       response,

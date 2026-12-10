@@ -347,6 +347,51 @@ describe("GalaContract.DryRun", () => {
     });
   });
 
+  it("should report an empty put as a delete", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "PutKv",
+      callerPublicKey,
+      dto: { key: "emptied-key", value: "", uniqueKey: "unique-key-empty" }
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: { Status: GalaChainResponseType.Success },
+          deletes: { "emptied-key": true }
+        })
+      )
+    );
+    expect(Object.keys((response as { Data: { writes: object } }).Data.writes)).not.toContain("emptied-key");
+  });
+
+  it("should reject a dry run of a dry run", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const innerDryRun = await createValidDTO(DryRunDto, {
+      method: "PutKv",
+      callerPublicKey,
+      dto: { key: "nested-key", value: "zerg", uniqueKey: "unique-key-nested" }
+    });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "DryRun",
+      callerPublicKey,
+      dto: instanceToPlain(innerDryRun) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("cannot simulate another dry run"));
+  });
+
   it("should accept an inner dto that names the simulated operation", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
