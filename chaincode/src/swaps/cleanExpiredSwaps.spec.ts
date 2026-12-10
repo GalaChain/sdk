@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ChainObject,
   TokenInstanceQuantity,
   TokenSwapRequest,
   TokenSwapRequestInstanceOffered,
@@ -125,6 +126,34 @@ describe("cleanTokenSwaps use comparison", () => {
     // Then
     const deletedKeys = [swap, ...indexes].map((o) => o.getCompositeKey());
     expect(Object.keys(getWrites()).sort()).toEqual(deletedKeys.sort());
+  });
+
+  it("deletes a legacy swap at the key it is stored under, not the key its fields produce", async () => {
+    // Given
+    const legacy = swapWithUses("1", "1");
+    legacy.swapRequestId = "";
+    const legacyKey = ChainObject.getCompositeKeyFromParts(TokenSwapRequest.INDEX_KEY, [
+      `${legacy.created}`,
+      "legacy-key-format",
+      legacy.txid
+    ]);
+    // A live swap that occupies the key the legacy record's fields produce today
+    const sibling = swapWithUses("5", "0");
+    sibling.txid = legacy.txid;
+    sibling.swapRequestId = sibling.getCompositeKey();
+    expect(sibling.getCompositeKey()).toEqual(legacy.getCompositeKey());
+
+    const { ctx, getWrites } = fixture(GalaChainTokenContract)
+      .savedKVState({ key: legacyKey, value: legacy.serialize() })
+      .savedState(sibling);
+
+    // When
+    await cleanTokenSwaps(ctx, { swapRequestIds: [legacyKey] });
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(Object.keys(getWrites())).toContain(legacyKey);
+    expect(Object.keys(getWrites())).not.toContain(sibling.getCompositeKey());
   });
 
   it("keeps cleaning other swaps when one record cannot be deindexed and reports it as skipped", async () => {

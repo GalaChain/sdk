@@ -44,21 +44,36 @@ export async function cleanTokenSwaps(
   data: CleanTokenSwapsParams
 ): Promise<CleanTokenSwapsResponse> {
   let results: TokenSwapRequest[] = [];
+  // The key each record was read from. A legacy record can live at a key that differs from
+  // the one its fields produce today, so delete it at the key it was actually found under.
+  let storedKeys: string[] = [];
 
   if (data.swapRequestIds === undefined) {
-    results = await getObjectsByPartialCompositeKey(ctx, TokenSwapRequest.INDEX_KEY, [], TokenSwapRequest);
+    results = await getObjectsByPartialCompositeKey(
+      ctx,
+      TokenSwapRequest.INDEX_KEY,
+      [],
+      TokenSwapRequest,
+      undefined,
+      (keyParts) => {
+        storedKeys.push(ChainObject.getCompositeKeyFromParts(TokenSwapRequest.INDEX_KEY, keyParts));
+        return true;
+      }
+    );
   } else {
     results = await getObjectsByKeys(ctx, TokenSwapRequest, data.swapRequestIds);
+    storedKeys = data.swapRequestIds;
   }
 
   const deletes: TokenSwapRequest[] = [];
   const skipped: TokenSwapRequest[] = [];
 
-  for (const swap of results) {
+  for (let i = 0; i < results.length; i++) {
+    const swap = results[i];
     const usesExhausted = swap.uses.isLessThanOrEqualTo(swap.usesSpent);
     if ((swap.expires !== 0 && swap.expires <= ctx.txUnixTime) || usesExhausted) {
       try {
-        await deindexTokenSwapRequest(ctx, swap);
+        await deindexTokenSwapRequest(ctx, swap, storedKeys[i]);
       } catch (e) {
         if (e instanceof InvalidCompositeKeyError) {
           // A legacy record whose key cannot form a valid nested composite key
@@ -102,13 +117,17 @@ async function deleteIndexIfExists<T extends ChainObject>(
   }
 }
 
-export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: TokenSwapRequest) {
+export async function deindexTokenSwapRequest(
+  ctx: GalaChainContext,
+  swap: TokenSwapRequest,
+  storedKey: string = swap.getCompositeKey()
+) {
   const { offeredBy, offeredTo, offered, wanted } = swap;
 
   // A legacy record may lack a stored swapRequestId. Fall back to the key the
   // primary record lives at, matching how index repair backfills a missing id,
   // so deindexing proceeds instead of failing on an empty id.
-  const swapRequestId = swap.swapRequestId || swap.getCompositeKey();
+  const swapRequestId = swap.swapRequestId || storedKey;
   const nestedSwapRequestId = NestedCompositeKeyPart.from(swapRequestId);
 
   const offeredByIndexKey = ChainObject.getCompositeKeyFromParts(TokenSwapRequestOfferedBy.INDEX_KEY, [
@@ -149,7 +168,7 @@ export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: Token
     await deleteIndexIfExists(ctx, TokenSwapRequestInstanceWanted, wantedInstanceIndexKey);
   }
 
-  await deleteChainObject(ctx, swap);
+  await ctx.stub.deleteState(storedKey);
 
   return swap;
 }
