@@ -837,7 +837,7 @@ describe("invokeChaincode", () => {
     expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1", args, "other-channel");
   });
 
-  it("should allow a same-channel DryRun invocation during a simulation", async () => {
+  it("should reject a same-channel invocation named DryRun during a simulation", async () => {
     // Given
     const internalStub = new TestChaincodeStub([], {}, {});
     internalStub.invokeChaincode = jest.fn(internalStub.invokeChaincode);
@@ -847,11 +847,27 @@ describe("invokeChaincode", () => {
     const channel = internalStub.getChannelID();
 
     // When
-    const result = await gcStub.invokeChaincode("chaincode-1", dryRunArgs, channel);
+    const result = await gcStub.invokeChaincode("chaincode-1", dryRunArgs, channel).catch((e) => e);
 
     // Then
-    expect(result).toEqual(successInvoke);
-    expect(internalStub.invokeChaincode).toHaveBeenCalledWith("chaincode-1", dryRunArgs, channel);
+    expect(result).toEqual(new SimulatedInvokeChaincodeError("chaincode-1", dryRunArgs, channel));
+    expect(internalStub.invokeChaincode).not.toHaveBeenCalled();
+  });
+
+  it("should refuse to flush writes during a simulation of a writable stub", async () => {
+    // Given
+    const internalStub = new TestChaincodeStub([], {}, {});
+    internalStub.putState = jest.fn(internalStub.putState);
+    const gcStub = createGalaChainStub(internalStub, false, undefined);
+    await gcStub.putState("key", Buffer.from("value"));
+    gcStub.setSimulation(true);
+
+    // When
+    const result = await gcStub.flushWrites().catch((e) => e);
+
+    // Then
+    expect(result).toBeInstanceOf(NotImplementedError);
+    expect(internalStub.putState).not.toHaveBeenCalled();
   });
 
   it("should allow a same-channel invocation when not simulating", async () => {

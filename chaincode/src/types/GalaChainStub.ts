@@ -396,9 +396,10 @@ class StubCache {
         // During a simulation (dry run or a read-only batch evaluate) the local write
         // cache is never committed, but Fabric still joins same-channel invoked-chaincode
         // writes to the enclosing transaction. Reject such calls so a simulation cannot
-        // leave external effects behind. Cross-channel invocations run as queries and do
-        // not persist, and a nested DryRun is itself a simulation.
-        if (this.isSimulation && !isDryRun && effectiveChannel === this.stub.getChannelID()) {
+        // leave external effects behind, whatever the target method is named: a target
+        // can mutate state under any name. Cross-channel invocations run as queries and
+        // do not persist.
+        if (this.isSimulation && effectiveChannel === this.stub.getChannelID()) {
           throw new SimulatedInvokeChaincodeError(targetName, args, effectiveChannel);
         }
 
@@ -493,6 +494,12 @@ class StubCache {
       async () => {
         if (this.isReadOnly) {
           throw new NotImplementedError("Cannot flush writes in read-only mode");
+        }
+
+        // A simulation's writes are never committed, and the simulation flag can be set
+        // after this stub was created writable, so check it on every flush as well.
+        if (this.isSimulation) {
+          throw new NotImplementedError("Cannot flush writes during a simulation");
         }
 
         // The flags cover one transaction. A stub reused across calls, as in unit test
