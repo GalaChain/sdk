@@ -168,7 +168,16 @@ async function applySavedRequest(
     isMultisig: false
   };
 
-  return GalaChainResponse.Wrap(handler(ctx, request.params));
+  // Normalize the way the transaction decorator does: a handler that returns an error
+  // envelope has failed, so its writes must not be merged as a success.
+  const result = await handler(ctx, request.params);
+  const response = result instanceof GalaChainResponse ? result : GalaChainResponse.Success(result);
+  if (!GalaChainResponse.isSuccess(response) && !GalaChainResponse.isError(response)) {
+    throw new RuntimeError(
+      `Request handler returned a response with an unsupported status: ${response.Status}`
+    );
+  }
+  return response;
 }
 
 export async function hasPendingApplyRequests(

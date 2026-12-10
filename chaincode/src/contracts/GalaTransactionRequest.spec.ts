@@ -14,6 +14,7 @@
  */
 import {
   ApplyRequestsDto,
+  GalaChainResponse,
   GalaChainResponseType,
   RangedChainObject,
   UpdateUserRolesDto,
@@ -173,6 +174,42 @@ describe("saveRequest duplicate key", () => {
     // Then
     expect(first).toEqual({ scheduled: true });
     expect(second).toEqual({ scheduled: true });
+  });
+});
+
+describe("applySavedRequests handler results", () => {
+  it("treats a returned error response as a failure and discards its writes", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ApplyPutKv"]: async (sandboxCtx, params) => {
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return GalaChainResponse.Error(new Error("handler failed"));
+      }
+    };
+
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const applied = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(applied).toHaveLength(1);
+    expect(applied[0].result.Status).toEqual(GalaChainResponseType.Error);
+    expect(ctx.stub.getWrites()["queued-key"]).toBeUndefined();
   });
 });
 
