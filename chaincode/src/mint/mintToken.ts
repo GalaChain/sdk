@@ -159,7 +159,11 @@ async function mintTokenInternal(
   };
 
   let applicableAllowanceResponse: TokenAllowance[] =
-    applicableAllowances ?? (await fetchAllowances(ctx, fetchAllowancesData));
+    applicableAllowances !== undefined
+      ? await Promise.all(
+          applicableAllowances.map((a) => getObjectByKey(ctx, TokenAllowance, a.getCompositeKey()))
+        )
+      : await fetchAllowances(ctx, fetchAllowancesData);
 
   // Filter allowances to only include those granted by current authorities
   applicableAllowanceResponse = applicableAllowanceResponse.filter((allowance) =>

@@ -56,21 +56,25 @@ export async function writeMintRequest(
   try {
     const pending = await getRangedObjectByKey(ctx, TokenMintRequest, pendingKey.getRangedKey());
 
-    // A merge from a different requestor would otherwise be attributed only to the first requestor.
-    // Keep a per-requestor breakdown once that happens, so later attribution is recoverable.
     if (pending.requestor !== callingUser || pending.contributions !== undefined) {
-      const newContribution = new TokenMintRequestContribution();
-      newContribution.requestor = callingUser;
-      newContribution.quantity = quantity;
-
-      pending.contributions = (
-        pending.contributions ?? [
+      if (pending.contributions === undefined) {
+        pending.contributions = [
           Object.assign(new TokenMintRequestContribution(), {
             requestor: pending.requestor,
             quantity: pending.quantity
           })
-        ]
-      ).concat([newContribution]);
+        ];
+      }
+
+      const existing = pending.contributions.find((c) => c.requestor === callingUser);
+      if (existing !== undefined) {
+        existing.quantity = existing.quantity.plus(quantity);
+      } else {
+        const newContribution = new TokenMintRequestContribution();
+        newContribution.requestor = callingUser;
+        newContribution.quantity = quantity;
+        pending.contributions.push(newContribution);
+      }
     }
 
     pending.quantity = pending.quantity.plus(quantity);

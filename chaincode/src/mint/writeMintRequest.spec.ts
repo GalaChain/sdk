@@ -82,6 +82,41 @@ describe("writeMintRequest", () => {
     expect(second.contributions).toBeUndefined();
   });
 
+  it("coalesces per-requestor contributions instead of appending duplicate entries", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract)
+      .registeredUsers(users.admin, users.testUser2)
+      .savedState(currency.tokenClass())
+      .savedRangeState([]);
+
+    // When — three merges: admin, testUser2, then testUser2 again
+    await writeMintRequest(ctx as GalaChainContext, {
+      tokenClassKey,
+      callingUser: users.admin.identityKey,
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("1")
+    });
+    await writeMintRequest(ctx as GalaChainContext, {
+      tokenClassKey,
+      callingUser: users.testUser2.identityKey,
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("2")
+    });
+    const third = await writeMintRequest(ctx as GalaChainContext, {
+      tokenClassKey,
+      callingUser: users.testUser2.identityKey,
+      owner: users.testUser1.identityKey,
+      quantity: new BigNumber("4")
+    });
+
+    // Then — testUser2's contributions are summed into one entry, not appended
+    expect(third.quantity).toEqual(new BigNumber("7"));
+    expect(third.contributions).toEqual([
+      { requestor: users.admin.identityKey, quantity: new BigNumber("1") },
+      { requestor: users.testUser2.identityKey, quantity: new BigNumber("6") }
+    ]);
+  });
+
   it("instance of TokenMintRequest returned from a merge is still a valid TokenMintRequest", async () => {
     // Given
     const { ctx } = fixture(GalaChainTokenContract)

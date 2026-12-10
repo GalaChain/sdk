@@ -202,7 +202,7 @@ describe("fetchKnownBurnCount", () => {
     expect(result.toNumber()).toEqual(cohortSize);
   });
 
-  it("rejects counters that share the oldest created time but record different baselines", async () => {
+  it("reconstructs correctly when a tied-time cohort has mixed baselines from cross-block commits", async () => {
     // Given
     const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
 
@@ -213,37 +213,77 @@ describe("fetchKnownBurnCount", () => {
       .toFixed(0)
       .padStart(22, "0");
 
-    // Two counters written for the same class share one created time but record different
-    // baselines, which cannot both be correct.
-    const zeroBaseline = plainToInstance(TokenBurnCounter, {
+    // Two counters share created time T but were committed in different blocks.
+    // The second saw the first's effect, so its baseline is higher.
+    const earlyCommit = plainToInstance(TokenBurnCounter, {
       ...token,
       timeKey,
       burnedBy: users.testUser1.identityKey,
       instance: new BigNumber(1),
       totalKnownBurnsCount: new BigNumber(0),
       created: 1,
-      quantity: new BigNumber(1),
+      quantity: new BigNumber(5),
       referenceId: "ref-1",
       epoch: "0"
     });
-    const knownBaseline = plainToInstance(TokenBurnCounter, {
+    const lateCommit = plainToInstance(TokenBurnCounter, {
       ...token,
       timeKey,
       burnedBy: users.testUser1.identityKey,
       instance: new BigNumber(2),
-      totalKnownBurnsCount: new BigNumber(100),
+      totalKnownBurnsCount: new BigNumber(5),
       created: 1,
-      quantity: new BigNumber(1),
+      quantity: new BigNumber(3),
       referenceId: "ref-2",
       epoch: "0"
     });
 
-    fx.savedRangeState([zeroBaseline, knownBaseline]);
+    fx.savedRangeState([earlyCommit, lateCommit]);
 
-    // When & Then
-    await expect(fetchKnownBurnCount(fx.ctx, token)).rejects.toThrow(
-      `recorded different baselines for token class ` +
-        `${token.collection}|${token.category}|${token.type}|${token.additionalKey}`
+    // When
+    const result = await fetchKnownBurnCount(fx.ctx, token);
+
+    // Then — the higher baseline (5) already includes the lower-baseline counter's
+    // quantity, so only the higher-baseline counter's own quantity is added: 5 + 3 = 8.
+    expect(result.toNumber()).toEqual(8);
+  });
+
+  it("handles three-way mixed baselines across the same created time", async () => {
+    // Given
+    const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
+
+    const fx = fixture(GalaChainTokenContract);
+
+    const timeKey = new BigNumber(inverseTime(fx.ctx, lookbackTimeOffset))
+      .plus(1000)
+      .toFixed(0)
+      .padStart(22, "0");
+
+    // Three counters at the same created time committed across three blocks.
+    const counters = [
+      { instance: 1, totalKnownBurnsCount: 0, quantity: 5 },
+      { instance: 2, totalKnownBurnsCount: 5, quantity: 2 },
+      { instance: 3, totalKnownBurnsCount: 7, quantity: 3 }
+    ].map((c) =>
+      plainToInstance(TokenBurnCounter, {
+        ...token,
+        timeKey,
+        burnedBy: users.testUser1.identityKey,
+        instance: new BigNumber(c.instance),
+        totalKnownBurnsCount: new BigNumber(c.totalKnownBurnsCount),
+        created: 1,
+        quantity: new BigNumber(c.quantity),
+        referenceId: `ref-${c.instance}`,
+        epoch: "0"
+      })
     );
+
+    fx.savedRangeState(counters);
+
+    // When
+    const result = await fetchKnownBurnCount(fx.ctx, token);
+
+    // Then — max baseline is 7, only the counter at baseline 7 adds its quantity: 7 + 3 = 10.
+    expect(result.toNumber()).toEqual(10);
   });
 });

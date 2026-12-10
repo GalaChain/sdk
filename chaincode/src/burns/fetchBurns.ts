@@ -14,7 +14,6 @@
  */
 import {
   ChainObject,
-  ConflictError,
   FetchBurnsDto,
   RangedChainObject,
   TokenBurn,
@@ -198,17 +197,11 @@ export async function fetchKnownBurnCount(
         // timeKey is a string padded with leading zeros. BigNumber will parse into an integer.
         // const entryTime = new BigNumber(entry.timeKey);
 
-        // Entries are read most recent first. Once the minimum window is covered,
-        // keep reading while the oldest retained entry shares a baseline with
-        // still-older entries, which happens when a batch writes many counters
-        // against the same pre-batch baseline. Stop only when an older entry
-        // reports a strictly lower baseline, because at that boundary the oldest
-        // retained entry's baseline already accounts for every older entry and no
-        // quantity is dropped.
         if (
           !seekingFirstResult &&
           resultsCount >= minResults &&
           previousRequests.length > 0 &&
+          entry.created < previousRequests[0].created &&
           entry.totalKnownBurnsCount.isLessThan(previousRequests[0].totalKnownBurnsCount)
         ) {
           break;
@@ -231,40 +224,25 @@ export async function fetchKnownBurnCount(
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
-  // Invariant: counters written for one token class in a single transaction share the oldest
-  // created time in this window and all record the same baseline (see burnTokens, which computes
-  // the baseline once per class per transaction). Use that shared baseline once and add each
-  // counter's quantity once below. If counters that share the oldest created time record different
-  // baselines the stored data is inconsistent, so fail naming the class rather than taking
-  // whichever counter happens to sort first by key.
-  const oldestCreated: number | undefined =
-    previousRequests.length > 0 ? previousRequests[0].created : undefined;
-
-  const tiedCounters = previousRequests.filter((entry) => entry.created === oldestCreated);
-
+  // Counters committed in later blocks carry a higher baseline that already accounts for
+  // every earlier counter's quantity. Take the maximum baseline across the window and add
+  // only the quantities of counters that share it; lower-baseline counters are already
+  // included in the higher baseline.
   let startingKnownBurnsCount: BigNumber = new BigNumber("0");
 
-  if (tiedCounters.length > 0) {
-    const baseline = tiedCounters[0].totalKnownBurnsCount;
-
-    const differingBaseline = tiedCounters.some((entry) => !entry.totalKnownBurnsCount.isEqualTo(baseline));
-
-    if (differingBaseline) {
-      const tokenClassKey = [token.collection, token.category, token.type, token.additionalKey].join("|");
-
-      throw new ConflictError(
-        `Burn counters sharing the oldest created time recorded different baselines ` +
-          `for token class ${tokenClassKey}.`
-      );
-    }
-
-    startingKnownBurnsCount = baseline;
+  if (previousRequests.length > 0) {
+    startingKnownBurnsCount = previousRequests.reduce(
+      (max, entry) => BigNumber.max(max, entry.totalKnownBurnsCount),
+      previousRequests[0].totalKnownBurnsCount
+    );
   }
 
   let updatedKnownBurnsCount: BigNumber = new BigNumber(startingKnownBurnsCount);
 
   for (const entry of previousRequests) {
-    updatedKnownBurnsCount = updatedKnownBurnsCount.plus(entry.quantity);
+    if (entry.totalKnownBurnsCount.isEqualTo(startingKnownBurnsCount)) {
+      updatedKnownBurnsCount = updatedKnownBurnsCount.plus(entry.quantity);
+    }
   }
 
   return updatedKnownBurnsCount;
