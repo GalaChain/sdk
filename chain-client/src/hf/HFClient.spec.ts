@@ -126,6 +126,49 @@ describe("Fabric client request options", () => {
     await expect(pending).rejects.toThrow();
   });
 
+  it("does not submit after the caller aborts while the contract is still connecting", async () => {
+    // Given a contract that becomes ready only after the caller aborts
+    const submit = jest.fn().mockResolvedValue(successBuffer);
+    const createTransaction = jest.fn(() => ({ submit, evaluate: submit }));
+    let connect: (value: unknown) => void = () => undefined;
+    const connecting = new Promise((resolve) => (connect = resolve));
+    const createContractPromise = jest.fn().mockReturnValue(connecting);
+    const client = new HFClient(builder, "admin", contractConfig, createContractPromise);
+    const controller = new AbortController();
+
+    // When
+    const pending = client.submitTransaction("TransferToken", undefined, undefined, {
+      signal: controller.signal
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    connect({ contract: { createTransaction }, gateway: { disconnect: jest.fn() }, network: {} });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Then
+    expect(createTransaction).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("does not submit after a same-turn abort on a connected client", async () => {
+    // Given
+    const submit = jest.fn().mockResolvedValue(successBuffer);
+    const { client, createTransaction } = makeClient(submit);
+    await client.contract;
+    const controller = new AbortController();
+
+    // When
+    const pending = client.submitTransaction("TransferToken", undefined, undefined, {
+      signal: controller.signal
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Then
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
   it("resolves a transaction that completes within the requested timeout", async () => {
     // Given
     const submit = jest.fn().mockResolvedValue(successBuffer);

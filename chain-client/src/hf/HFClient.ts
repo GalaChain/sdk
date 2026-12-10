@@ -40,8 +40,11 @@ function abortError(signal: AbortSignal): Error {
 // timeout and abort signal. The Fabric SDK cannot stop an already-dispatched operation,
 // so a submitted write may still commit after the caller stops waiting; the returned
 // promise only reflects when the caller stops waiting, not the final ledger state.
+// The operation receives ensureStillWanted, which throws once the caller has stopped
+// waiting; call it after any wait and right before dispatching to Fabric, so a request
+// that was cancelled or timed out before dispatch is never dispatched later.
 async function runWithRequestOptions<R>(
-  operation: () => Promise<R>,
+  operation: (ensureStillWanted: () => void) => Promise<R>,
   options?: ChainClientRequestOptions
 ): Promise<R> {
   const signal = options?.signal;
@@ -51,11 +54,19 @@ async function runWithRequestOptions<R>(
 
   const timeoutMs = options?.timeoutMs;
   if (timeoutMs === undefined && signal === undefined) {
-    return operation();
+    return operation(() => undefined);
   }
 
   return new Promise<R>((resolve, reject) => {
     let settled = false;
+    const ensureStillWanted = () => {
+      if (signal?.aborted) {
+        throw abortError(signal);
+      }
+      if (settled) {
+        throw new Error("The request was cancelled before it was dispatched");
+      }
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (settle: () => void) => {
@@ -86,7 +97,7 @@ async function runWithRequestOptions<R>(
       signal.addEventListener("abort", onAbort);
     }
 
-    operation().then(
+    operation(ensureStillWanted).then(
       (result) => finish(() => resolve(result)),
       (error: unknown) => finish(() => reject(error))
     );
@@ -161,8 +172,9 @@ export class HFClient extends ChainClient {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = dto ? serialize(dto) : undefined;
 
-    const responseString = await runWithRequestOptions(async () => {
+    const responseString = await runWithRequestOptions(async (ensureStillWanted) => {
       const contract = await this.contract;
+      ensureStillWanted();
       const transaction = contract.createTransaction(method);
 
       const responseBuffer =
@@ -183,8 +195,9 @@ export class HFClient extends ChainClient {
     const [dto, responseType] = isClassType(dtoOrResp) ? [undefined, dtoOrResp] : [dtoOrResp, resp];
     const serialized = dto ? serialize(dto) : undefined;
 
-    const responseString = await runWithRequestOptions(async () => {
+    const responseString = await runWithRequestOptions(async (ensureStillWanted) => {
       const contract = await this.contract;
+      ensureStillWanted();
       const transaction = contract.createTransaction(method);
 
       const responseBuffer =
