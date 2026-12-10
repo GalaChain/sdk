@@ -120,6 +120,8 @@ const genericMessage =
   "Expected string following the format of 'client|<user-id>', or 'eth|<checksumed-eth-addr>', " +
   "or valid system-level username.";
 
+const MAX_CACHED_VALUE_LENGTH = 256;
+
 @ValidatorConstraint({ async: false })
 class IsUserAliasConstraint implements ValidatorConstraintInterface {
   // Set by validate() right before class-validator calls defaultMessage() for the same value,
@@ -132,8 +134,11 @@ class IsUserAliasConstraint implements ValidatorConstraintInterface {
       return false;
     }
     const result = validateUserAlias(value);
-    this.lastValidatedValue = value;
-    this.lastValidationResult = result;
+    // Only a short string is kept: the constraint instance outlives the request, so caching an
+    // object or a long string would keep request data alive after validation.
+    const cacheable = typeof value === "string" && value.length <= MAX_CACHED_VALUE_LENGTH;
+    this.lastValidatedValue = cacheable ? value : undefined;
+    this.lastValidationResult = cacheable ? result : undefined;
 
     if (requiresClientAliasOnly(args)) {
       return meansValidUserAlias(result) && (value as string)?.startsWith("client|");

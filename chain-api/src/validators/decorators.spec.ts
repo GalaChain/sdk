@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ArrayNotEmpty, IsOptional, registerDecorator } from "class-validator";
+import { ArrayNotEmpty, IsInt, IsOptional, registerDecorator } from "class-validator";
 
 import { ChainCallDTO } from "../types";
 import { ArrayUniqueObjects, IsBoundedObject, IsWholeNumber, ValidateNestedAllowUnknown } from "./decorators";
@@ -179,6 +179,39 @@ describe("ValidateNestedAllowUnknown", () => {
     // Then
     expect(output.length).toBeGreaterThan(0);
     expect(counter.calls).toBe(1);
+  });
+
+  it("should report each failing value's own nested errors", async () => {
+    // Given
+    class Nested extends ChainCallDTO {
+      @IsOptional()
+      @IsInt()
+      first?: unknown;
+
+      @IsOptional()
+      @IsInt()
+      second?: unknown;
+    }
+    class Outer extends ChainCallDTO {
+      @ValidateNestedAllowUnknown()
+      nested?: unknown;
+    }
+    const failingFirst = new Outer();
+    failingFirst.nested = Object.assign(new Nested(), { first: 1.5 });
+    const failingSecond = new Outer();
+    failingSecond.nested = Object.assign(new Nested(), { second: 2.5 });
+
+    // When
+    const [firstError] = await failingFirst.validate();
+    const [secondError] = await failingSecond.validate();
+
+    // Then
+    const firstMessage = Object.values(firstError.constraints ?? {}).join(" ");
+    const secondMessage = Object.values(secondError.constraints ?? {}).join(" ");
+    expect(firstMessage).toContain("first");
+    expect(firstMessage).not.toContain("second");
+    expect(secondMessage).toContain("second");
+    expect(secondMessage).not.toContain("first");
   });
 });
 

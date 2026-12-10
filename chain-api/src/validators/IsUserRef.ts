@@ -74,6 +74,8 @@ const genericMessage =
   "Expected a valid user alias ('client|<user-id>', or 'eth|<checksumed-eth-addr>', " +
   "or valid system-level username), or valid Ethereum address.";
 
+const MAX_CACHED_VALUE_LENGTH = 256;
+
 @ValidatorConstraint({ async: false })
 class IsUserRefConstraint implements ValidatorConstraintInterface {
   // Set by validate() right before class-validator calls defaultMessage() for the same value,
@@ -86,8 +88,11 @@ class IsUserRefConstraint implements ValidatorConstraintInterface {
       return false;
     }
     const result = validateUserRef(value);
-    this.lastValidatedValue = value;
-    this.lastValidationResult = result;
+    // Only a short string is kept: the constraint instance outlives the request, so caching an
+    // object or a long string would keep request data alive after validation.
+    const cacheable = typeof value === "string" && value.length <= MAX_CACHED_VALUE_LENGTH;
+    this.lastValidatedValue = cacheable ? value : undefined;
+    this.lastValidationResult = cacheable ? result : undefined;
     return meansValidUserRef(result);
   }
 

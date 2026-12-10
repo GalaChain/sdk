@@ -399,10 +399,9 @@ export function IsStringOrNumber(maxStringLength?: number, validationOptions?: V
  */
 export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string): void {
-    // Set by validate() right before class-validator calls defaultMessage() for the same value,
-    // so the failure message can reuse the nested errors instead of validating the subtree again.
-    let lastValidatedValue: unknown;
-    let lastErrors: ReturnType<typeof validateSync> | undefined;
+    // Filled by validate() for a failing value, so defaultMessage() can reuse the nested errors
+    // instead of validating the subtree again. Weakly keyed, so it never keeps a request alive.
+    const failedErrors = new WeakMap<object, ReturnType<typeof validateSync>>();
 
     registerDecorator({
       name: "validateNestedAllowUnknown",
@@ -415,12 +414,14 @@ export function ValidateNestedAllowUnknown(validationOptions?: ValidationOptions
             return false;
           }
           const errors = validateSync(value, PERMISSIVE_VALIDATION_OPTIONS);
-          lastValidatedValue = value;
-          lastErrors = errors;
+          if (errors.length > 0) {
+            failedErrors.set(value, errors);
+          }
           return errors.length === 0;
         },
         defaultMessage(args: ValidationArguments) {
-          const cachedErrors = args.value === lastValidatedValue ? lastErrors : undefined;
+          const cachedErrors =
+            args.value != null && typeof args.value === "object" ? failedErrors.get(args.value) : undefined;
           const errors =
             cachedErrors ??
             (args.value != null && typeof args.value === "object"
