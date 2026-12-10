@@ -151,6 +151,28 @@ describe("Fabric CA wallet", () => {
     expect(await (await second.wallet).get("user")).toBeUndefined();
   });
 
+  it("starts a new wallet when the trust root at the same path is replaced", async () => {
+    // Given
+    const certPath = path.join(directory, "ca-replaced.pem");
+    fs.writeFileSync(certPath, pem);
+    const profile = walletProfile("ca-replaced.example", { path: certPath });
+    const first = new CAClient("Org1MSP", "admin", "pw", profile);
+    const identity = {
+      credentials: { certificate: "cert", privateKey: "key" },
+      mspId: "Org1MSP",
+      type: "X.509"
+    };
+    await (await first.wallet).put("user", identity);
+
+    // When the CA and its root are replaced at the same path
+    fs.writeFileSync(certPath, expiredPem);
+    const second = new CAClient("Org1MSP", "admin", "pw", profile);
+
+    // Then
+    expect(second.wallet).not.toBe(first.wallet);
+    expect(await (await second.wallet).get("user")).toBeUndefined();
+  });
+
   it("reads tlsCACerts.path as certificate contents", () => {
     const certPath = path.join(directory, "ca.pem");
     fs.writeFileSync(certPath, pem);

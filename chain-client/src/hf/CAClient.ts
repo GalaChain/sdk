@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { X509Certificate, randomBytes } from "crypto";
+import { X509Certificate, createHash, randomBytes } from "crypto";
 import FabricCAServices from "fabric-ca-client";
 import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
@@ -467,7 +467,23 @@ const globalWallets = new Map<string, Promise<Wallet>>();
 function walletCacheKey(orgMsp: string, connectionProfile: Record<string, unknown>): string {
   const caHostName = getCAHostName(connectionProfile, orgMsp);
   const authorities = connectionProfile.certificateAuthorities as Record<string, unknown> | undefined;
-  return JSON.stringify(canonicalize([orgMsp, caHostName, authorities?.[caHostName] ?? null]));
+  const authority = authorities?.[caHostName] ?? null;
+  return JSON.stringify(canonicalize([orgMsp, caHostName, authority, trustRootFileDigest(authority)]));
+}
+
+// A trust root loaded from a file is identified by its contents, not its path, so replacing the
+// CA and its root at the same path starts a new wallet scope instead of reusing old identities.
+function trustRootFileDigest(authority: unknown): string | null {
+  const path = (authority as { tlsCACerts?: { path?: unknown } } | null)?.tlsCACerts?.path;
+  if (typeof path !== "string") {
+    return null;
+  }
+  try {
+    return createHash("sha256").update(fs.readFileSync(path)).digest("hex");
+  } catch {
+    // An unreadable root fails when the CA client is built; keep the scope key computable.
+    return null;
+  }
 }
 
 // Sorts object keys recursively so equivalent CA configurations produce the same cache
