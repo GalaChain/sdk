@@ -197,15 +197,22 @@ export abstract class ChainObject {
     return text.indexOf(ChainObject.ID_SPLIT_CHAR, 1) !== -1;
   }
 
+  static readonly EMPTY_KEY_SENTINEL = "␀";
+
   public static getStringKeyFromParts(parts: string[]): string {
     // "$" may be the first character of a part. "aaa" + "$bb" is "aaa$$bb".
     // Any later "$" in the part is rejected, including in a part that starts with "$", so
     // "aaa$" + "bb" and "$a$$b" + "$c" cannot produce the same string as other parts.
-    // An empty part is rejected, so "aaa" + "" + "bb" cannot produce "aaa$$bb" either.
+    // An empty part is encoded as EMPTY_KEY_SENTINEL (U+2400) so the round-trip is unambiguous.
     const texts = parts.map((part, index) => {
       const text = part === null || part === undefined ? "" : String(part);
+      if (text === ChainObject.EMPTY_KEY_SENTINEL) {
+        throw new InvalidCompositeKeyError(
+          `string key part at index ${index} collides with the empty-part sentinel`
+        );
+      }
       if (text.length === 0) {
-        throw new InvalidCompositeKeyError(`string key part at index ${index} is empty`);
+        return ChainObject.EMPTY_KEY_SENTINEL;
       }
       if (text.includes(ChainObject.MIN_UNICODE_RUNE_VALUE)) {
         throw new InvalidCompositeKeyError(`string key part at index ${index} contains a NUL character`);
@@ -231,7 +238,7 @@ export abstract class ChainObject {
         parts.push(raw[i]);
       }
     }
-    return parts;
+    return parts.map((p) => (p === ChainObject.EMPTY_KEY_SENTINEL ? "" : p));
   }
 
   public static getEncodableStringKeyFromParts(parts: string[]): string {

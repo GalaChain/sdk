@@ -247,15 +247,35 @@ it("allows $ only as the first character of a string key part", () => {
   expect(() => ChainObject.getStringKeyFromParts(["a\u0000b"])).toThrow(/NUL/);
 });
 
-it("rejects an empty string key part", () => {
-  // "a" + "" + "b" would otherwise produce the same string as "a" + "$b"
-  expect(() => ChainObject.getStringKeyFromParts(["a", "", "b"])).toThrow(/index 1 is empty/);
-  expect(() => ChainObject.getStringKeyFromParts(["a", undefined as unknown as string, "b"])).toThrow(
-    /index 1 is empty/
+it("round-trips empty string key parts via a sentinel", () => {
+  expect(ChainObject.getStringKeyFromParts(["a", "", "b"])).toEqual("a$␀$b");
+  expect(ChainObject.getPartsFromStringKey("a$␀$b")).toEqual(["a", "", "b"]);
+
+  expect(ChainObject.getStringKeyFromParts(["a", ""])).toEqual("a$␀");
+  expect(ChainObject.getPartsFromStringKey("a$␀")).toEqual(["a", ""]);
+
+  expect(ChainObject.getStringKeyFromParts([""])).toEqual("␀");
+  expect(ChainObject.getPartsFromStringKey("␀")).toEqual([""]);
+
+  expect(ChainObject.getStringKeyFromParts(["", ""])).toEqual("␀$␀");
+  expect(ChainObject.getPartsFromStringKey("␀$␀")).toEqual(["", ""]);
+
+  // null and undefined are coerced to empty
+  expect(ChainObject.getStringKeyFromParts(["a", undefined as unknown as string, "b"])).toEqual(
+    "a$␀$b"
   );
-  expect(ChainObject.getStringKeyFromParts(["a", "$b"])).toEqual("a$$b");
-  expect(() => ChainObject.getStringKeyFromParts(["a", ""])).toThrow(/index 1 is empty/);
-  expect(() => ChainObject.getStringKeyFromParts([""])).toThrow(/index 0 is empty/);
+  expect(ChainObject.getStringKeyFromParts(["a", null as unknown as string, "b"])).toEqual("a$␀$b");
+
+  // empty parts coexist with $-prefixed parts
+  expect(ChainObject.getStringKeyFromParts(["", "$b"])).toEqual("␀$$b");
+  expect(ChainObject.getPartsFromStringKey("␀$$b")).toEqual(["", "$b"]);
+
+  expect(ChainObject.getStringKeyFromParts(["$a", ""])).toEqual("$a$␀");
+  expect(ChainObject.getPartsFromStringKey("$a$␀")).toEqual(["$a", ""]);
+
+  // the sentinel character itself is rejected as a normal part value
+  expect(() => ChainObject.getStringKeyFromParts(["␀"])).toThrow(/empty-part sentinel/);
+  expect(() => ChainObject.getStringKeyFromParts(["a", "␀"])).toThrow(/empty-part sentinel/);
 });
 
 it("rejects a NUL character in a joined query prefix", () => {
