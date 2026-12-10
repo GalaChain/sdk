@@ -105,6 +105,7 @@ export default class DtoSign extends BaseCommand<typeof DtoSign> {
       signature?: string;
       signerPublicKey?: string;
       signerAddress?: string;
+      publicKeySignature?: string;
       domainName?: string;
       domain?: unknown;
       types?: unknown;
@@ -139,6 +140,15 @@ export default class DtoSign extends BaseCommand<typeof DtoSign> {
       dto.signerPublicKey === undefined &&
       dto.signerAddress === undefined
     ) {
+      // A new-key proof covers the DTO as it was when it was made; adding the signer
+      // identity now would leave the proof over a different payload.
+      if (dto.publicKeySignature !== undefined) {
+        this.error(
+          "DER signing would add signerPublicKey after publicKeySignature was created. Add " +
+            "signerPublicKey (or signerAddress) to the DTO before creating the new-key proof, then sign again.",
+          { exit: 1 }
+        );
+      }
       dto.signerPublicKey = signatures.getPublicKey(privateKey);
     }
 

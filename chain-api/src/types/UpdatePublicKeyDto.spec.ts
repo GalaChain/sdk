@@ -40,3 +40,39 @@ it("should allow to sign and verify public key with different signing schemes", 
   expect(regularSignatureValid).toBe(true);
   expect(publicKeySignatureValid).toBe(true);
 });
+
+it("refuses to add the signer public key for a DER signature after the new-key proof", async () => {
+  // Given
+  const current = signatures.genKeyPair();
+  const next = signatures.genKeyPair();
+  const userAlias = asValidUserAlias(`eth|${signatures.getEthAddress(current.publicKey)}`);
+  const dto = (
+    await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: next.publicKey, userAlias })
+  ).withPublicKeySignedBy(next.privateKey);
+
+  // When & Then
+  expect(() => dto.signed(current.privateKey, true)).toThrow(/after publicKeySignature was created/);
+});
+
+it("keeps the new-key proof valid for a DER signature when the signer is set first", async () => {
+  // Given
+  const current = signatures.genKeyPair();
+  const next = signatures.genKeyPair();
+  const userAlias = asValidUserAlias(`eth|${signatures.getEthAddress(current.publicKey)}`);
+  const unsigned = await createValidSubmitDTO(UpdatePublicKeyDto, {
+    publicKey: next.publicKey,
+    userAlias,
+    signerPublicKey: current.publicKey
+  });
+
+  // When
+  const dto = unsigned.withPublicKeySignedBy(next.privateKey).signed(current.privateKey, true);
+
+  // Then
+  const proofValid = signatures.isValidSignature(
+    dto.publicKeySignature ?? "",
+    signatures.newKeyProofPayload(dto),
+    next.publicKey
+  );
+  expect(proofValid).toBe(true);
+});

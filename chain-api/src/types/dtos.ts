@@ -424,6 +424,14 @@ export class ChainCallDTO {
       // for convenience and backwards compatibility,
       // add signerPublicKey if it's not provided
       if (this.signerPublicKey === undefined && this.signerAddress === undefined) {
+        // A new-key proof covers the DTO fields as they were when it was made, so adding the
+        // signer identity now would leave the proof over a different payload.
+        if ((this as { publicKeySignature?: unknown }).publicKeySignature !== undefined) {
+          throw new ValidationFailedError(
+            "DER signing would add signerPublicKey after publicKeySignature was created. " +
+              "Set signerPublicKey (or signerAddress) before creating the new-key proof, then sign again."
+          );
+        }
         this.signerPublicKey = signatures.getPublicKey(privateKey);
       }
 

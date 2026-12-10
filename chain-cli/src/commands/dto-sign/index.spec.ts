@@ -132,6 +132,19 @@ describe("DtoSign Command", () => {
     expect(result.join("")).toContain(`eth|${otherAddress}`);
   });
 
+  it("refuses to add a signer public key after a new-key proof on a DER signature", async () => {
+    // Given
+    mockParseJsonFromStringOrFile.mockResolvedValueOnce({
+      publicKey: "new-key",
+      publicKeySignature: "proof-made-without-signer-identity"
+    });
+
+    // When & Then
+    await expect(DtoSign.run([keyFile, dataTestJson, "-d"])).rejects.toThrow(
+      /after publicKeySignature was created/
+    );
+  });
+
   it("rejects a signer address that does not match the key on a DER signature", async () => {
     // Given
     const otherAddress = signatures.getEthAddress(signatures.getPublicKey("11".repeat(32)));
