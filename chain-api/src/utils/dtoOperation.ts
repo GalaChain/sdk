@@ -80,8 +80,9 @@ export function hasApproval(value: unknown): boolean {
 
 /**
  * Adds dtoOperation before a payload is signed.
- * A payload that already names an operation, or that already carries cryptographic material,
- * is left unchanged.
+ * A payload that already carries cryptographic material is left unchanged.
+ * A payload whose dtoOperation already matches the derived operation is left unchanged.
+ * A payload whose dtoOperation conflicts with the derived operation is rejected.
  */
 export function withDtoOperation<T>(payload: T, operation: string | undefined): T {
   if (operation === undefined || payload === null || typeof payload !== "object") {
@@ -89,6 +90,14 @@ export function withDtoOperation<T>(payload: T, operation: string | undefined): 
   }
   const record = payload as { dtoOperation?: unknown };
   if (typeof record.dtoOperation === "string" && record.dtoOperation.length > 0) {
+    if (record.dtoOperation !== operation) {
+      throw new Error(
+        `The payload's dtoOperation "${record.dtoOperation}" does not match the requested ` +
+          `method's operation "${operation}". A prefilled operation that differs from the ` +
+          `target method is not signed. Remove dtoOperation from the payload, or call the ` +
+          `method it names.`
+      );
+    }
     return payload;
   }
   if (hasApproval(payload)) {
