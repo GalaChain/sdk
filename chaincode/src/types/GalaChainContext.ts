@@ -211,6 +211,10 @@ export class GalaChainContext extends Context {
     return this.loggerInstance;
   }
 
+  get hasCallingUser(): boolean {
+    return this.callingUserValue !== undefined;
+  }
+
   get callingUser(): UserAlias {
     if (this.callingUserValue === undefined) {
       const message =

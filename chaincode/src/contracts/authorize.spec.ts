@@ -241,6 +241,25 @@ describe("authorization", () => {
     expect(result).toEqual(transactionErrorKey("CHAINCODE_NOT_ALLOWED"));
   });
 
+  it("should apply ordinary authorization to an unsigned call without a service identity", async () => {
+    // Given
+    const f = originFixture(["basic-asset"]);
+
+    // When
+    const result = await f.contract.GetCallingUser(f.ctx, new ChainCallDTO());
+
+    // Then
+    expect(result).toEqual(transactionSuccess({ alias: anonymousUserId, roles: [UserRole.EVALUATE] }));
+  });
+
+  it("should reject an empty origin chaincode allowlist when the method is defined", () => {
+    // When
+    const define = () => originFixture([]);
+
+    // Then
+    expect(define).toThrow("allowedOriginChaincodes cannot be empty");
+  });
+
   function originFixture(allowedOriginChaincodes: string[]) {
     // The test signed proposal encodes "basic-asset" as the calling chaincode.
     const ContractClass = TestContractClass(EVALUATE, false, undefined, undefined, allowedOriginChaincodes);

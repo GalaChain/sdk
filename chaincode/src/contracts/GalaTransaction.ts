@@ -159,6 +159,11 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
       throw new NotImplementedError(message);
     }
 
+    if (options.allowedOriginChaincodes !== undefined && options.allowedOriginChaincodes.length === 0) {
+      const message = `Transaction '${propertyKey}': allowedOriginChaincodes cannot be empty`;
+      throw new NotImplementedError(message);
+    }
+
     options.allowedRoles = options.allowedRoles ?? [
       options.type === SUBMIT ? UserRole.SUBMIT : UserRole.EVALUATE
     ];

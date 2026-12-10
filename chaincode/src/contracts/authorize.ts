@@ -146,7 +146,13 @@ export async function authorize(
       "gala.auth.has_allowed_origin_chaincodes": !!options.allowedOriginChaincodes?.length
     },
     async () => {
-      if (options.allowedOriginChaincodes && ctx.callingUser.startsWith("service|")) {
+      // Origin-chaincode authorization applies only to a service identity resolved from the signed
+      // proposal. An unsigned call has no caller, so it continues to the ordinary checks below.
+      if (
+        options.allowedOriginChaincodes?.length &&
+        ctx.hasCallingUser &&
+        ctx.callingUser.startsWith("service|")
+      ) {
         const callingChaincode = ctx.callingUser.slice(8);
         ensureChaincodeIsAllowed(callingChaincode, options.allowedOriginChaincodes);
         return;
