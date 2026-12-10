@@ -328,26 +328,83 @@ function apiConfigPairKey(channel: string, chaincodeName: string): string {
 }
 
 // Collect the (channel, chaincode) pairs an api-config.json routes to, failing on a malformed file.
+// The same rules the REST API applies when it loads api-config.json, so a file it would reject
+// fails here, before the network is provisioned.
+const SAFE_API_PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
 function apiConfigPairs(parsed: unknown, apiConfigPath: string): Set<string> {
-  const channels = (parsed as { channels?: unknown })?.channels;
-  if (!Array.isArray(channels)) {
-    throw new Error(`Error: API configuration at "${apiConfigPath}" has no "channels" list.`);
+  const invalid = (reason: string) =>
+    new Error(`Error: API configuration at "${apiConfigPath}" is invalid: ${reason}.`);
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  const isName = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+  const isPathFragment = (value: unknown): value is string =>
+    typeof value === "string" && SAFE_API_PATH_SEGMENT.test(value);
+  const assertOnlyKeys = (value: Record<string, unknown>, allowed: string[], where: string) => {
+    const unknownKey = Object.keys(value).find((key) => !allowed.includes(key));
+    if (unknownKey !== undefined) {
+      throw invalid(`${where} has an unsupported property "${unknownKey}"`);
+    }
+  };
+
+  if (!isRecord(parsed)) {
+    throw invalid("expected an object");
+  }
+  assertOnlyKeys(parsed, ["channels"], "the file");
+  const channels = parsed.channels;
+  if (!Array.isArray(channels) || channels.length === 0) {
+    throw invalid('"channels" must be a non-empty list');
   }
 
   const pairs = new Set<string>();
-  channels.forEach((channel) => {
-    const channelName = (channel as { channelName?: unknown })?.channelName;
-    const contracts = (channel as { contracts?: unknown })?.contracts;
-    if (typeof channelName !== "string" || !Array.isArray(contracts)) {
-      throw new Error(`Error: API configuration at "${apiConfigPath}" has an invalid channel entry.`);
+  const channelNames = new Set<string>();
+  const channelPaths = new Set<string>();
+  channels.forEach((channel, i) => {
+    const where = `channel ${i}`;
+    if (!isRecord(channel)) {
+      throw invalid(`${where} is not an object`);
     }
-    contracts.forEach((contract) => {
-      const chaincodeName = (contract as { chaincodeName?: unknown })?.chaincodeName;
-      if (typeof chaincodeName !== "string") {
-        throw new Error(
-          `Error: API configuration at "${apiConfigPath}" has a contract without a chaincode name.`
-        );
+    assertOnlyKeys(channel, ["channelName", "contracts", "pathFragment", "asLocalHost"], where);
+    const { channelName, contracts, pathFragment, asLocalHost } = channel;
+    if (!isName(channelName)) {
+      throw invalid(`${where} has no channel name`);
+    }
+    if (!isPathFragment(pathFragment)) {
+      throw invalid(`channel "${channelName}" has an invalid path fragment`);
+    }
+    if (asLocalHost !== undefined && typeof asLocalHost !== "boolean") {
+      throw invalid(`channel "${channelName}" has a non-boolean "asLocalHost"`);
+    }
+    if (channelNames.has(channelName) || channelPaths.has(pathFragment)) {
+      throw invalid(`channel "${channelName}" or its path fragment is listed more than once`);
+    }
+    channelNames.add(channelName);
+    channelPaths.add(pathFragment);
+    if (!Array.isArray(contracts) || contracts.length === 0) {
+      throw invalid(`channel "${channelName}" must list at least one contract`);
+    }
+
+    const contractKeys = new Set<string>();
+    const contractPaths = new Set<string>();
+    contracts.forEach((contract, j) => {
+      const contractWhere = `contract ${j} of channel "${channelName}"`;
+      if (!isRecord(contract)) {
+        throw invalid(`${contractWhere} is not an object`);
       }
+      assertOnlyKeys(contract, ["chaincodeName", "contractName", "pathFragment"], contractWhere);
+      const { chaincodeName, contractName, pathFragment: contractPath } = contract;
+      if (!isName(chaincodeName) || !isName(contractName)) {
+        throw invalid(`${contractWhere} needs a chaincode name and a contract name`);
+      }
+      if (!isPathFragment(contractPath)) {
+        throw invalid(`${contractWhere} has an invalid path fragment`);
+      }
+      const contractKey = JSON.stringify([chaincodeName, contractName]);
+      if (contractKeys.has(contractKey) || contractPaths.has(contractPath)) {
+        throw invalid(`${contractWhere} or its path fragment is listed more than once`);
+      }
+      contractKeys.add(contractKey);
+      contractPaths.add(contractPath);
       pairs.add(apiConfigPairKey(channelName, chaincodeName));
     });
   });

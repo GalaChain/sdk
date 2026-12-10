@@ -503,6 +503,27 @@ describe("assertApiConfigMatchesNetwork", () => {
     );
   });
 
+  it.each([
+    ["an unsafe contract route", (c: any) => (c.channels[0].contracts[0].pathFragment = "../Product")],
+    ["an unsupported property", (c: any) => (c.channels[0].contracts[0].route = "/x")],
+    ["an empty contract list", (c: any) => (c.channels[0].contracts = [])],
+    [
+      "a duplicated contract route",
+      (c: any) => c.channels[0].contracts.push({ ...c.channels[0].contracts[0], contractName: "Other" })
+    ],
+    ["a non-boolean asLocalHost", (c: any) => (c.channels[0].asLocalHost = "yes")]
+  ])("rejects a config the REST API would not load: %s", (_, change) => {
+    // Given
+    const config = apiConfig([{ channel: "product-channel", chaincode: "product" }]);
+    change(config);
+    withConfigFile(JSON.stringify(config), (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /is invalid/
+      );
+    });
+  });
+
   it("rejects a malformed config file", () => {
     // Given
     withConfigFile("{ not json", (apiConfigPath) => {
