@@ -123,6 +123,36 @@ describe("BrowserConnectClient", () => {
       Status: mockResponse.Status
     });
   });
+  it("keeps the transaction id when decoding a successful response fails", async () => {
+    // Given a successful response and a response class that cannot be constructed
+    class UndecodableResponse {
+      constructor() {
+        throw new Error("cannot decode");
+      }
+    }
+    const client = new BrowserConnectClient(undefined, {
+      channel: "asset-channel",
+      chaincode: "basic-asset",
+      contract: "GalaChainToken"
+    });
+    const mockHash = createRandomHash();
+    mockFetch({ Status: 1, Data: { value: 1 } }, { "x-transaction-id": mockHash });
+
+    // When
+    const submission = client.submit({
+      method: "FetchSomething",
+      payload: {},
+      url: "https://example.com",
+      responseConstructor: UndecodableResponse
+    });
+
+    // Then
+    await expect(submission).rejects.toMatchObject({
+      message: "Failed to decode a successful chain response",
+      Hash: mockHash
+    });
+  });
+
   it("test full flow (server error)", async () => {
     const dto: TransferTokenDto = await createValidDTO(TransferTokenDto, {
       quantity: new BigNumber("1"),

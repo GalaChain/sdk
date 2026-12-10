@@ -241,9 +241,18 @@ export abstract class GalaChainProvider {
       } else if (data?.Status !== GalaChainResponseType.Success) {
         throw Object.assign(new Error("Chain response is missing a status"), { Hash: hash });
       } else {
-        const transformedDataResponse = responseConstructor
-          ? plainToInstance(responseConstructor, data.Data)
-          : data.Data;
+        let transformedDataResponse: T;
+        try {
+          transformedDataResponse = responseConstructor
+            ? plainToInstance(responseConstructor, data.Data)
+            : data.Data;
+        } catch (error: unknown) {
+          // The chain accepted the request; keep its transaction id so the caller can reconcile it.
+          throw Object.assign(new Error("Failed to decode a successful chain response"), {
+            cause: error,
+            Hash: hash
+          });
+        }
         return new GalaChainResponseSuccess<T>({ ...data, Data: transformedDataResponse }, hash);
       }
     }
