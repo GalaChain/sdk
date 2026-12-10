@@ -78,16 +78,21 @@ function countHistoryRows<T extends Promise<{ next: () => Promise<{ done?: boole
 ): T {
   // Attached before this function returns, so it resolves ahead of any `then`/`await`
   // the caller registers afterwards, and mutates the same resolved iterator they read.
-  void response.then((iterator) => {
-    const originalNext = iterator.next.bind(iterator);
-    iterator.next = async () => {
-      const result = await originalNext();
-      if (!result.done) {
-        onRow();
-      }
-      return result;
-    };
-  });
+  // The .catch keeps the child promise handled when `response` rejects — the caller
+  // handles the original rejection, but without .catch the child would reject unobserved
+  // and a runtime configured to terminate on unhandled rejections could stop the process.
+  response
+    .then((iterator) => {
+      const originalNext = iterator.next.bind(iterator);
+      iterator.next = async () => {
+        const result = await originalNext();
+        if (!result.done) {
+          onRow();
+        }
+        return result;
+      };
+    })
+    .catch(() => {});
   return response;
 }
 

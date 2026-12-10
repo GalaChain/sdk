@@ -997,6 +997,28 @@ describe("unsupported state-changing methods", () => {
   });
 });
 
+describe("history query rejection handling", () => {
+  it("should not leak an unhandled rejection when getHistoryForKey rejects", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    const queryError = new Error("history query failed");
+    internalStub.getHistoryForKey = jest.fn(() => Promise.reject(queryError)) as never;
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    // When
+    const result = gcStub.getHistoryForKey("some-key");
+    await expect(result).rejects.toThrow("history query failed");
+
+    // Then
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", onUnhandled);
+    expect(unhandled).not.toContain(queryError);
+  });
+});
+
 describe("otel fallback parent on stub", () => {
   it("should round-trip setActiveOtelSpan through the proxy", () => {
     // Given
