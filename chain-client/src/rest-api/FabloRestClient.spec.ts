@@ -162,6 +162,38 @@ describe("Fablo REST client", () => {
     }
   });
 
+  it("does not leave a rejected token unobserved while the builder is pending", async () => {
+    // Given a token that fails while the builder has not finished
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      let finishBuilder: () => void = () => undefined;
+      const pendingBuilder = new Promise<ChainClientBuilder>(
+        (resolve) => (finishBuilder = () => resolve(undefined as unknown as ChainClientBuilder))
+      );
+      const client = new FabloRestClient(
+        pendingBuilder,
+        url,
+        contract,
+        credentials,
+        Promise.reject(new Error("token failed")),
+        "Org1"
+      );
+
+      // When the token failure settles before the builder, then the caller checks readiness
+      await new Promise((resolve) => setImmediate(resolve));
+      finishBuilder();
+      await expect(client.isReady()).rejects.toThrow("token failed");
+
+      // Then
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("does not leave the derived readiness promise unobserved when its builder fails", async () => {
     // Given a builder that rejects during initialization
     const unhandled: unknown[] = [];

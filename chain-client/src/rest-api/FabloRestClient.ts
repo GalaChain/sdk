@@ -95,9 +95,11 @@ export class FabloRestClient extends ChainClient {
     requireSecureRestApiUrl(restApiUrl);
     this.apiUrl = restApiUrl;
     this.restApiUrl = builder.then(() => restApiUrl);
-    // Observe the derived promise so a failed builder is not reported as an
-    // unhandled rejection; callers awaiting it still receive the error.
+    // Observe the derived promise and the token so a failure is not reported as an
+    // unhandled rejection before anything awaits it; callers awaiting them still
+    // receive the error.
     void this.restApiUrl.catch(() => undefined);
+    void token.catch(() => undefined);
   }
 
   public async isReady(): Promise<true> {
