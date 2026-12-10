@@ -98,7 +98,9 @@ describe("withDtoOperation", () => {
   });
 
   it("rejects a prefilled operation that conflicts with the derived one", () => {
-    const payload = { dtoOperation: "asset-channel_basic-asset_GalaChainToken:GrantNftCollectionAuthorization" };
+    const payload = {
+      dtoOperation: "asset-channel_basic-asset_GalaChainToken:GrantNftCollectionAuthorization"
+    };
     expect(() =>
       withDtoOperation(payload, "asset-channel_basic-asset_GalaChainToken:RevokeNftCollectionAuthorization")
     ).toThrow("does not match the requested method's operation");
@@ -153,9 +155,9 @@ describe("requireDtoOperation", () => {
     const payload = { dtoOperation: "asset-channel_basic-asset_GalaChainToken:Grant" };
 
     // When & Then
-    expect(() =>
-      requireDtoOperation(payload, "asset-channel_basic-asset_GalaChainToken:Revoke")
-    ).toThrow("does not match the requested method's operation");
+    expect(() => requireDtoOperation(payload, "asset-channel_basic-asset_GalaChainToken:Revoke")).toThrow(
+      "does not match the requested method's operation"
+    );
   });
 
   it("returns an approved payload unchanged even when none can be derived", () => {

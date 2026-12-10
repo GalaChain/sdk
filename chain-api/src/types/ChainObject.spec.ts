@@ -261,9 +261,7 @@ it("round-trips empty string key parts via a sentinel", () => {
   expect(ChainObject.getPartsFromStringKey("␀$␀")).toEqual(["", ""]);
 
   // null and undefined are coerced to empty
-  expect(ChainObject.getStringKeyFromParts(["a", undefined as unknown as string, "b"])).toEqual(
-    "a$␀$b"
-  );
+  expect(ChainObject.getStringKeyFromParts(["a", undefined as unknown as string, "b"])).toEqual("a$␀$b");
   expect(ChainObject.getStringKeyFromParts(["a", null as unknown as string, "b"])).toEqual("a$␀$b");
 
   // empty parts coexist with $-prefixed parts

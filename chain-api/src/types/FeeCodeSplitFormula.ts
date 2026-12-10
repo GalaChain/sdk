@@ -176,8 +176,7 @@ export class FeeCodeSplitFormula extends ChainObject {
     // shares with the largest fractional remainder. This keeps the split proportional to the
     // configured percentages regardless of recipient order, instead of letting whichever share
     // is processed first keep its rounding gain at the expense of whichever is processed last.
-    const smallestUnit = new BigNumber(10).pow(-tokenDecimals);
-    const totalUnits = totalFeeQuantity.decimalPlaces(tokenDecimals).dividedBy(smallestUnit);
+    const totalUnits = totalFeeQuantity.decimalPlaces(tokenDecimals).shiftedBy(tokenDecimals);
 
     // The declared percentages are only required to sum to 1 within PERCENTAGE_TOLERANCE, so
     // scale them to an exact unit sum here. Without this, a declared total that is merely close
@@ -216,7 +215,7 @@ export class FeeCodeSplitFormula extends ChainObject {
     const [burnShare, ...transferShares] = shares;
 
     for (let i = 0; i < transferPercentages.length; i++) {
-      const transferQuantity = transferShares[i].units.times(smallestUnit);
+      const transferQuantity = transferShares[i].units.shiftedBy(-tokenDecimals);
 
       // A zero or rounded-to-zero share has no funds to move. Omitting it keeps every
       // dispatched record positive, matching FeeCodeTransferQuantity's invariant, and avoids
@@ -234,7 +233,7 @@ export class FeeCodeSplitFormula extends ChainObject {
       );
     }
 
-    const burnQuantity = burnShare.units.times(smallestUnit);
+    const burnQuantity = burnShare.units.shiftedBy(-tokenDecimals);
 
     return [burnQuantity, transferQuantities];
   }

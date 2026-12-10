@@ -114,28 +114,30 @@ export async function fetchMintSupply(
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 
-  // Reverse once so the collected records are ordered oldest first for the baseline below.
-  previousRequests.reverse();
+  // The smallest baseline across the entire window is the most conservative starting point
+  // — it represents the supply at the time the least-informed record was read. Every
+  // record's quantity is an addition on top of that starting point.
+  //
+  // Using the smallest baseline at the oldest *timeKey* (the former approach) was vulnerable
+  // to accepted backdated mints: a recently committed record with a high baseline that is
+  // backdated to the oldest timeKey would inflate the starting point, double-counting the
+  // quantities already included in that baseline. The global minimum is safe because no
+  // record's baseline can exceed the supply that existed when it was read.
+  let minBaseline = new BigNumber(0);
 
-  // The oldest records set the baseline. A batch writes several records with one time key and
-  // a growing baseline for each, so use the smallest baseline among them.
-  const oldestTimeKey = previousRequests[0]?.timeKey;
-  let updatedKnownMintsCount: BigNumber = new BigNumber("0");
-  let baseline: BigNumber | undefined;
-
-  for (const entry of previousRequests) {
-    if (
-      entry.timeKey === oldestTimeKey &&
-      (baseline === undefined || entry.totalKnownMintsCount.isLessThan(baseline))
-    ) {
-      baseline = entry.totalKnownMintsCount;
+  if (previousRequests.length > 0) {
+    minBaseline = previousRequests[0].totalKnownMintsCount;
+    for (let i = 1; i < previousRequests.length; i++) {
+      if (previousRequests[i].totalKnownMintsCount.isLessThan(minBaseline)) {
+        minBaseline = previousRequests[i].totalKnownMintsCount;
+      }
     }
-
-    updatedKnownMintsCount = updatedKnownMintsCount.plus(entry.quantity);
   }
 
-  if (baseline !== undefined && baseline.isGreaterThan(0)) {
-    updatedKnownMintsCount = updatedKnownMintsCount.plus(baseline);
+  let updatedKnownMintsCount = new BigNumber(minBaseline);
+
+  for (const entry of previousRequests) {
+    updatedKnownMintsCount = updatedKnownMintsCount.plus(entry.quantity);
   }
 
   return updatedKnownMintsCount;

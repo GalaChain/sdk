@@ -111,7 +111,7 @@ function assertNoUnsignedFields(
   }
   // Recurse into struct-typed fields so nested injection is caught too.
   for (const f of fields) {
-    const base = f.type.replace(/(\[\d*\])+$/, ""); // strip any array suffixes: "quantities[]" -> "quantities"
+    const base = stripArraySuffix(f.type);
     const values = structValues(f.type, record[f.name], `${path}${f.name}`);
     if (!types[base]) {
       for (const item of values) {
@@ -225,12 +225,28 @@ function assertReplayKeysSignedAsStrings(
   }
 }
 
-function arrayDepth(type: string): number {
-  const suffix = type.match(/(\[\d*\])+$/);
-  if (!suffix) {
-    return 0;
+function stripArraySuffix(type: string): string {
+  let end = type.length;
+  while (end >= 2 && type[end - 1] === "]") {
+    const close = end - 1;
+    let i = close - 1;
+    while (i >= 0 && type[i] >= "0" && type[i] <= "9") {
+      i--;
+    }
+    if (i < 0 || type[i] !== "[") break;
+    end = i;
   }
-  return suffix[0].split("[").length - 1;
+  return type.slice(0, end);
+}
+
+function arrayDepth(type: string): number {
+  const base = stripArraySuffix(type);
+  if (base.length === type.length) return 0;
+  let depth = 0;
+  for (let i = base.length; i < type.length; i++) {
+    if (type[i] === "[") depth++;
+  }
+  return depth;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

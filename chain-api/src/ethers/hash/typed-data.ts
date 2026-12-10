@@ -322,9 +322,23 @@ export class TypedDataEncoder {
     // Link all subtypes within a given struct
     const subtypes: Map<string, Set<string>> = new Map();
 
+    const MAX_TYPE_TOKEN_LENGTH = 1024;
+
     const types: Record<string, Array<TypedDataField>> = {};
     Object.keys(_types).forEach((type) => {
+      assertArgument(
+        type.length <= MAX_TYPE_TOKEN_LENGTH,
+        `type name exceeds ${MAX_TYPE_TOKEN_LENGTH} characters`,
+        "types",
+        _types
+      );
       types[type] = _types[type].map(({ name, type }) => {
+        assertArgument(
+          type.length <= MAX_TYPE_TOKEN_LENGTH,
+          `field type exceeds ${MAX_TYPE_TOKEN_LENGTH} characters`,
+          "types",
+          _types
+        );
         // Normalize the base type (unless name conflict)
         let { base, index } = splitArray(type);
         if (base === "int" && !_types["int"]) {

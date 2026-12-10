@@ -40,9 +40,8 @@ import { fixture, randomUser, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { IsNotEmpty, IsString } from "class-validator";
 
-import { RotatedKeyRecord } from "../services/RotatedKeyRecord";
-
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
+import { RotatedKeyRecord } from "../services/RotatedKeyRecord";
 import { currency } from "../testdata/index";
 import { txUnixTimeToDateIndexKeys } from "../utils";
 

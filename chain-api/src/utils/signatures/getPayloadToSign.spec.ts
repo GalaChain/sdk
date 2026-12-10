@@ -708,3 +708,31 @@ describe("newKeyProofPayload", () => {
     });
   });
 });
+
+describe("TypedDataEncoder type-token length guard", () => {
+  it("rejects a type name exceeding the length limit", () => {
+    const longName = "A".repeat(1025);
+    expect(() => new TypedDataEncoder({ [longName]: [{ name: "x", type: "uint256" }] })).toThrow(
+      /exceeds 1024/
+    );
+  });
+
+  it("rejects a field type exceeding the length limit", () => {
+    const longFieldType = "x" + "[]".repeat(600);
+    expect(
+      () => new TypedDataEncoder({ Foo: [{ name: "a", type: longFieldType }] })
+    ).toThrow(/exceeds 1024/);
+  });
+
+  it("completes in bounded time for a crafted bracket-heavy type", () => {
+    // 500 bracket pairs followed by an invalid trailing character — the old unanchored
+    // regex would take O(N^2) backtracking steps. With the linear parser this is instant.
+    const crafted = "x" + "[]".repeat(500) + "Z";
+    const start = performance.now();
+    // This just calls getPayloadToSign which runs the linear helpers on its types.
+    // We call TypedDataEncoder directly — the type won't match a known struct, so it
+    // proceeds through splitArray and returns without quadratic work.
+    expect(() => new TypedDataEncoder({ Foo: [{ name: "a", type: crafted }] })).toThrow();
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+});

@@ -107,6 +107,27 @@ describe("fetchMintSupply", () => {
     expect(supply.toNumber()).toEqual(3);
   });
 
+  it("does not double-count when a backdated mint carries a higher baseline", async () => {
+    // Given
+    const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const { ctx } = testFixture;
+
+    // "first" was committed at time T with baseline 0, adding 10. A second mint committed
+    // later but backdated to T-1ms has baseline 10 (it saw "first"). Reconstruction must
+    // not start from baseline 10 and also sum "first"'s quantity again.
+    const requests = [
+      await request(ctx, "first", 100, "0", users.testUser1.identityKey, "10"),
+      await request(ctx, "backdated", 101, "10", users.testUser2.identityKey, "1")
+    ];
+    testFixture.savedRangeState(requests);
+
+    // When
+    const supply = await fetchMintSupply(ctx as GalaChainContext, tokenClass, 0);
+
+    // Then — 0 (min baseline) + 10 + 1 = 11, not 21
+    expect(supply.toNumber()).toEqual(11);
+  });
+
   it("fails explicitly when a dense history exceeds the traversal budget", async () => {
     // Given
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
