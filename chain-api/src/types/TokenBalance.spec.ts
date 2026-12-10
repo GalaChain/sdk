@@ -758,6 +758,55 @@ describe("locked holds bound", () => {
     expect(error).toThrow(`already has the maximum of ${TokenBalance.MAX_LOCKED_HOLDS} active locked holds`);
   });
 
+  it("should not count fully released vesting holds without expiry toward the max", () => {
+    // Given vesting holds that never expire but whose vesting period has started
+    const balance = emptyBalance();
+    balance.addQuantity(new BigNumber(10));
+    const stored = balance as unknown as { lockedHolds: TokenHold[] };
+    stored.lockedHolds = Array.from(
+      { length: TokenBalance.MAX_LOCKED_HOLDS },
+      () =>
+        new TokenHold({
+          createdBy: "client|user1" as UserAlias,
+          instanceId: TokenInstance.FUNGIBLE_TOKEN_INSTANCE,
+          quantity: new BigNumber(1),
+          created: 1,
+          expires: 0,
+          vestingPeriodStart: 1
+        })
+    );
+    const hold = new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: TokenInstance.FUNGIBLE_TOKEN_INSTANCE,
+      quantity: new BigNumber(1),
+      created: 100,
+      expires: 0
+    });
+
+    // When
+    balance.lockQuantity(hold);
+
+    // Then
+    expect(stored.lockedHolds).toEqual([hold]);
+  });
+
+  it("should keep a vesting hold without expiry until its vesting period starts", () => {
+    // Given
+    const hold = new TokenHold({
+      createdBy: "client|user1" as UserAlias,
+      instanceId: TokenInstance.FUNGIBLE_TOKEN_INSTANCE,
+      quantity: new BigNumber(1),
+      created: 1,
+      expires: 0,
+      vestingPeriodStart: 50
+    });
+
+    // When & Then
+    expect(hold.isExpired(49)).toBe(false);
+    expect(hold.getLockedVestingQuantity(49)).toEqual(new BigNumber(1));
+    expect(hold.isExpired(50)).toBe(true);
+  });
+
   it("should reject locking an NFT instance once the active hold count reaches the max", () => {
     // Given
     const balance = emptyBalance();

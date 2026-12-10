@@ -828,7 +828,12 @@ export class TokenHold {
   }
 
   public isExpired(currentTime: number): boolean {
-    return this.expires !== 0 && currentTime > this.expires;
+    if (this.expires !== 0) {
+      return currentTime > this.expires;
+    }
+    // A vesting hold without expiry locks nothing once its vesting period starts (see
+    // getLockedVestingQuantity), so it is done then and must not keep occupying a hold slot.
+    return this.isVestingStarted(currentTime);
   }
   public isVestingHold(): boolean {
     return this.vestingPeriodStart !== undefined;
