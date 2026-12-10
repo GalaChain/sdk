@@ -1136,6 +1136,75 @@ describe("feeGate", () => {
     expect(result.feeAmount.toNumber()).toEqual(expectedFee);
   });
 
+  it.each([
+    [
+      "an exponential fee whose rate alone exceeds the overflow bound",
+      "0.00000001",
+      "1e19",
+      "1e12",
+      1,
+      "1e11"
+    ],
+    ["a logarithmic fee just above a rounding boundary", "1", "1.00000000500000001251", "0", 2, "1.00000001"]
+  ])("charges the exact amount for %s", (_case, base, rate, cap, typeIndex, expectedFee) => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber(base),
+      maxQuantity: new BigNumber(cap),
+      feeAccelerationRateType: [FeeAccelerationRateType.Exponential, FeeAccelerationRateType.Logarithmic][
+        typeIndex - 1
+      ],
+      feeAccelerationRate: new BigNumber(rate)
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    expect(result.feeAmount.toFixed()).toEqual(new BigNumber(expectedFee).toFixed());
+  });
+
+  it.each([
+    ["8", Math.log(8)],
+    ["1e30", Math.log(1e30)],
+    ["0.5", 0]
+  ])("matches the native logarithm for a logarithmic argument of %s", (rate, nativeLog) => {
+    // Given
+    const definition = plainToInstance(FeeCodeDefinition, {
+      feeCode: feeCode1,
+      feeThresholdUses: new BigNumber("0"),
+      feeThresholdTimePeriod: 0,
+      baseQuantity: new BigNumber("2"),
+      maxQuantity: new BigNumber("0"),
+      feeAccelerationRateType: FeeAccelerationRateType.Logarithmic,
+      feeAccelerationRate: new BigNumber(rate)
+    });
+    const uses = plainToInstance(FeeThresholdUses, {
+      feeCode: feeCode1,
+      user: users.testUser1.identityKey,
+      cumulativeUses: new BigNumber("0"),
+      cumulativeFeeQuantity: new BigNumber("0")
+    });
+
+    // When
+    const result = incrementCumulativeUsesAndCalculateFee([definition], uses);
+
+    // Then
+    const expected = new BigNumber(2)
+      .plus(Math.max(nativeLog, 0))
+      .decimalPlaces(FeeCodeDefinition.DECIMAL_PRECISION);
+    expect(result.feeAmount.toFixed()).toEqual(expected.toFixed());
+  });
+
   it("stops the calculated fee at maxQuantity", () => {
     const definition = plainToInstance(FeeCodeDefinition, {
       feeCode: feeCode1,

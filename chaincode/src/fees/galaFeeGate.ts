@@ -281,8 +281,10 @@ function calculateFeeAmountBasedOnAccelerationRateType(
           // baseQuantity * feeAccelerationRate^chargeableUses, computed with BigNumber arithmetic
           // so a rate configured just above one keeps its configured growth instead of being
           // flattened to one by a native-number conversion.
-          feeAmount = billableCode.baseQuantity.multipliedBy(
-            exponentialFactor(billableCode.feeAccelerationRate, chargeableUses)
+          feeAmount = exponentialFee(
+            billableCode.baseQuantity,
+            billableCode.feeAccelerationRate,
+            chargeableUses
           );
         }
         break;
@@ -294,11 +296,8 @@ function calculateFeeAmountBasedOnAccelerationRateType(
         // Compute the logarithm without first converting the argument to a native number, whose
         // range is narrower than the argument's. A large but finite argument therefore yields its
         // real, modest logarithm instead of overflowing to a non-finite value that gets capped.
-        const logValue = logArgument.isGreaterThan(0) ? naturalLogarithm(logArgument) : Number.NaN;
-        feeAmount = BigNumber.maximum(
-          billableCode.baseQuantity,
-          billableCode.baseQuantity.plus(Number.isFinite(logValue) ? logValue : 0)
-        );
+        const logValue = logArgument.isGreaterThan(0) ? naturalLogarithm(logArgument) : new BigNumber(0);
+        feeAmount = BigNumber.maximum(billableCode.baseQuantity, billableCode.baseQuantity.plus(logValue));
         feeAmount = feeAtThresholdOrBase(chargeableUses, billableCode.baseQuantity, feeAmount);
         break;
       }
@@ -375,20 +374,23 @@ const EXPONENTIAL_WORKING_DECIMALS = 50;
 // maxQuantity or rejects the fee, matching the uncapped-overflow behavior.
 const EXPONENTIAL_MAX_EXPONENT = new BigNumber("1e9");
 
-// Once the running factor grows past this, the fee is already larger than any payable amount, so it
+// Once the fee being built grows past this, it is already larger than any payable amount, so it
 // is treated as a non-finite result instead of accumulating an ever-longer BigNumber. The cap
-// handling then charges maxQuantity or rejects the fee.
-const EXPONENTIAL_MAX_FACTOR = new BigNumber("1e18");
+// handling then charges maxQuantity or rejects the fee. The bound applies to the fee itself, not
+// to the rate's power alone, so a large rate applied to a small base keeps its exact value.
+const EXPONENTIAL_MAX_FEE = new BigNumber("1e18");
 
-function exponentialFactor(rate: BigNumber, exponent: BigNumber): BigNumber {
-  // exponent (chargeableUses) is a non-negative integer, so feeAccelerationRate^exponent is
+function exponentialFee(baseQuantity: BigNumber, rate: BigNumber, exponent: BigNumber): BigNumber {
+  // exponent (chargeableUses) is a non-negative integer, so baseQuantity * rate^exponent is
   // computed by repeated squaring over BigNumbers rather than native Math.pow.
   if (exponent.isGreaterThan(EXPONENTIAL_MAX_EXPONENT)) {
     return new BigNumber(Infinity);
   }
 
+  // With a rate of at least one, a power that would already push the fee past the bound only
+  // grows further, so stop there. A rate below one only shrinks the fee.
   const overflowed = (value: BigNumber): boolean =>
-    !value.isFinite() || value.isGreaterThan(EXPONENTIAL_MAX_FACTOR);
+    !value.isFinite() || value.multipliedBy(baseQuantity).isGreaterThan(EXPONENTIAL_MAX_FEE);
 
   let result = new BigNumber("1");
   let base = rate;
@@ -412,16 +414,44 @@ function exponentialFactor(rate: BigNumber, exponent: BigNumber): BigNumber {
     }
   }
 
-  return result;
+  return baseQuantity.multipliedBy(result);
 }
 
-function naturalLogarithm(value: BigNumber): number {
-  // ln(m * 10^e) = ln(m) + e * ln(10). Splitting a positive value into a mantissa in [1, 10)
-  // and its power of ten keeps both parts within the native number range, so the logarithm
-  // stays correct even when the value itself is too large or small to convert directly.
+// Logarithms are computed in BigNumber at this many decimal places, far past the 8 decimals the
+// fee is rounded to, so a value near a rounding boundary rounds the same way as the exact result.
+const LogNumber = BigNumber.clone({ DECIMAL_PLACES: 60 });
+const LOG_SERIES_EPSILON = new LogNumber("1e-60");
+
+// ln(r) = 2 * atanh((r - 1) / (r + 1)) = 2 * (z + z^3/3 + z^5/5 + ...), which converges quickly
+// for r close to one.
+function lnNearOne(r: BigNumber.Value): BigNumber {
+  const value = new LogNumber(r);
+  const z = value.minus(1).dividedBy(value.plus(1));
+  const zSquared = z.multipliedBy(z);
+  let term = z;
+  let sum = new LogNumber(0);
+  for (let k = 0; term.abs().isGreaterThan(LOG_SERIES_EPSILON); k += 1) {
+    sum = sum.plus(term.dividedBy(2 * k + 1));
+    term = term.multipliedBy(zSquared).decimalPlaces(60, BigNumber.ROUND_DOWN);
+  }
+  return sum.multipliedBy(2);
+}
+
+const LN2 = lnNearOne(2);
+const LN10 = LN2.multipliedBy(3).plus(lnNearOne("1.25"));
+
+function naturalLogarithm(value: BigNumber): BigNumber {
+  // ln(m * 10^e) = ln(m) + e * ln(10), and ln(m) = ln(m / 2^k) + k * ln(2) with m / 2^k close
+  // to one, so the series above converges for any positive value.
   const exponent = value.e ?? 0;
-  const mantissa = value.dividedBy(new BigNumber(10).pow(exponent));
-  return Math.log(mantissa.toNumber()) + exponent * Math.LN10;
+  let mantissa = new LogNumber(value).shiftedBy(-exponent);
+  let halvings = 0;
+  while (mantissa.isGreaterThan("1.5")) {
+    mantissa = mantissa.dividedBy(2);
+    halvings += 1;
+  }
+  const result = lnNearOne(mantissa).plus(LN2.multipliedBy(halvings)).plus(LN10.multipliedBy(exponent));
+  return new BigNumber(result);
 }
 
 function feeAtThresholdOrBase(
