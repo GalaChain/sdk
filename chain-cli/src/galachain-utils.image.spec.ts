@@ -15,16 +15,19 @@
 import { consts } from "./__test__/data";
 
 let repoDigests: string[] = [];
+let imageId: unknown = consts.imageDigest;
 let capturedTimeouts: (number | undefined)[] = [];
+let capturedCommands: string[][] = [];
 
 jest.mock("./exec-sync", () => ({
   execFileSync(command: string, args: string[], timeoutMs?: number) {
     capturedTimeouts.push(timeoutMs);
+    capturedCommands.push([command, ...args]);
     const cmd = `${command} ${args.join(" ")}`;
     if (cmd.includes("docker inspect")) {
       return JSON.stringify([
         {
-          Id: consts.imageDigest,
+          Id: imageId,
           RepoDigests: repoDigests,
           Os: "linux",
           Architecture: "amd64"
@@ -147,5 +150,36 @@ describe("image inspection timeout", () => {
     // When & Then
     expect(() => getChaincodeImageInfo("example:1", 1234)).toThrow(/deployment deadline was already reached/);
     expect(capturedTimeouts).toEqual([1234]);
+  });
+});
+
+describe("contract extraction", () => {
+  beforeEach(() => {
+    capturedCommands = [];
+    repoDigests = [`example@${consts.imageDigest}`];
+    imageId = `sha256:${"a".repeat(64)}`;
+  });
+
+  afterEach(() => {
+    imageId = consts.imageDigest;
+  });
+
+  it("runs the inspected image by its immutable ID, not the tag", () => {
+    // When
+    getChaincodeImageInfo("example:1");
+
+    // Then
+    const run = capturedCommands.find((cmd) => cmd.includes("run"));
+    expect(run).toContain(`sha256:${"a".repeat(64)}`);
+    expect(run).not.toContain("example:1");
+  });
+
+  it("fails without running anything when the inspected image has no valid ID", () => {
+    // Given
+    imageId = undefined;
+
+    // When & Then
+    expect(() => getChaincodeImageInfo("example:1")).toThrow(/no valid image ID/);
+    expect(capturedCommands.some((cmd) => cmd.includes("run"))).toBe(false);
   });
 });

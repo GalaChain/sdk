@@ -290,6 +290,13 @@ export function getChaincodeImageInfo(
   const imageArchitecture = dockerJson?.[0]?.Os + "/" + dockerJson?.[0]?.Architecture;
   const imageDigest = registryDigest(imageTag, dockerJson?.[0]?.RepoDigests);
 
+  // Run the inspected image by its immutable ID rather than the tag again, so a local pull or
+  // retag in between cannot pair this image's digest with another image's contract list.
+  const imageId = dockerJson?.[0]?.Id;
+  if (typeof imageId !== "string" || !/^sha256:[0-9a-f]{64}$/.test(imageId)) {
+    throw new Error(`Docker image ${imageTag} has no valid image ID in its 'docker inspect' output.`);
+  }
+
   if (imageArchitecture !== ExpectedImageArchitecture) {
     throw new Error(
       `Unsupported architecture ${imageArchitecture} of Docker image ${imageTag}, ` +
@@ -299,7 +306,7 @@ export function getChaincodeImageInfo(
 
   // Using execFileSync with argument array to prevent command injection
   // Processing output in Node.js instead of piping to tail
-  const getContractNamesCommandDesc = `docker run --rm <imageTag> lib/src/cli.js get-contract-names`;
+  const getContractNamesCommandDesc = `docker run --rm <imageId> lib/src/cli.js get-contract-names`;
   let response = "<command-not-executed-yet>";
 
   const remainingTimeoutMs = deadline - Date.now();
@@ -313,7 +320,7 @@ export function getChaincodeImageInfo(
   try {
     const rawOutput = execFileSync(
       "docker",
-      ["run", "--rm", imageTag, "lib/src/cli.js", "get-contract-names"],
+      ["run", "--rm", imageId, "lib/src/cli.js", "get-contract-names"],
       remainingTimeoutMs
     );
     // Get the last non-empty line (equivalent to `tail -n 1`)
