@@ -84,15 +84,6 @@ export async function fetchMintAllowanceSupply(
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenMintAllowanceRequest, stringResult);
 
-        // Bound the total work, and fail rather than return a supply built from part of the history.
-        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
-          throw new ForbiddenError(
-            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint allowance supply. ` +
-              `The known mint allowances baseline is not keeping the history bounded for this token class.`,
-            { tokenClass: classKeyString(tokenClass) }
-          );
-        }
-
         // Keep every grant within five seconds of the newest one. A grant's baseline counts only
         // grants created at least its read offset earlier, and grants have used offsets up to
         // lookbackTimeOffset, so also keep any older grant created after the oldest kept grant's
@@ -107,6 +98,17 @@ export async function fetchMintAllowanceSupply(
           break;
         }
         oldestCreated = entry.created;
+
+        // Bound the total work, and fail rather than return a supply built from part of the history.
+        // The peer stops a range query at TOTAL_RESULTS_LIMIT rows, so running out of rows at that
+        // count does not prove the history ended: keep at most one row fewer.
+        if (previousRequests.length + 1 >= TOTAL_RESULTS_LIMIT) {
+          throw new ForbiddenError(
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint allowance supply. ` +
+              `The known mint allowances baseline is not keeping the history bounded for this token class.`,
+            { tokenClass: classKeyString(tokenClass) }
+          );
+        }
 
         // Inverted time keys read most recent first; append while scanning and reverse once below
         // so the array ends up oldest first, keeping collection linear instead of shifting on each insert.

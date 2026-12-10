@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import {
+  ForbiddenError,
   RangedChainObject,
   TokenMintAllowanceRequest,
   TokenMintStatus,
@@ -25,7 +26,13 @@ import BigNumber from "bignumber.js";
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
 import { GalaChainContext } from "../types";
-import { inverseEpoch, inverseTime, lookbackTimeOffset, supplyLookbackWindowMs } from "../utils";
+import {
+  TOTAL_RESULTS_LIMIT,
+  inverseEpoch,
+  inverseTime,
+  lookbackTimeOffset,
+  supplyLookbackWindowMs
+} from "../utils";
 import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "./fetchMintAllowanceSupply";
 
 describe("fetchMintAllowanceSupply", () => {
@@ -75,6 +82,34 @@ describe("fetchMintAllowanceSupply", () => {
     const supply = await fetchMintAllowanceSupply(ctx, tokenClass, 0);
 
     expect(supply.isEqualTo("201")).toBe(true);
+  });
+
+  it("fails when the history runs out exactly at the peer result limit", async () => {
+    // Given
+    const tokenClass = currency.tokenClass();
+    const { ctx } = fixture(GalaChainTokenContract).savedState(tokenClass);
+    const entry = await allowanceRequest(ctx, tokenClass, {
+      id: "dense",
+      ageMs: 1,
+      grantedTo: "client|dense",
+      baseline: "0",
+      quantity: "1"
+    });
+    const value = Buffer.from(entry.serialize());
+
+    // Every grant shares one creation time, so no checkpoint ends the scan before the peer does.
+    async function* peerLimitedHistory() {
+      for (let i = 0; i < TOTAL_RESULTS_LIMIT; i += 1) {
+        yield { value };
+      }
+    }
+    ctx.stub.getStateByRange = jest.fn().mockReturnValue(peerLimitedHistory());
+
+    // When
+    const supply = fetchMintAllowanceSupply(ctx, tokenClass, 0);
+
+    // Then
+    await expect(supply).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it("uses the newest grant baseline and does not add older grants again", async () => {

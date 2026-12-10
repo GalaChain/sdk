@@ -210,7 +210,9 @@ export async function fetchKnownBurnCount(
         }
 
         // Bound the total work, and fail rather than return a count built from part of the history.
-        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
+        // The peer stops a range query at TOTAL_RESULTS_LIMIT rows, so running out of rows at that
+        // count does not prove the history ended: keep at most one row fewer.
+        if (previousRequests.length + 1 >= TOTAL_RESULTS_LIMIT) {
           throw new ForbiddenError(
             `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing the known burn count. ` +
               `Burn counters sharing one baseline are not keeping the history bounded for this token class.`,

@@ -74,17 +74,6 @@ export async function fetchMintSupply(
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenMintRequest, stringResult);
 
-        // Bound the total work this scan can do. A dense, continuous history can keep the window
-        // connected far into the past, so fail explicitly once the budget is reached rather than
-        // silently truncating required history and undercounting the supply.
-        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
-          throw new ForbiddenError(
-            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint supply. ` +
-              `The known mints count baseline is not keeping the history bounded for this token class.`,
-            { tokenClass }
-          );
-        }
-
         // Keep every request within five seconds of the newest one. A request's baseline was read
         // lookbackTimeOffset before it was created, so also keep any older request created after the
         // oldest kept request's baseline cutoff. Stop at the first request its baseline already counts.
@@ -97,6 +86,17 @@ export async function fetchMintSupply(
           break;
         }
         oldestCreated = entry.created;
+
+        // Bound the total work this scan can do, and fail rather than silently truncate history.
+        // The peer stops a range query at TOTAL_RESULTS_LIMIT rows, so running out of rows at that
+        // count does not prove the history ended: keep at most one row fewer.
+        if (previousRequests.length + 1 >= TOTAL_RESULTS_LIMIT) {
+          throw new ForbiddenError(
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing mint supply. ` +
+              `The known mints count baseline is not keeping the history bounded for this token class.`,
+            { tokenClass }
+          );
+        }
 
         // inverted timeKeys read most recent first; append while scanning and reverse once below
         // so the array ends up oldest first. essentially, we rewind the tape and then play it forward.

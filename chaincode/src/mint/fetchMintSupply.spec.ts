@@ -128,18 +128,18 @@ describe("fetchMintSupply", () => {
     expect(supply.toNumber()).toEqual(11);
   });
 
-  it("fails explicitly when a dense history exceeds the traversal budget", async () => {
+  it("fails when the history runs out exactly at the peer result limit", async () => {
     // Given
     const testFixture = fixture(GalaChainTokenContract).savedState(tokenClass);
     const { ctx } = testFixture;
 
     // Every entry shares one creation time, so the window never closes and the scan would keep
-    // reading forever without a bound. Serialize one entry and replay it beyond the budget.
+    // reading until the peer stops it. Serialize one entry and replay it up to the result limit.
     const entry = await request(ctx, "dense", 1, "0", users.testUser1.identityKey);
     const value = Buffer.from(entry.serialize());
 
     async function* denseHistory() {
-      for (let i = 0; i <= TOTAL_RESULTS_LIMIT; i += 1) {
+      for (let i = 0; i < TOTAL_RESULTS_LIMIT; i += 1) {
         yield { value };
       }
     }

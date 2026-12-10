@@ -166,7 +166,7 @@ describe("FetchBurns", () => {
 });
 
 describe("fetchKnownBurnCount", () => {
-  it("fails explicitly when a same-baseline history exceeds the traversal budget", async () => {
+  it("fails when a same-baseline history runs out exactly at the peer result limit", async () => {
     // Given
     const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
     const fx = fixture(GalaChainTokenContract);
@@ -187,7 +187,7 @@ describe("fetchKnownBurnCount", () => {
     const value = Buffer.from(counter.serialize());
 
     async function* denseHistory() {
-      for (let i = 0; i <= TOTAL_RESULTS_LIMIT; i += 1) {
+      for (let i = 0; i < TOTAL_RESULTS_LIMIT; i += 1) {
         yield { value };
       }
     }
