@@ -45,21 +45,42 @@ export default class NetworkPrune extends BaseCommand<typeof NetworkPrune> {
       this.exit();
     }
 
-    let shutdownErrors: unknown[] = [];
-
-    await Fablo.directory(fabloRoot)
-      .then(() => {
-        shutdownErrors = downNetworkServices(fabloRoot);
-      })
-      .execute("prune");
+    const shutdownErrors = await pruneNetwork(fabloRoot);
 
     if (shutdownErrors.length > 0) {
       this.error(
-        `Network pruned, but ${shutdownErrors.length} shutdown step(s) failed. See warnings above for details.`,
+        `${shutdownErrors.length} shutdown step(s) failed, so the network was not pruned and its files ` +
+          "were kept for a retry. See warnings above for details, then run network:prune again.",
         { exit: 1 }
       );
     }
   }
+}
+
+class ShutdownIncompleteError extends Error {}
+
+// Fablo prune deletes the generated network files, including the environment the service
+// shutdown scripts read. Prune only once every service is down, so a failed shutdown can be
+// retried with the same command.
+export async function pruneNetwork(fabloRoot: string): Promise<unknown[]> {
+  let shutdownErrors: unknown[] = [];
+
+  try {
+    await Fablo.directory(fabloRoot)
+      .then(() => {
+        shutdownErrors = downNetworkServices(fabloRoot);
+        if (shutdownErrors.length > 0) {
+          throw new ShutdownIncompleteError();
+        }
+      })
+      .execute("prune");
+  } catch (e) {
+    if (!(e instanceof ShutdownIncompleteError)) {
+      throw e;
+    }
+  }
+
+  return shutdownErrors;
 }
 
 export function downNetworkServices(fabloRoot: string): unknown[] {

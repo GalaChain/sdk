@@ -12,10 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { Fablo } from "fablo";
+
 import { execSyncStdio } from "../../exec-sync";
-import { downNetworkServices } from "./index";
+import { downNetworkServices, pruneNetwork } from "./index";
 
 jest.mock("../../exec-sync");
+jest.mock("fablo", () => ({ Fablo: { directory: jest.fn() } }));
 
 const execSyncStdioMock = execSyncStdio as jest.Mock;
 
@@ -71,5 +74,56 @@ describe("downNetworkServices", () => {
 
     // Then
     expect(errors).toEqual([opsApiError, browserApiError]);
+  });
+});
+
+describe("pruneNetwork", () => {
+  const executedCommands: string[] = [];
+
+  beforeEach(() => {
+    execSyncStdioMock.mockReset();
+    executedCommands.length = 0;
+    (Fablo.directory as jest.Mock).mockImplementation(() => {
+      let inProgress: Promise<unknown> = Promise.resolve();
+      const chain = {
+        then(fn: () => unknown) {
+          inProgress = inProgress.then(fn);
+          return chain;
+        },
+        execute(command: string) {
+          return inProgress.then(() => executedCommands.push(command));
+        }
+      };
+      return chain;
+    });
+  });
+
+  it("prunes the network once every service is down", async () => {
+    // Given
+    execSyncStdioMock.mockImplementation(() => undefined);
+
+    // When
+    const errors = await pruneNetwork("/tmp/network-root");
+
+    // Then
+    expect(errors).toEqual([]);
+    expect(executedCommands).toEqual(["prune"]);
+  });
+
+  it("keeps the network files when a service shutdown fails, so prune can be retried", async () => {
+    // Given
+    const opsApiError = new Error("ops-api down failed");
+    execSyncStdioMock.mockImplementation((cmd: string) => {
+      if (cmd.includes("ops-api")) {
+        throw opsApiError;
+      }
+    });
+
+    // When
+    const errors = await pruneNetwork("/tmp/network-root");
+
+    // Then
+    expect(errors).toEqual([opsApiError]);
+    expect(executedCommands).toEqual([]);
   });
 });
