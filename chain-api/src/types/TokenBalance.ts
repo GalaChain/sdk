@@ -222,7 +222,13 @@ export class TokenBalance extends ChainObject {
   }
 
   public getUnexpiredLockedHolds(currentTime: number): TokenHold[] {
-    return (this.lockedHolds ?? []).filter((h) => !h.isExpired(currentTime));
+    // A hold on an NFT instance this balance no longer contains is left over from before
+    // the instance moved; it locks nothing here, so it is dropped with the expired holds.
+    return (this.lockedHolds ?? []).filter(
+      (h) =>
+        !h.isExpired(currentTime) &&
+        (h.instanceId.isEqualTo(TokenInstance.FUNGIBLE_TOKEN_INSTANCE) || this.containsInstance(h.instanceId))
+    );
   }
 
   public getUnexpiredLockedHoldsSortedByAscendingExpiration(currentTime: number): TokenHold[] {
@@ -244,6 +250,10 @@ export class TokenBalance extends ChainObject {
     if (this.instanceIds === undefined) {
       this.instanceIds = [];
     }
+
+    // Any hold still stored for this instance predates it leaving the balance, so it is
+    // obsolete and must not lock the returning instance or block a lock under the same name.
+    this.lockedHolds = this.lockedHolds?.filter((h) => !h.instanceId.isEqualTo(instanceId));
 
     // add instance ID to array
     this.instanceIds.push(instanceId);

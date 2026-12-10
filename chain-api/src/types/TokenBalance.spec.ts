@@ -807,6 +807,36 @@ describe("locked holds bound", () => {
     expect(hold.isExpired(50)).toBe(true);
   });
 
+  it("should let a returning NFT be locked again under the name of a stale hold", () => {
+    // Given a never-expiring hold left behind when instance 5 moved out of this balance
+    const balance = emptyBalance();
+    const stored = balance as unknown as { lockedHolds: TokenHold[] };
+    stored.lockedHolds = [createHold(new BigNumber(5), 0, undefined, "listing")];
+
+    // When the instance returns and is locked again under the same name
+    balance.addInstance(new BigNumber(5));
+    balance.lockInstance(createHold(new BigNumber(5), 0, undefined, "listing"), Date.now());
+
+    // Then only the new hold remains
+    expect(stored.lockedHolds).toHaveLength(1);
+  });
+
+  it("should not count holds on NFT instances the balance no longer contains toward the max", () => {
+    // Given
+    const balance = emptyBalance();
+    balance.addInstance(new BigNumber(1));
+    const stored = balance as unknown as { lockedHolds: TokenHold[] };
+    stored.lockedHolds = Array.from({ length: TokenBalance.MAX_LOCKED_HOLDS }, (_, i) =>
+      createHold(new BigNumber(1000 + i), 0)
+    );
+
+    // When
+    balance.lockInstance(createHold(new BigNumber(1), 0), Date.now());
+
+    // Then
+    expect(stored.lockedHolds).toHaveLength(1);
+  });
+
   it("should reject locking an NFT instance once the active hold count reaches the max", () => {
     // Given
     const balance = emptyBalance();
