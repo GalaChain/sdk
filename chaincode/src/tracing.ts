@@ -100,22 +100,28 @@ function tracesUrl(endpoint: string): string {
   return /\/v1\/traces$/i.test(trimmed) ? trimmed : `${trimmed}/v1/traces`;
 }
 
+const INVALID_ENDPOINT_LABEL = "<invalid endpoint>";
+
 /**
- * Build a log-safe form of an endpoint URL. Userinfo and query string can carry
- * credentials, so both are dropped; scheme, host, port and path are kept for
- * diagnostics.
+ * Build a log-safe form of an endpoint URL: scheme, host and port only. Userinfo,
+ * path, query and fragment can all carry credentials, so none of them are logged.
+ * An unparseable value gets a fixed label instead of a partial redaction.
  */
 function redactEndpoint(endpoint: string): string {
   try {
     const url = new URL(endpoint);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    return url.toString();
+    return `${url.protocol}//${url.host}`;
   } catch {
-    // Not a parseable URL — drop userinfo and anything from a query/fragment marker.
-    return endpoint.replace(/\/\/[^/@]*@/, "//").replace(/[?#].*$/, "");
+    return INVALID_ENDPOINT_LABEL;
   }
+}
+
+/** Replace any raw endpoint text inside an error message with its log-safe form. */
+function redactEndpointsIn(message: string, endpoints: (string | undefined)[]): string {
+  return endpoints.reduce<string>(
+    (text, endpoint) => (endpoint ? text.split(endpoint).join(redactEndpoint(endpoint)) : text),
+    message
+  );
 }
 
 function createTraceExporter(endpoint: string): OTLPTraceExporter {
@@ -192,7 +198,8 @@ export function initTracing(): void {
     );
   } catch (err) {
     provider = undefined;
-    const message = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const message = redactEndpointsIn(raw, [endpoint, tracesUrl(endpoint)]);
     console.error(`${LOG_PREFIX} Tracer init failed; tracing disabled: ${message}`);
   }
 }
@@ -672,7 +679,8 @@ async function runOtelConnectionCheck(): Promise<boolean> {
       return false;
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const message = redactEndpointsIn(raw, [endpoint, url]);
     console.error(`${LOG_PREFIX} Startup check FAILED (HTTP reachability): ${message}`);
     return false;
   } finally {
@@ -746,7 +754,8 @@ async function runOtelConnectionCheck(): Promise<boolean> {
     }
     return true;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const message = redactEndpointsIn(raw, [endpoint, url]);
     console.error(
       `${LOG_PREFIX} Startup check FAILED (export): ${message}. ` +
         `${describeAuthHeaders(headers)}, tracesUrl=${safeUrl}`

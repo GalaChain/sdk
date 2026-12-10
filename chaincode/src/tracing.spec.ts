@@ -253,6 +253,38 @@ describe("tracing", () => {
     expect(output).toContain("otel.example.com:4318");
   });
 
+  it.each([
+    ["a secret in the endpoint path", "http://otel.example.com:4318/pathsecret777"],
+    [
+      "a malformed endpoint with an unescaped @ in its userinfo",
+      "http://us@er:pathsecret777@otel.example.com:99999"
+    ]
+  ])("should not log %s during the startup check", async (_label, endpoint) => {
+    // Given — the probe fails with an error message that repeats the raw URL
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = endpoint;
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    const logged: string[] = [];
+    const record = (...args: unknown[]) => logged.push(args.map(String).join(" "));
+    const logSpy = jest.spyOn(console, "log").mockImplementation(record);
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(record);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(record);
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => Promise.reject(new Error(`request to ${String(input)} failed`)));
+    await _resetTracingForTests();
+
+    // When
+    await verifyOtelConnection();
+    const output = logged.join("\n");
+    logSpy.mockRestore();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+    fetchSpy.mockRestore();
+
+    // Then
+    expect(output).not.toContain("pathsecret777");
+  });
+
   it("should bound body reading and cancel the rest during the startup check", async () => {
     // Given — a probe response whose body never ends; reading it in full would hang
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
