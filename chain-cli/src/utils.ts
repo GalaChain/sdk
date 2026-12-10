@@ -53,7 +53,8 @@ export function assertPrivateKeyFileArg(keyArg: string): void {
       "A raw private key is not accepted as an argument. Pass a path to a private key file instead."
     );
   }
-  throw new Error(`Private key file not found: ${keyArg}. Pass a path to a private key file.`);
+  // The argument is not echoed: a key encoding that is not recognized above would otherwise be printed.
+  throw new Error("Private key file not found. Pass a path to a private key file.");
 }
 
 // Accepts a path to a key file, or a raw key from sources that are not command arguments

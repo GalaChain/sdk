@@ -163,11 +163,13 @@ describe("assertPrivateKeyFileArg", () => {
     expect(() => assertPrivateKeyFileArg(key)).not.toThrow(key);
   });
 
-  it("rejects a path to a missing file", () => {
+  it.each([
+    ["a missing file path", "./missing-key-file"],
+    ["0x-prefixed base64", `0x${Buffer.from(privateKeyHex, "hex").toString("base64")}`]
+  ])("rejects %s without printing the argument", (_, arg) => {
     // When & Then
-    expect(() => assertPrivateKeyFileArg("./missing-key-file")).toThrow(
-      "Private key file not found: ./missing-key-file"
-    );
+    expect(() => assertPrivateKeyFileArg(arg)).toThrow("Private key file not found");
+    expect(() => assertPrivateKeyFileArg(arg)).not.toThrow(arg);
   });
 });
 
