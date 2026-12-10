@@ -172,6 +172,33 @@ describe("UniqueTransactionService", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("keeps a certificate caller's keys apart from an application alias with the same text", async () => {
+    // Given a key consumed by an application account whose alias reads like the
+    // certificate scope of an MSP named "client"
+    const id = "x509::/CN=bob::/C=US/CN=ca.local";
+    const consumed = new CallerUniqueTransaction();
+    consumed.caller = `client|${id}`;
+    consumed.uniqueKey = "shared-text-uk";
+    consumed.created = 1;
+    consumed.transactionId = "other-principal-tx";
+
+    const { ctx } = fixture(TestGalaContract).savedState(consumed);
+    ctx.clientIdentity = {
+      getMSPID: () => "client",
+      getID: () => id,
+      getIDBytes: () => Buffer.from(""),
+      assertAttributeValue: () => {
+        throw new Error("Method 'assertAttributeValue' not implemented.");
+      },
+      getAttributeValue: () => null
+    } as unknown as typeof ctx.clientIdentity;
+
+    // When & Then the certificate caller can still use the same key
+    await expect(
+      UniqueTransactionService.ensureUniqueTransaction(ctx, "shared-text-uk")
+    ).resolves.toBeUndefined();
+  });
+
   it("rejects a key a certificate caller consumed under the old parsed-alias scope", async () => {
     // Given a key consumed before this version under the parsed CA-identity
     // alias scope of a certificate caller with no address or application alias

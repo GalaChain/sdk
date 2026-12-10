@@ -44,8 +44,10 @@ export class UniqueTransactionService {
     } catch {
       // No application alias either. Use the canonical Fabric identity, which
       // stays stable for an authorized certificate regardless of its subject
-      // layout, instead of converting the certificate subject into an alias.
-      return `${ctx.clientIdentity.getMSPID()}|${ctx.clientIdentity.getID()}`;
+      // layout, instead of converting the certificate subject into an alias. The
+      // cert| tag is not an alias prefix, so this scope can never equal an
+      // application alias, even under an MSP named like one (e.g. "client").
+      return `cert|${ctx.clientIdentity.getMSPID()}|${ctx.clientIdentity.getID()}`;
     }
   }
 
