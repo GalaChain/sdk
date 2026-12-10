@@ -25,7 +25,8 @@ import {
   BigNumberIsNotTooLong,
   BigNumberIsPositiveInfinityOrFinite,
   IsBigNumber,
-  fixedNotationLength
+  fixedNotationLength,
+  isBigNumberInstance
 } from "./decorators";
 
 type ClassConstructor<Signature = unknown[]> = {
@@ -86,7 +87,7 @@ const serializeBigNumber = (value: unknown, key: string | undefined): unknown =>
   if (value === null || value === undefined || typeof value === "string") {
     return value;
   }
-  if (!BigNumber.isBigNumber(value)) {
+  if (!isBigNumberInstance(value)) {
     throw new ValidationFailedError(
       `Field "${key ?? "unknown"}" must be a BigNumber, received ${typeof value}. ` +
         `Construct a BigNumber from a decimal string for exact values.`
@@ -134,11 +135,17 @@ export const BigNumberProperty = (opts?: { allowInfinity: boolean }) => {
 };
 
 export const BigNumberArrayProperty = (opts?: { allowInfinity: boolean }) => {
+  // The element type is declared for schema generation only. class-transformer would build
+  // object elements into BigNumbers from their internal state before this transform runs,
+  // so parse the original input elements instead of the value it constructed.
   const type = Type(() => BigNumber);
 
   // Leave non-array input unchanged so IsArray() reports it, instead of throwing in .map().
   const from = Transform(
-    ({ value }) => (Array.isArray(value) ? value.map((element) => parseBigNumber(element)) : value),
+    ({ obj, key }) => {
+      const raw = (obj as Record<string, unknown>)[key];
+      return Array.isArray(raw) ? raw.map((element) => parseBigNumber(element)) : raw;
+    },
     { toClassOnly: true }
   );
 

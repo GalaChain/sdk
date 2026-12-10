@@ -158,6 +158,19 @@ function fixedNotationSuggestion(value: unknown): string {
   return ` (valid value: ${bn.toFixed()})`;
 }
 
+// BigNumber.isBigNumber() trusts the _isBigNumber marker alone, so a plain object such as
+// {"_isBigNumber": true} passes it and then fails on the first method call. Also require
+// the methods validation and serialization use; JSON input cannot carry functions.
+export function isBigNumberInstance(value: unknown): value is BigNumber {
+  if (!BigNumber.isBigNumber(value)) {
+    return false;
+  }
+  const candidate = value as unknown as Record<string, unknown>;
+  return ["toFixed", "isFinite", "isNaN", "isGreaterThan", "decimalPlaces"].every(
+    (method) => typeof candidate[method] === "function"
+  );
+}
+
 export function IsBigNumber(validationOptions?: ValidationOptions) {
   return function (object: object, propertyName: string) {
     registerDecorator({
@@ -167,7 +180,7 @@ export function IsBigNumber(validationOptions?: ValidationOptions) {
       options: validationOptions,
       validator: {
         validate(value: unknown) {
-          return BigNumber.isBigNumber(value);
+          return isBigNumberInstance(value);
         },
         defaultMessage(args: ValidationArguments) {
           const suggestion = fixedNotationSuggestion(args.value);
@@ -183,7 +196,7 @@ export function IsBigNumber(validationOptions?: ValidationOptions) {
 }
 
 function validateBigNumberOrIgnore(obj: unknown, fn: (bn: BigNumber) => boolean): boolean {
-  if (BigNumber.isBigNumber(obj)) {
+  if (isBigNumberInstance(obj)) {
     return fn(obj);
   } else {
     return true;

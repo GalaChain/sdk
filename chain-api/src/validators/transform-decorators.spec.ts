@@ -264,6 +264,22 @@ describe("infinity", () => {
     expect(output.length).toBeGreaterThan(0);
   });
 
+  it("rejects an object that carries only the BigNumber marker without throwing", async () => {
+    // Given
+    class MockMintTokenDto extends ChainCallDTO {
+      @BigNumberProperty()
+      @BigNumberIsNotNegative()
+      amount: BigNumber;
+    }
+    const deserialized = deserialize(MockMintTokenDto, `{"amount":{"_isBigNumber":true}}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(output.map((e) => e.property)).toEqual(["amount"]);
+  });
+
   it("validation should reject a raw Number instead of rounding it on serialization", async () => {
     // Given
     class MockMintTokenDto extends ChainCallDTO {
@@ -414,6 +430,29 @@ describe("BigNumberArrayProperty", () => {
     expect(output).toEqual([]);
     expect(deserialized.amounts.every((v) => BigNumber.isBigNumber(v))).toBe(true);
     expect(serialize(deserialized)).toBe(`{"amounts":["1","2.5"]}`);
+  });
+
+  it("does not construct a BigNumber from an object-form element", async () => {
+    // Given
+    const deserialized = deserialize(MockArrayDto, `{"amounts":["1",{"s":1,"e":100000,"c":[1]}]}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(BigNumber.isBigNumber(deserialized.amounts[1])).toBe(false);
+    expect(output.map((e) => e.property)).toEqual(["amounts"]);
+  });
+
+  it("rejects a marker-only element without throwing", async () => {
+    // Given
+    const deserialized = deserialize(MockArrayDto, `{"amounts":[{"_isBigNumber":true}]}`);
+
+    // When
+    const output = await deserialized.validate();
+
+    // Then
+    expect(output.map((e) => e.property)).toEqual(["amounts"]);
   });
 
   it("validation should reject a non-array value instead of throwing", async () => {
