@@ -12,10 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { FeeChannelPaymentReceipt, FeeReceiptStatus } from "@gala-chain/api";
+import { ChainObject, FeeChannelPaymentReceipt, FeeCodeDefinition, FeeReceiptStatus } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
-import { getObjectsByPartialCompositeKey } from "../utils";
+import { ObjectNotFoundError, getObjectByKey } from "../utils";
 
 export interface DeriveUserPaymentReceiptStatusParams {
   paidByUser: string;
@@ -23,28 +23,67 @@ export interface DeriveUserPaymentReceiptStatusParams {
   month: string;
   day: string;
   txId: string;
+  // Fee codes to check in addition to the ones currently defined, such as the codes
+  // of the channel receipts being settled in the same call
+  additionalFeeCodes?: Iterable<string>;
 }
 
-// A user receipt aggregates channel receipts across every fee code charged to
-// the user for a given day and transaction. The fee code precedes the user and
-// transaction in the channel receipt key, so query the day and filter to the
-// components of this user receipt, keeping it open while any component remains open.
+async function definedFeeCodes(ctx: GalaChainContext): Promise<Set<string>> {
+  const feeCodes = new Set<string>();
+  for await (const kv of ctx.stub.getStateByPartialCompositeKey(FeeCodeDefinition.INDEX_KEY, [])) {
+    const { attributes } = ctx.stub.splitCompositeKey(kv.key);
+    if (attributes[0] !== undefined) {
+      feeCodes.add(attributes[0]);
+    }
+  }
+  return feeCodes;
+}
+
+// A user receipt aggregates channel receipts across every fee code charged to the user for
+// a given day and transaction. The fee code precedes the user and transaction in the channel
+// receipt key, so read the key directly for each fee code that can have produced a component,
+// rather than reading every receipt of the day. A component recorded under a fee code whose
+// definition was deleted, and that is not passed in additionalFeeCodes, is not found.
+export async function findUserPaymentReceiptComponents(
+  ctx: GalaChainContext,
+  data: DeriveUserPaymentReceiptStatusParams
+): Promise<FeeChannelPaymentReceipt[]> {
+  const { paidByUser, year, month, day, txId } = data;
+
+  const feeCodes = await definedFeeCodes(ctx);
+  for (const feeCode of data.additionalFeeCodes ?? []) {
+    feeCodes.add(feeCode);
+  }
+
+  const components: FeeChannelPaymentReceipt[] = [];
+  for (const feeCode of Array.from(feeCodes).sort()) {
+    const key = ChainObject.getCompositeKeyFromParts(FeeChannelPaymentReceipt.INDEX_KEY, [
+      year,
+      month,
+      day,
+      feeCode,
+      paidByUser,
+      txId
+    ]);
+    const component = await getObjectByKey(ctx, FeeChannelPaymentReceipt, key).catch((e) => {
+      if (e instanceof ObjectNotFoundError) {
+        return undefined;
+      }
+      throw e;
+    });
+    if (component !== undefined) {
+      components.push(component);
+    }
+  }
+
+  return components;
+}
+
 export async function deriveUserPaymentReceiptStatus(
   ctx: GalaChainContext,
   data: DeriveUserPaymentReceiptStatusParams
 ): Promise<FeeReceiptStatus> {
-  const { paidByUser, year, month, day, txId } = data;
-
-  const dayReceipts = await getObjectsByPartialCompositeKey(
-    ctx,
-    FeeChannelPaymentReceipt.INDEX_KEY,
-    [year, month, day],
-    FeeChannelPaymentReceipt
-  );
-
-  const components = dayReceipts.filter(
-    (receipt) => receipt.paidByUser === paidByUser && receipt.txId === txId
-  );
+  const components = await findUserPaymentReceiptComponents(ctx, data);
 
   const allSettled =
     components.length > 0 && components.every((receipt) => receipt.status === FeeReceiptStatus.Settled);

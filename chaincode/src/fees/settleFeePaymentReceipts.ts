@@ -23,7 +23,7 @@ import { plainToInstance } from "class-transformer";
 
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByKeysMatching, putChainObject } from "../utils";
-import { deriveUserPaymentReceiptStatus } from "./deriveUserPaymentReceiptStatus";
+import { findUserPaymentReceiptComponents } from "./deriveUserPaymentReceiptStatus";
 
 export interface SettleFeePaymentReceiptsParams {
   chainKeys: string[];
@@ -64,15 +64,25 @@ export async function settleFeePaymentReceipts(
     const userReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, userReceiptKey);
 
     if (userReceipt.openFeeCodes === undefined) {
-      // Receipt written before open fee codes were tracked: derive from its components.
+      // Receipt written before open fee codes were tracked: find its components and start
+      // tracking the open ones, so later settlements take the branch below.
       const { paidByUser, year, month, day, txId } = userReceipt;
-      userReceipt.status = await deriveUserPaymentReceiptStatus(ctx, {
+      const components = await findUserPaymentReceiptComponents(ctx, {
         paidByUser,
         year,
         month,
         day,
-        txId
+        txId,
+        additionalFeeCodes: settledFeeCodes
       });
+      userReceipt.openFeeCodes = components
+        .filter((receipt) => receipt.status !== FeeReceiptStatus.Settled)
+        .map((receipt) => receipt.feeCode)
+        .sort();
+      userReceipt.status =
+        components.length > 0 && userReceipt.openFeeCodes.length === 0
+          ? FeeReceiptStatus.Settled
+          : FeeReceiptStatus.Open;
     } else {
       userReceipt.openFeeCodes = userReceipt.openFeeCodes.filter((feeCode) => !settledFeeCodes.has(feeCode));
       userReceipt.status =

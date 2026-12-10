@@ -13,9 +13,11 @@
  * limitations under the License.
  */
 import {
+  FeeAccelerationRateType,
   FeeAuthorization,
   FeeBalanceCreditReceipt,
   FeeChannelPaymentReceipt,
+  FeeCodeDefinition,
   FeeReceiptStatus,
   FeeUserPaymentReceipt,
   asValidUserAlias,
@@ -33,6 +35,18 @@ import { fetchFeePayments } from "./fetchFeePayments";
 import { settleFeePaymentReceipts } from "./settleFeePaymentReceipts";
 import { writeChannelPaymentReceipt } from "./writeChannelPaymentReceipt";
 import { writeUserPaymentReceipt } from "./writeUserPaymentReceipt";
+
+function feeCodeDefinition(feeCode: string): FeeCodeDefinition {
+  return plainToInstance(FeeCodeDefinition, {
+    feeCode,
+    feeThresholdUses: new BigNumber("10"),
+    feeThresholdTimePeriod: 1,
+    baseQuantity: new BigNumber("1"),
+    maxQuantity: new BigNumber("1000"),
+    feeAccelerationRateType: FeeAccelerationRateType.CuratorDefined,
+    feeAccelerationRate: new BigNumber("1")
+  });
+}
 
 describe("fee receipts", () => {
   const paidByUser = users.testUser1.identityKey;
@@ -120,7 +134,12 @@ describe("fee receipts", () => {
       quantity: new BigNumber("5"),
       status: FeeReceiptStatus.Open
     });
-    const { ctx } = fixture(GalaChainFeeContract).savedState(channelA, channelB, userReceipt);
+    const { ctx } = fixture(GalaChainFeeContract).savedState(
+      feeCodeDefinition("SwapTokenFill"),
+      channelA,
+      channelB,
+      userReceipt
+    );
 
     // When
     await settleFeePaymentReceipts(ctx, { chainKeys: [channelA.getCompositeKey()] });
@@ -137,6 +156,48 @@ describe("fee receipts", () => {
     expect(settledChannelA.status).toBe(FeeReceiptStatus.Settled);
     expect(stillOpenChannelB.status).toBe(FeeReceiptStatus.Open);
     expect(aggregatedUserReceipt.status).toBe(FeeReceiptStatus.Open);
+    expect(aggregatedUserReceipt.openFeeCodes).toEqual(["SwapTokenFill"]);
+  });
+
+  it("settles a legacy user receipt by reading its components directly, not the day", async () => {
+    // Given
+    const base = { year: "2026", month: "01", day: "02", paidByUser, txId: "tx-1" };
+    const channelA = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "TransferToken",
+      quantity: new BigNumber("1"),
+      status: FeeReceiptStatus.Open
+    });
+    const channelB = await createValidChainObject(FeeChannelPaymentReceipt, {
+      ...base,
+      feeCode: "SwapTokenFill",
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Settled
+    });
+    const legacyUserReceipt = await createValidChainObject(FeeUserPaymentReceipt, {
+      ...base,
+      quantity: new BigNumber("4"),
+      status: FeeReceiptStatus.Open
+    });
+    const { ctx } = fixture(GalaChainFeeContract).savedState(
+      feeCodeDefinition("TransferToken"),
+      feeCodeDefinition("SwapTokenFill"),
+      channelA,
+      channelB,
+      legacyUserReceipt
+    );
+    const rangeReads = jest.spyOn(ctx.stub, "getStateByPartialCompositeKey");
+
+    // When
+    await settleFeePaymentReceipts(ctx, { chainKeys: [channelA.getCompositeKey()] });
+
+    // Then
+    const userReceipt = await getObjectByKey(ctx, FeeUserPaymentReceipt, legacyUserReceipt.getCompositeKey());
+    expect(userReceipt.status).toBe(FeeReceiptStatus.Settled);
+    expect(userReceipt.openFeeCodes).toEqual([]);
+    expect(rangeReads.mock.calls.map(([objectType]) => objectType)).not.toContain(
+      FeeChannelPaymentReceipt.INDEX_KEY
+    );
   });
 
   it("settles a user receipt once every contributing channel receipt settles", async () => {
