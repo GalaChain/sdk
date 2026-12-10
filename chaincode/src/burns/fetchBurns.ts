@@ -27,7 +27,7 @@ import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
   TOTAL_RESULTS_LIMIT,
-  getObjectsByPartialCompositeKeyWithPagination,
+  getObjectsByPartialCompositeKeyUpTo,
   inverseKeyLength,
   inverseTime,
   lookbackTimeOffset,
@@ -96,12 +96,11 @@ export async function fetchBurns(ctx: GalaChainContext, data: FetchBurnParams): 
 
   // Read one entry past the limit so we can detect that the query matches more
   // than permitted without materializing the entire history.
-  const { results } = await getObjectsByPartialCompositeKeyWithPagination(
+  const results = await getObjectsByPartialCompositeKeyUpTo(
     ctx,
     TokenBurn.INDEX_KEY,
     queryParams,
     TokenBurn,
-    undefined,
     pageLimit + 1
   );
 

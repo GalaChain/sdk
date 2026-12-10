@@ -33,7 +33,7 @@ import { TOTAL_RESULTS_LIMIT, inverseTime, lookbackTimeOffset, lookbackTxCount }
 import { fetchBurns, fetchKnownBurnCount } from "./fetchBurns";
 
 // Emulates a Fabric paginated query returning a single bounded page of records.
-function pagedResponse(records: TokenBurn[]) {
+function pagedResponse(records: TokenBurn[], bookmark = "") {
   const kvs = records.map((record) => ({ key: "k", value: Buffer.from(record.serialize()) }));
   return {
     async *[Symbol.asyncIterator]() {
@@ -42,7 +42,7 @@ function pagedResponse(records: TokenBurn[]) {
       }
     },
     then(resolve: (value: { metadata: { bookmark: string; fetchedRecordsCount: number } }) => void) {
-      resolve({ metadata: { bookmark: "", fetchedRecordsCount: kvs.length } });
+      resolve({ metadata: { bookmark, fetchedRecordsCount: kvs.length } });
     }
   };
 }
@@ -149,6 +149,26 @@ describe("FetchBurns", () => {
     await expect(
       fetchBurns(ctx as GalaChainContext, { burnedBy: users.testUser1.identityKey, limit: 2 })
     ).rejects.toThrow("The query matches more than 2 burns");
+  });
+
+  it("should follow the bookmark when the peer returns a short page", async () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1);
+    const burns = await Promise.all(
+      [10000, 20000, 30000].map((created) =>
+        createValidChainObject(TokenBurn, { ...nft.tokenBurn(), created })
+      )
+    );
+    jest
+      .spyOn(ctx.stub, "getStateByPartialCompositeKeyWithPagination")
+      .mockReturnValueOnce(pagedResponse(burns.slice(0, 1), "after-first") as never)
+      .mockReturnValueOnce(pagedResponse(burns.slice(1)) as never);
+
+    // When
+    const result = fetchBurns(ctx as GalaChainContext, { burnedBy: users.testUser1.identityKey, limit: 2 });
+
+    // Then
+    await expect(result).rejects.toThrow("The query matches more than 2 burns");
   });
 
   it("should reject a limit above the permitted maximum", async () => {

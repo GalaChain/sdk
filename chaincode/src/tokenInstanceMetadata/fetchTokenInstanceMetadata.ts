@@ -21,7 +21,12 @@ import {
 } from "@gala-chain/api";
 
 import { GalaChainContext } from "../types";
-import { getObjectByKey, getObjectsByPartialCompositeKeyWithPagination, takeUntilUndefined } from "../utils";
+import {
+  getObjectByKey,
+  getObjectsByPartialCompositeKeyUpTo,
+  getObjectsByPartialCompositeKeyWithPagination,
+  takeUntilUndefined
+} from "../utils";
 import {
   TokenInstanceMetadataNotFoundError,
   TooManyMetadataDocumentsError
@@ -56,20 +61,19 @@ export async function fetchTokenInstanceMetadata(
   // number of documents under this prefix is caller-controlled. Page one result past the cap so
   // an oversized instance reports an actionable error instead of silently returning a truncated
   // list, or accumulating until the global TOTAL_RESULTS_LIMIT rejects every call outright.
-  const response = await getObjectsByPartialCompositeKeyWithPagination(
+  const results = await getObjectsByPartialCompositeKeyUpTo(
     ctx,
     TokenInstanceMetadata.INDEX_KEY,
     instanceKeyParts,
     TokenInstanceMetadata,
-    undefined,
     MAX_METADATA_DOCUMENTS_PER_INSTANCE + 1
   );
 
-  if (response.results.length > MAX_METADATA_DOCUMENTS_PER_INSTANCE) {
+  if (results.length > MAX_METADATA_DOCUMENTS_PER_INSTANCE) {
     throw new TooManyMetadataDocumentsError(tokenInstance.toStringKey(), MAX_METADATA_DOCUMENTS_PER_INSTANCE);
   }
 
-  return response.results;
+  return results;
 }
 
 export interface FetchTokenInstanceMetadataWithPaginationParams {

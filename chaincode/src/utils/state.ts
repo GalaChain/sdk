@@ -350,6 +350,43 @@ export async function getObjectsByPartialCompositeKeyWithPagination<T extends Ch
 }
 
 /**
+ * Reads up to `maxResults` objects under a partial composite key, following the native bookmark
+ * across pages. A peer can return a short page while more matches remain, so a page smaller than
+ * requested does not prove the selection is exhausted; only an empty page or no bookmark does.
+ */
+export async function getObjectsByPartialCompositeKeyUpTo<T extends ChainObject>(
+  ctx: GalaChainContext,
+  objectType: string,
+  attributes: string[],
+  constructor: ClassConstructor<Inferred<T, ChainObject>>,
+  maxResults: number
+): Promise<Array<T>> {
+  const results: Array<T> = [];
+  let bookmark: string | undefined = undefined;
+
+  while (results.length < maxResults) {
+    const page: { results: Array<T>; metadata: QueryResponseMetadata } =
+      await getObjectsByPartialCompositeKeyWithPagination<T>(
+        ctx,
+        objectType,
+        attributes,
+        constructor,
+        bookmark,
+        maxResults - results.length
+      );
+    results.push(...page.results);
+
+    const nextBookmark = page.metadata.bookmark;
+    if (page.results.length === 0 || !nextBookmark || nextBookmark === bookmark) {
+      break;
+    }
+    bookmark = nextBookmark;
+  }
+
+  return results;
+}
+
+/**
  * @description
  *
  * Fetch an object from on-chain World State by its key.
