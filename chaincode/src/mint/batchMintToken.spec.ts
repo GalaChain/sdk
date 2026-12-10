@@ -161,6 +161,37 @@ describe("batchMintToken", () => {
     }
   });
 
+  it("should reject a batch whose last mint exceeds the aggregate write budget", async () => {
+    // Given
+    const originalMaxAggregateWrites = BatchMintTokenDto.MAX_AGGREGATE_WRITES;
+    BatchMintTokenDto.MAX_AGGREGATE_WRITES = 3;
+
+    const { ctx } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .registeredUsers(users.admin)
+      .callingUser(users.admin)
+      .savedState(nft.tokenClass(), nft.tokenMintAllowance())
+      .savedRangeState([]);
+
+    try {
+      // When
+      const result = batchMintToken(ctx, [
+        {
+          tokenClassKey: nft.tokenClassKey(),
+          owner: asValidUserAlias("client|alice"),
+          quantity: new BigNumber("2"),
+          authorizedOnBehalf: undefined
+        }
+      ]);
+
+      // Then
+      await expect(result).rejects.toThrow(
+        `Batch mint write budget of ${BatchMintTokenDto.MAX_AGGREGATE_WRITES} keys exceeded`
+      );
+    } finally {
+      BatchMintTokenDto.MAX_AGGREGATE_WRITES = originalMaxAggregateWrites;
+    }
+  });
+
   it("should stop at the first failing operation instead of attempting the rest", async () => {
     // Given
     const alice = asValidUserAlias("client|alice");

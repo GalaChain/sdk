@@ -37,6 +37,11 @@ export interface MintOperationParams {
   knownTotalSupply?: BigNumber | undefined;
 }
 
+// Puts and deletes both count toward the batch budget.
+function mutationsCount(ctx: GalaChainContext): number {
+  return ctx.stub.getWritesCount() + Object.keys(ctx.stub.getDeletes()).length;
+}
+
 export async function batchMintToken(
   ctx: GalaChainContext,
   ops: MintOperationParams[]
@@ -70,7 +75,7 @@ export async function batchMintToken(
       for (let i = 0; i < mintOpsBatch.length; i += 1) {
         // the write budget is shared across every item in the batch, so an oversized
         // batch is rejected instead of being allowed to keep writing NFT instances
-        if (ctx.stub.getWritesCount() >= BatchMintTokenDto.MAX_AGGREGATE_WRITES) {
+        if (mutationsCount(ctx) >= BatchMintTokenDto.MAX_AGGREGATE_WRITES) {
           errors.push(`index: ${i}, message: ${new BatchMintWriteLimitExceededError().message}`);
           break tokenClassLoop;
         }
@@ -85,6 +90,12 @@ export async function batchMintToken(
 
           // ensure we're incrementing known supply as we go, only after a mint succeeds
           knownTotalSupply = knownTotalSupply.plus(mintOp.quantity);
+
+          // check after every item too, so the last item cannot leave the batch over budget
+          if (mutationsCount(ctx) > BatchMintTokenDto.MAX_AGGREGATE_WRITES) {
+            errors.push(`index: ${i}, message: ${new BatchMintWriteLimitExceededError().message}`);
+            break tokenClassLoop;
+          }
         } catch (e) {
           // a single failure makes the whole batch uncommittable, so stop here
           // instead of performing further work that would only be discarded
