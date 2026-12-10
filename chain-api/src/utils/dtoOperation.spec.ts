@@ -91,9 +91,17 @@ describe("withDtoOperation", () => {
     });
   });
 
-  it("keeps an operation that is already set", () => {
-    const payload = { dtoOperation: "kept" };
-    expect(withDtoOperation(payload, "other")).toBe(payload);
+  it("keeps an operation that matches the derived one", () => {
+    const op = "asset-channel_basic-asset_GalaChainToken:TransferToken";
+    const payload = { dtoOperation: op };
+    expect(withDtoOperation(payload, op)).toBe(payload);
+  });
+
+  it("rejects a prefilled operation that conflicts with the derived one", () => {
+    const payload = { dtoOperation: "asset-channel_basic-asset_GalaChainToken:GrantNftCollectionAuthorization" };
+    expect(() =>
+      withDtoOperation(payload, "asset-channel_basic-asset_GalaChainToken:RevokeNftCollectionAuthorization")
+    ).toThrow("does not match the requested method's operation");
   });
 
   it("does not add an operation to a signed payload", () => {
@@ -123,12 +131,31 @@ describe("requireDtoOperation", () => {
     });
   });
 
-  it("keeps an operation that is already set even when none can be derived", () => {
+  it("keeps an operation that is already set when none can be derived", () => {
     // Given
     const payload = { dtoOperation: "kept" };
 
     // When & Then
     expect(requireDtoOperation(payload, undefined)).toBe(payload);
+  });
+
+  it("keeps an operation that matches the derived one", () => {
+    // Given
+    const op = "asset-channel_basic-asset_GalaChainToken:TransferToken";
+    const payload = { dtoOperation: op };
+
+    // When & Then
+    expect(requireDtoOperation(payload, op)).toBe(payload);
+  });
+
+  it("rejects a prefilled operation that conflicts with the derived one", () => {
+    // Given
+    const payload = { dtoOperation: "asset-channel_basic-asset_GalaChainToken:Grant" };
+
+    // When & Then
+    expect(() =>
+      requireDtoOperation(payload, "asset-channel_basic-asset_GalaChainToken:Revoke")
+    ).toThrow("does not match the requested method's operation");
   });
 
   it("returns an approved payload unchanged even when none can be derived", () => {

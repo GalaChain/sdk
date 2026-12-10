@@ -40,6 +40,14 @@ export function buildChainUserAPI(user: ChainUser): (c: ChainClient) => ChainUse
     signFor: (method, dto, useDer) => {
       const operation = configuredDtoOperation(client.contractConfig, method);
       const operationAlreadySet = typeof dto.dtoOperation === "string" && dto.dtoOperation.length > 0;
+      if (operation !== undefined && operationAlreadySet && dto.dtoOperation !== operation) {
+        throw new Error(
+          `The payload's dtoOperation "${dto.dtoOperation}" does not match the requested ` +
+            `method's operation "${operation}". A prefilled operation that differs from the ` +
+            `target method is not signed. Remove dtoOperation from the payload, or call the ` +
+            `method it names.`
+        );
+      }
       if (operation !== undefined && !operationAlreadySet && hasNewKeyProof(dto)) {
         throw new Error(
           `The new-key proof does not cover dtoOperation. Set dtoOperation to ${operation} ` +

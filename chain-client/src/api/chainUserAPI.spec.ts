@@ -67,7 +67,7 @@ describe("signFor", () => {
     expect(signed.signature?.length).toBeGreaterThan(0);
   });
 
-  it("keeps an operation that is already set", () => {
+  it("keeps an operation that matches the derived one", () => {
     const user = ChainUser.withRandomKeys("signer");
     const client = new FakeClient({
       channel: "product-channel",
@@ -75,9 +75,24 @@ describe("signFor", () => {
       contract: "PublicKeyContract"
     }).extendAPI(buildChainUserAPI(user));
 
-    const signed = client.signFor("GetMyProfile", new GetMyProfileDto().withOperation("already-set"));
+    const op = "product-channel_basic-product_PublicKeyContract:GetMyProfile";
+    const signed = client.signFor("GetMyProfile", new GetMyProfileDto().withOperation(op));
 
-    expect(signed.dtoOperation).toBe("already-set");
+    expect(signed.dtoOperation).toBe(op);
+    expect(signed.signature?.length).toBeGreaterThan(0);
+  });
+
+  it("rejects a prefilled operation that conflicts with the derived one", () => {
+    const user = ChainUser.withRandomKeys("signer");
+    const client = new FakeClient({
+      channel: "product-channel",
+      chaincode: "basic-product",
+      contract: "PublicKeyContract"
+    }).extendAPI(buildChainUserAPI(user));
+
+    expect(() =>
+      client.signFor("GetMyProfile", new GetMyProfileDto().withOperation("wrong-channel_wrong:Wrong"))
+    ).toThrow("does not match the requested method's operation");
   });
 
   it("does not stamp an operation onto an already approved dto", () => {
