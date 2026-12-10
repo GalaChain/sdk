@@ -14,7 +14,11 @@
  */
 import fs from "fs";
 
-import { installedGrpcVersions, verifyPackageConsistency } from "./verifyPackageConsistency";
+import {
+  inspectGrpcVersions,
+  installedGrpcVersions,
+  verifyPackageConsistency
+} from "./verifyPackageConsistency";
 
 jest.mock("fs", () => ({
   existsSync: jest.fn(),
@@ -58,7 +62,65 @@ describe("installedGrpcVersions", () => {
   });
 });
 
+describe("inspectGrpcVersions", () => {
+  it("resolves aliased and linked entries", () => {
+    // When
+    const inspection = inspectGrpcVersions({
+      dependencies: {
+        "grpc-alias": { version: "npm:@grpc/grpc-js@1.8.0" }
+      },
+      packages: {
+        "node_modules/@grpc/grpc-js": { version: "1.10.10" },
+        "node_modules/grpc-alias": { name: "@grpc/grpc-js", version: "1.8.0" },
+        "node_modules/other/node_modules/@grpc/grpc-js": { link: true, resolved: "vendor/grpc-js" },
+        "vendor/grpc-js": { version: "1.9.0" }
+      }
+    });
+
+    // Then
+    expect(inspection).toEqual({ versions: ["1.10.10", "1.8.0", "1.9.0"], complete: true });
+  });
+
+  it("marks the result incomplete when an entry cannot be resolved", () => {
+    // When
+    const inspection = inspectGrpcVersions({
+      packages: {
+        "node_modules/@grpc/grpc-js": { version: "1.10.10" },
+        "node_modules/other/node_modules/@grpc/grpc-js": { link: true, resolved: "missing/grpc-js" }
+      }
+    });
+
+    // Then
+    expect(inspection).toEqual({ versions: ["1.10.10"], complete: false });
+  });
+});
+
 describe("verifyPackageConsistency", () => {
+  it("does not report a clean result when some entries could not be resolved", () => {
+    // Given
+    jest.mocked(fs.existsSync).mockReturnValue(true);
+    jest.mocked(fs.readFileSync).mockReturnValue(
+      JSON.stringify({
+        packages: {
+          "node_modules/@grpc/grpc-js": { version: "1.10.10" },
+          "node_modules/other/node_modules/@grpc/grpc-js": { link: true, resolved: "missing/grpc-js" }
+        }
+      })
+    );
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+
+    // When
+    verifyPackageConsistency();
+
+    // Then
+    expect(log.mock.calls.join("\n")).not.toContain("No conflicting versions of @grpc/grpc-js detected.");
+    expect(warn.mock.calls.join("\n")).toContain("inconclusive");
+
+    warn.mockRestore();
+    log.mockRestore();
+  });
+
   it("does not report a clean result when the lockfile cannot be read", () => {
     jest.mocked(fs.existsSync).mockReturnValue(true);
     jest.mocked(fs.readFileSync).mockImplementation(() => {
