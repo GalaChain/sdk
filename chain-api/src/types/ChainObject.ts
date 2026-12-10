@@ -278,7 +278,7 @@ export abstract class ChainObject {
       throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
     }
     try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decoded);
     } catch (e) {
       throw new InvalidCompositeKeyError(`Invalid Base58 string: ${(e as Error).message}`);
     }

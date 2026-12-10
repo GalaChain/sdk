@@ -305,6 +305,17 @@ it("rejects malformed UTF-8 bytes instead of replacing them when decoding from B
   expect(() => ChainObject.decodeFromBase58(malformedUtf8)).toThrow(InvalidCompositeKeyError);
 });
 
+it("keeps a leading byte order mark across a Base58 round trip", () => {
+  // Given
+  const withBom = "﻿x";
+
+  // When
+  const roundTripped = ChainObject.decodeFromBase58(ChainObject.encodeToBase58(withBom));
+
+  // Then
+  expect(roundTripped).toEqual(withBom);
+});
+
 it("should use custom serializers while constructing composite key", () => {
   // Given
   const bigNumStr = "730750818665451215712927172538123444058715062271"; // MAX_SAFE_INTEGER^3
