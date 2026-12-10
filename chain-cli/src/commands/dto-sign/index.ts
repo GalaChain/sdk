@@ -113,8 +113,16 @@ export default class DtoSign extends BaseCommand<typeof DtoSign> {
 
     // Stage and development deployments accept only signatures that name them in domainName.
     const domainName = signingDomainNameToStamp();
-    const isTypedData = dto.domain !== undefined && dto.types !== undefined;
+    const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+    const isTypedData = isObject(dto.domain) && isObject(dto.types);
     if (domainName !== undefined && dto.domainName === undefined && !isTypedData) {
+      if (dto.publicKeySignature !== undefined) {
+        this.error(
+          `GC_NETWORK requires "domainName": "${domainName}", but the DTO carries a new-key proof ` +
+            "created without it. Add domainName before creating the proof, then sign again.",
+          { exit: 1 }
+        );
+      }
       if (flags.onlySignature) {
         this.error(
           `GC_NETWORK requires "domainName": "${domainName}" in the DTO. Add it to the DTO before ` +

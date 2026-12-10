@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { signatures } from "@gala-chain/api";
+import { prepareSigningDomainName, signatures } from "@gala-chain/api";
 import { instanceToPlain } from "class-transformer";
 import { randomBytes } from "crypto";
 import stringify from "json-stringify-deterministic";
@@ -37,6 +37,7 @@ export function signPlain(
       payload[field] = value;
     }
   }
+  prepareSigningDomainName(payload);
   // Build the signed bytes with the same canonicalization the verifier uses
   // (trace exclusion, prefix and typed-data handling) so signing and
   // verification agree on the preimage.

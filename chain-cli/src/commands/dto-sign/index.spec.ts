@@ -266,6 +266,37 @@ describe("DtoSign Command", () => {
       );
     });
 
+    it("refuses to add the domain name to a DTO carrying a new-key proof", async () => {
+      // Given
+      process.env.GC_NETWORK = "STG";
+      mockParseJsonFromStringOrFile.mockResolvedValueOnce({
+        publicKey: "new-key",
+        publicKeySignature: "proof-made-without-domain"
+      });
+
+      // When & Then
+      await expect(DtoSign.run([keyFile, "{}"])).rejects.toThrow(
+        /carries a new-key proof created without it/
+      );
+    });
+
+    it("adds the domain name when the typed-data fields are not objects", async () => {
+      // Given
+      process.env.GC_NETWORK = "STG";
+      mockParseJsonFromStringOrFile.mockResolvedValueOnce({ quantity: "1", domain: "x", types: "y" });
+      const result: (string | Uint8Array)[] = [];
+      jest.spyOn(process.stdout, "write").mockImplementation((v) => {
+        result.push(v);
+        return true;
+      });
+
+      // When
+      await DtoSign.run([keyFile, "{}"]);
+
+      // Then
+      expect(JSON.parse(result.join("").trim()).domainName).toBe("GalaChainStage");
+    });
+
     it("adds nothing on mainnet", async () => {
       // Given
       process.env.GC_NETWORK = "MNT";

@@ -467,7 +467,7 @@ describe("ChainCallDTO signing domain", () => {
     expect(signed.domainName).toBeUndefined();
   });
 
-  it("does not change a DTO that a previous signer already signed", () => {
+  it("rejects adding a signature to a DTO signed without the required domainName", () => {
     // Given
     setNetwork(undefined);
     const first = signatures.genKeyPair();
@@ -480,11 +480,29 @@ describe("ChainCallDTO signing domain", () => {
 
     // When
     setNetwork("STG");
-    const twice = once.signed(second.privateKey);
+    const signAgain = () => once.signed(second.privateKey);
 
     // Then
-    expect(twice.domainName).toBeUndefined();
-    expect(twice.multisig).toHaveLength(2);
+    expect(signAgain).toThrow(/already carries a signature or new-key proof created without it/);
+    expect(once.domainName).toBeUndefined();
+  });
+
+  it("stamps the domainName on a new-key proof for an EIP-712 DTO", () => {
+    // Given
+    setNetwork("STG");
+    const user = signatures.genKeyPair();
+    const dto = new RegisterUserDto();
+    dto.user = "client|new-user" as UserAlias;
+    dto.publicKey = user.publicKey;
+    dto.domain = { name: "GalaChainStage" };
+    dto.types = { RegisterUser: [{ name: "user", type: "string" }] };
+
+    // When
+    const withProof = dto.withPublicKeySignedBy(user.privateKey);
+
+    // Then
+    expect(withProof.domainName).toEqual("GalaChainStage");
+    expect(signatures.newKeyProofPayload(withProof).domainName).toEqual("GalaChainStage");
   });
 
   it("stamps the domainName before the public key proof", () => {

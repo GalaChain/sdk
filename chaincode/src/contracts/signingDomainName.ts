@@ -89,3 +89,25 @@ export function assertSigningDomainName(dto: ChainCallDTO): void {
     );
   }
 }
+
+/**
+ * A new-key proof is verified without the outer EIP-712 domain, so an outer typed signature
+ * naming this deployment does not show that the new key approved it. The proof must name
+ * the deployment itself in its signed domainName; as for other signatures, mainnet also
+ * accepts a proof without domainName.
+ */
+export function assertNewKeyProofSigningDomainName(dto: object): void {
+  const expected = expectedSigningDomainName();
+  const domainName = (dto as { domainName?: unknown }).domainName;
+  if (domainName === undefined && expected === MAINNET_SIGNING_DOMAIN) {
+    return;
+  }
+  if (domainName !== expected) {
+    const received = nameOrNone(domainName);
+    throw new UnauthorizedError(
+      `The new-key proof must name ${expected} in its signed domainName. Received ${received}. ` +
+        "Create the proof with GC_NETWORK set to this deployment's network.",
+      { expected, received }
+    );
+  }
+}

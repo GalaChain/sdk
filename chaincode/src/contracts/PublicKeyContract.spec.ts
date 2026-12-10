@@ -149,6 +149,38 @@ describe("RegisterUser", () => {
     );
   });
 
+  it("should fail when the new-key proof does not name this deployment under an EIP-712 approval", async () => {
+    // Given a proof made without a signing domain
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const keyPair = signatures.genKeyPair();
+    const unsigned = (
+      await createValidSubmitDTO(RegisterUserDto, {
+        user: "client|domainless" as UserAlias,
+        publicKey: keyPair.publicKey
+      })
+    ).withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser");
+    process.env.GC_NETWORK = "MNT";
+    const withProof = unsigned.withPublicKeySignedBy(keyPair.privateKey);
+    process.env.GC_NETWORK = "DEV";
+
+    // and an outer EIP-712 approval that names this deployment in domain.name
+    const plain = instanceToPlain(withProof) as Record<string, unknown>;
+    withProof.domain = { name: "GalaChainDev" };
+    withProof.types = {
+      RegisterUser: Object.keys(plain).map((name) => ({
+        name,
+        type: typeof plain[name] === "number" ? "uint256" : "string"
+      }))
+    };
+    const signedDto = withProof.signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("new-key proof must name GalaChainDev"));
+  });
+
   it("should fail when registering the reserved invalidated alias", async () => {
     // Given
     const chaincode = new TestChaincode([PublicKeyContract]);

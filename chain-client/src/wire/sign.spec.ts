@@ -105,4 +105,40 @@ describe("signPlain", () => {
     // Then
     expect(JSON.parse(wire)).toEqual({ ...dto, signature: signed.signature });
   });
+
+  describe("signing domain", () => {
+    const previousNetwork = process.env.GC_NETWORK;
+    afterEach(() => {
+      if (previousNetwork === undefined) {
+        delete process.env.GC_NETWORK;
+      } else {
+        process.env.GC_NETWORK = previousNetwork;
+      }
+    });
+
+    it("should sign over the configured domainName", () => {
+      // Given
+      process.env.GC_NETWORK = "STG";
+      const { privateKey, publicKey } = genKeyPair();
+      const dto = { user: "client|alice", uniqueKey: "key-1" };
+
+      // When
+      const signed = signPlain(dto, privateKey);
+
+      // Then
+      expect(signed.domainName).toEqual("GalaChainStage");
+      const transported = { ...dto, domainName: "GalaChainStage", signature: signed.signature as string };
+      expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
+    });
+
+    it("should refuse to add the domainName to a payload carrying a new-key proof", () => {
+      // Given
+      process.env.GC_NETWORK = "STG";
+      const { privateKey } = genKeyPair();
+      const dto = { user: "client|alice", publicKeySignature: "proof-made-without-domain" };
+
+      // When & Then
+      expect(() => signPlain(dto, privateKey)).toThrow(/already carries a signature or new-key proof/);
+    });
+  });
 });

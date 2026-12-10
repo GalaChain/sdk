@@ -34,6 +34,7 @@ import {
 import { Context } from "fabric-contract-api";
 
 import { isAllowanceExpired, isAllowanceSpent } from "../allowances";
+import { assertNewKeyProofSigningDomainName } from "../contracts/signingDomainName";
 import { GalaChainContext } from "../types";
 import {
   OrphanedStateError,
@@ -451,6 +452,7 @@ export class PublicKeyService {
       if (!isSignatureValid) {
         throw new ValidationFailedError(`Invalid secp256k1 public key signature`);
       }
+      assertNewKeyProofSigningDomainName(dto);
     }
 
     const currPublicKey = await PublicKeyService.getPublicKey(ctx, userAlias);
@@ -549,6 +551,7 @@ export class PublicKeyService {
     if (!isSignatureValid) {
       throw new ValidationFailedError(`Invalid public key signature`);
     }
+    assertNewKeyProofSigningDomainName(dto);
 
     const currentPublicKeyObj = await PublicKeyService.getPublicKey(ctx, userAlias);
     const oldAddress = ctx.callingUserAddress;

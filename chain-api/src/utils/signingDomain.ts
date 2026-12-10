@@ -44,3 +44,46 @@ export function signingDomainNameToStamp(): string | undefined {
   }
   return undefined;
 }
+
+function isTypedDataEnvelope(record: Record<string, unknown>): boolean {
+  const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+  return isObject(record.domain) && isObject(record.types);
+}
+
+function carriesApproval(record: Record<string, unknown>): boolean {
+  const nonEmptyString = (value: unknown) => typeof value === "string" && value.length > 0;
+  return (
+    nonEmptyString(record.signature) ||
+    nonEmptyString(record.publicKeySignature) ||
+    (Array.isArray(record.multisig) && record.multisig.length > 0)
+  );
+}
+
+/**
+ * Adds the configured domainName to a payload before it is signed, using the same EIP-712
+ * envelope check as verification. An EIP-712 payload names its deployment in domain.name,
+ * so it gets no domainName, except when preparing a new-key proof: the proof does not cover
+ * the outer domain, so it must name the deployment itself. A payload that already carries a
+ * signature or proof made without the required domainName is rejected rather than changed,
+ * because changing it would leave that approval over different bytes.
+ */
+export function prepareSigningDomainName(
+  record: Record<string, unknown>,
+  options: { forNewKeyProof?: boolean } = {}
+): void {
+  const domainName = signingDomainNameToStamp();
+  if (domainName === undefined || record.domainName !== undefined) {
+    return;
+  }
+  if (isTypedDataEnvelope(record) && !options.forNewKeyProof) {
+    return;
+  }
+  if (carriesApproval(record)) {
+    throw new Error(
+      `GC_NETWORK requires "domainName": "${domainName}", but this payload already carries a ` +
+        "signature or new-key proof created without it. Add domainName before creating the first " +
+        "signature or proof, then sign again."
+    );
+  }
+  record.domainName = domainName;
+}

@@ -44,12 +44,11 @@ import {
   ValidationFailedError,
   deserialize,
   getValidationErrorMessages,
-  hasApproval,
   joinValidationErrorMessages,
+  prepareSigningDomainName,
   randomUniqueKey,
   serialize,
-  signatures,
-  signingDomainNameToStamp
+  signatures
 } from "../utils";
 import {
   BigNumberIsNotNegative,
@@ -168,15 +167,11 @@ const MAX_TYPED_DATA_NODES = 2000;
  * carries a signature or a public key proof is left unchanged, so every signer signs the
  * same payload. Typed-data DTOs carry the name in domain.name instead.
  */
-function stampSigningDomain(dto: ChainCallDTO): void {
-  const isTypedData =
-    dto.domain !== undefined && dto.domain !== null && dto.types !== undefined && dto.types !== null;
-  if (dto.domainName !== undefined || isTypedData || hasApproval(dto)) {
-    return;
-  }
-  const domainName = signingDomainNameToStamp();
-  if (domainName !== undefined) {
-    dto.domainName = domainName;
+function stampSigningDomain(dto: ChainCallDTO, options: { forNewKeyProof?: boolean } = {}): void {
+  try {
+    prepareSigningDomainName(dto as unknown as Record<string, unknown>, options);
+  } catch (e) {
+    throw new ValidationFailedError((e as Error).message);
   }
 }
 
@@ -874,7 +869,7 @@ export class RegisterUserDto extends SubmitCallDTO {
   public withPublicKeySignedBy(privateKey: string): this {
     const copied = instanceToInstance(this);
     delete copied.publicKeySignature;
-    stampSigningDomain(copied);
+    stampSigningDomain(copied, { forNewKeyProof: true });
 
     const proofPayload = signatures.newKeyProofPayload(copied);
     copied.publicKeySignature = signatures.getSignature(proofPayload, privateKey);
@@ -914,7 +909,7 @@ export class UpdatePublicKeyDto extends SubmitCallDTO {
   public withPublicKeySignedBy(privateKey: string): this {
     const copied = instanceToInstance(this);
     delete copied.publicKeySignature;
-    stampSigningDomain(copied);
+    stampSigningDomain(copied, { forNewKeyProof: true });
 
     const proofPayload = signatures.newKeyProofPayload(copied);
     copied.publicKeySignature = signatures.getSignature(proofPayload, privateKey);
