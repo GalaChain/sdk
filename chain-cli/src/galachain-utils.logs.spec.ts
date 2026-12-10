@@ -64,6 +64,31 @@ describe("log requests", () => {
     expect(forbidden).toMatchObject({ status: 403, message: "forbidden" });
   });
 
+  it("bounds a buffered log request with an elapsed-time deadline even without a caller signal", async () => {
+    // Given
+    (axios.get as jest.Mock).mockResolvedValueOnce({ data: [] });
+
+    // When
+    await getLogs({ privateKey });
+
+    // Then
+    const calls = (axios.get as jest.Mock).mock.calls;
+    const config = calls[calls.length - 1][1];
+    expect(config.signal).toBeInstanceOf(AbortSignal);
+    expect(config.signal.aborted).toBe(false);
+  });
+
+  it("sends nothing when the caller cancels before the request is prepared", async () => {
+    // Given
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled by caller"));
+    (axios.get as jest.Mock).mockClear();
+
+    // When & Then
+    await expect(getLogs({ privateKey, signal: controller.signal })).rejects.toThrow(/cancelled by caller/);
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
   it("stays pending until the stream ends and rejects stream errors", async () => {
     let resolveGet: (value: unknown) => void = () => undefined;
     const getCalled = new Promise<void>((resolve) => {

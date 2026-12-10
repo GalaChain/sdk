@@ -43,6 +43,27 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_IMAGE_INSPECTION_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
+// One elapsed-time deadline for a whole request: key preparation, sending, and reading the full
+// buffered response. Axios's own timeout only limits idle time, so a trickling body could outlast it.
+function requestDeadline(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  // AbortSignal.any exists on the supported Node versions but is missing from the bundled types.
+  const withAny = AbortSignal as unknown as { any(signals: AbortSignal[]): AbortSignal };
+  return signal ? withAny.any([signal, timeout]) : timeout;
+}
+
+// Resolves with the work's result, or rejects as soon as the signal aborts.
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error("Request cancelled."));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Request cancelled."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 function requestConfig<T extends object>(
   config: T,
   signal?: AbortSignal
@@ -111,7 +132,11 @@ export async function getDeploymentResponse(params: {
     chaincode: params.chaincodeName
   };
 
-  const signature = await generateSignature(getChaincodeDeploymentDto, params.privateKey);
+  const deadline = requestDeadline(params.signal);
+  const signature = await unlessAborted(
+    generateSignature(getChaincodeDeploymentDto, params.privateKey),
+    deadline
+  );
 
   const servicePortalURL = ServicePortal.GET_DEPLOYMENT_URL;
 
@@ -125,7 +150,7 @@ export async function getDeploymentResponse(params: {
           },
           params: getChaincodeDeploymentDto
         },
-        params.signal
+        deadline
       )
     )
     .catch((error) => {
@@ -385,7 +410,13 @@ export async function deployChaincode(params: {
     contracts: params.contracts
   };
 
-  const signature = await generateSignature(dto, params.privateKey);
+  const deadline = requestDeadline(params.signal);
+  const signature = await unlessAborted(generateSignature(dto, params.privateKey), deadline).catch((e) => {
+    if (params.signal?.aborted) {
+      throw new Error(`Deployment command deadline exceeded. (operation ID: ${operationId})`);
+    }
+    throw e;
+  });
 
   // The deadline may have passed while the request was being signed.
   if (params.signal?.aborted) {
@@ -402,7 +433,7 @@ export async function deployChaincode(params: {
             [ServicePortal.AUTH_X_GC_KEY]: signature
           }
         },
-        params.signal
+        deadline
       )
     )
     .catch((error) => {
@@ -426,7 +457,8 @@ export async function registerChaincode(params: {
     publicKeys: params.developersPublicKeys
   };
 
-  const signature = await generateSignature(dto, params.privateKey);
+  const deadline = requestDeadline(params.signal);
+  const signature = await unlessAborted(generateSignature(dto, params.privateKey), deadline);
 
   const response = await axios
     .post(
@@ -438,7 +470,7 @@ export async function registerChaincode(params: {
             [ServicePortal.AUTH_X_GC_KEY]: signature
           }
         },
-        params.signal
+        deadline
       )
     )
     .catch((error) => {
@@ -865,7 +897,8 @@ export async function getLogs(params: {
     ...(params.filter && { filter: params.filter })
   };
 
-  const signature = await generateSignature(requestParams, params.privateKey);
+  const deadline = requestDeadline(params.signal);
+  const signature = await unlessAborted(generateSignature(requestParams, params.privateKey), deadline);
 
   const servicePortalURL = ServicePortal.GET_LOGS_URL;
 
@@ -879,7 +912,7 @@ export async function getLogs(params: {
           },
           params: requestParams
         },
-        params.signal
+        deadline
       )
     );
 
@@ -931,7 +964,9 @@ export async function streamLogs(
     ...(params.filter && { filter: params.filter })
   };
 
-  const signature = await generateSignature(requestParams, params.privateKey);
+  const signature = params.signal
+    ? await unlessAborted(generateSignature(requestParams, params.privateKey), params.signal)
+    : await generateSignature(requestParams, params.privateKey);
 
   const servicePortalURL = ServicePortal.STREAM_LOGS_URL;
 

@@ -215,7 +215,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         return;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      await abortableSleep(interval, signal);
       await this.verifyDeploymentStatus(
         privateKey,
         chaincodeName,
@@ -239,7 +239,7 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
 
       this.warn(`Error verifying deployment: ${errorMessage}`);
 
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      await abortableSleep(interval, signal);
       await this.verifyDeploymentStatus(
         privateKey,
         chaincodeName,
@@ -258,4 +258,23 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
 function deploymentDeadlineMs(): number {
   const configured = Number(process.env.DEPLOYMENT_DEADLINE_MS);
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DEPLOYMENT_DEADLINE_MS;
+}
+
+// Waits between polls, but stops as soon as the deadline aborts.
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }

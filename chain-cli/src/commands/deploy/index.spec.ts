@@ -22,7 +22,7 @@ import {
   execSyncMock
 } from "../../__test__/data";
 import { deployChaincode } from "../../galachain-utils";
-import Deploy from "./index";
+import Deploy, { abortableSleep } from "./index";
 
 jest.setTimeout(10000);
 
@@ -309,6 +309,20 @@ describe("Deploy Command", () => {
       dateNowSpy.mockRestore();
       setTimeoutSpy.mockRestore();
     }
+  });
+
+  it("stops waiting between status polls as soon as the deadline expires", async () => {
+    // Given
+    const controller = new AbortController();
+    const started = Date.now();
+    const sleep = abortableSleep(60_000, controller.signal);
+
+    // When
+    setTimeout(() => controller.abort(new Error("deadline")), 10);
+
+    // Then
+    await expect(sleep).rejects.toThrow("deadline");
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it("fails before signing or sending when image inspection used up the deadline", async () => {
