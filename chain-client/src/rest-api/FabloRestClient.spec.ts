@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 import axios from "axios";
+import http from "http";
+import { AddressInfo } from "net";
 
 import { ChainClientBuilder } from "../generic";
 import { GalaChainResponse } from "../wire";
@@ -114,6 +116,50 @@ describe("Fablo REST client", () => {
 
     // Then
     await expect(lookup).rejects.toThrow(`Failed to get ${contract.contract}:GetContractAPI`);
+  });
+
+  it("does not follow a redirect with the signed request body", async () => {
+    // Given an endpoint that redirects every request to a second server
+    const received: string[] = [];
+    const target = http.createServer((req, res) => {
+      received.push(req.url ?? "");
+      res.end(JSON.stringify({ response: { Status: 1, Data: "pong" } }));
+    });
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    const targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}`;
+    const redirecting = http.createServer((req, res) => {
+      res.writeHead(307, { Location: `${targetUrl}${req.url}` }).end();
+    });
+    await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+    const redirectingUrl = `http://127.0.0.1:${(redirecting.address() as AddressInfo).port}`;
+
+    globalRestApiConfig.setContractApi(redirectingUrl, {
+      channelName: contract.channel,
+      chaincodeName: contract.chaincode,
+      contractName: contract.contract,
+      contractPath: "product/assets",
+      api: { methods: [{ methodName: "Ping", isWrite: false }] }
+    });
+    const client = new FabloRestClient(
+      builder,
+      redirectingUrl,
+      contract,
+      credentials,
+      Promise.resolve("token-a"),
+      "Org1"
+    );
+
+    try {
+      // When
+      const call = client.evaluateTransaction("Ping");
+
+      // Then
+      await expect(call).rejects.toThrow();
+      expect(received).toEqual([]);
+    } finally {
+      await new Promise((resolve) => redirecting.close(resolve));
+      await new Promise((resolve) => target.close(resolve));
+    }
   });
 
   it("does not leave the derived readiness promise unobserved when its builder fails", async () => {

@@ -37,6 +37,7 @@ export interface RequestDeadline<T extends object> {
     signal: AbortSignal;
     maxContentLength: number;
     maxBodyLength: number;
+    maxRedirects: number;
   };
   // Stops the deadline timer and detaches from the caller's signal. Call this once the
   // response has been fully read so the deadline cannot fire after the call is already done.
@@ -77,7 +78,10 @@ export function withRequestTimeout<T extends object>(
       // Bound buffered response reads (decompressed) so a misbehaving endpoint cannot
       // force unlimited memory allocation before the body is parsed.
       maxContentLength: DEFAULT_MAX_RESPONSE_BYTES,
-      maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES
+      maxBodyLength: DEFAULT_MAX_RESPONSE_BYTES,
+      // Requests carry signed DTOs and credentials, and the destination was validated only
+      // before the first request, so a redirect is not followed to an unchecked target.
+      maxRedirects: 0
     },
     release: () => {
       if (timer) {
