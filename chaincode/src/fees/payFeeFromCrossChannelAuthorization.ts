@@ -35,6 +35,7 @@ export interface payFeeParams {
 export async function payFeeFromCrossChannelAuthorization(ctx: GalaChainContext, data: payFeeParams) {
   const owner = ctx.callingUser;
   const paymentRequired = data.quantity;
+  ctx.feeCharged = ctx.feeCharged.plus(paymentRequired);
 
   const userPendingAuthorizationBalanceChainKey = ChainObject.getCompositeKeyFromParts(
     FeePendingBalance.INDEX_KEY,

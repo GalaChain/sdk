@@ -53,6 +53,7 @@ export interface payFeeImmediatelyParams {
 export async function payFeeImmediatelyFromBalance(ctx: GalaChainContext, data: payFeeImmediatelyParams) {
   const payingUser = ctx.callingUser;
   const { feeCode, quantity } = data;
+  ctx.feeCharged = ctx.feeCharged.plus(quantity);
 
   const feeTokenProperties: FeeProperties | ChainError = await fetchGalaFeeProperties(ctx);
 

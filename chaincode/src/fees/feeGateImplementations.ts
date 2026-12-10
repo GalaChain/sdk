@@ -705,6 +705,8 @@ export async function simpleFeeGate(ctx: GalaChainContext, dto: ChainCallDTO) {
   // tradeoff is its not flexible to update or modify, and won't record usage
   const hardcodedPromotionalFee = new BigNumber("1");
 
+  assertFeeWithinMaxAcceptable(FeeGateCodes.SimpleFee, hardcodedPromotionalFee, dto.maxAcceptableFee);
+
   await payFeeImmediatelyFromBalance(ctx, {
     feeCode: FeeGateCodes.SimpleFee,
     quantity: hardcodedPromotionalFee

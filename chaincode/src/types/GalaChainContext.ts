@@ -14,6 +14,7 @@
  */
 import { OtelTraceContext, UnauthorizedError, UserAlias, UserProfile, UserRole } from "@gala-chain/api";
 import { Attributes, Span } from "@opentelemetry/api";
+import BigNumber from "bignumber.js";
 import { Context } from "fabric-contract-api";
 import { ChaincodeStub, Timestamp } from "fabric-shim";
 
@@ -194,6 +195,10 @@ export class GalaChainContext extends Context {
   private loggerInstance?: GalaLoggerInstance;
 
   public isDryRun = false;
+
+  // Fees charged through this context, so a batch can check the combined charge of its
+  // operations against the ceiling signed on the batch itself.
+  public feeCharged = new BigNumber(0);
   public config: GalaChainContextConfig;
   /** Tracing for this invoke. Use `otel.send` / `otel.run` / `otel.end`. */
   public readonly otel: GalaChainOtel;

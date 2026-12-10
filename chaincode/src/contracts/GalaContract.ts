@@ -430,6 +430,19 @@ export abstract class GalaContract extends Contract {
           if (GalaChainResponse.isSuccess(opResponse)) {
             ctx.stub.setWrites(sandboxCtx.stub.getWrites());
             ctx.stub.setDeletes(sandboxCtx.stub.getDeletes());
+
+            // Inner operations check their own fee ceilings. The ceiling signed on the batch
+            // bounds what the whole batch charges, including any fee on the batch call itself.
+            ctx.feeCharged = ctx.feeCharged.plus(sandboxCtx.feeCharged);
+            if (
+              batchDto.maxAcceptableFee !== undefined &&
+              ctx.feeCharged.isGreaterThan(batchDto.maxAcceptableFee)
+            ) {
+              throw new ValidationFailedError(
+                `Fees of ${ctx.feeCharged.toFixed()} charged by this batch exceed the maximum acceptable ` +
+                  `fee of ${batchDto.maxAcceptableFee.toFixed()} specified for it.`
+              );
+            }
           }
 
           writesCount = ctx.stub.getWritesCount();
