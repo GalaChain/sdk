@@ -317,10 +317,13 @@ export function getChaincodeImageInfo(
     );
   }
 
+  // Name the container so it can be removed if the client is killed at the deadline: killing
+  // `docker run` does not stop the container it started.
+  const containerName = `gc-contract-names-${nanoid(12).replace(/[^a-zA-Z0-9]/g, "x")}`;
   try {
     const rawOutput = execFileSync(
       "docker",
-      ["run", "--rm", imageId, "lib/src/cli.js", "get-contract-names"],
+      ["run", "--rm", "--name", containerName, imageId, "lib/src/cli.js", "get-contract-names"],
       remainingTimeoutMs
     );
     // Get the last non-empty line (equivalent to `tail -n 1`)
@@ -346,10 +349,21 @@ export function getChaincodeImageInfo(
     const contracts = (json as { contractName: string }[]).map(({ contractName }) => ({ contractName }));
     return { contracts, imageArchitecture, imageDigest };
   } catch (e) {
+    removeContainer(containerName);
     throw new Error(
       `There was an error while executing the following command:\n\n  ${getContractNamesCommandDesc}\n\n` +
         `Error: ${e?.message}. The output is:\n\n  ${response}`
     );
+  }
+}
+
+const CONTAINER_REMOVAL_TIMEOUT_MS = 10_000;
+
+function removeContainer(containerName: string): void {
+  try {
+    execFileSync("docker", ["rm", "--force", containerName], CONTAINER_REMOVAL_TIMEOUT_MS);
+  } catch {
+    // The container may already be gone; nothing else to clean up.
   }
 }
 
@@ -372,6 +386,11 @@ export async function deployChaincode(params: {
   };
 
   const signature = await generateSignature(dto, params.privateKey);
+
+  // The deadline may have passed while the request was being signed.
+  if (params.signal?.aborted) {
+    throw new Error(`Deployment command deadline exceeded. (operation ID: ${operationId})`);
+  }
 
   await axios
     .post(

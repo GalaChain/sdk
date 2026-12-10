@@ -104,7 +104,10 @@ export default class Deploy extends BaseCommand<typeof Deploy> {
         }
       }
 
-      const remainingDeadlineMs = Math.max(deploymentDeadlineMs() - imageInspectionDurationMs, 0);
+      const remainingDeadlineMs = deploymentDeadlineMs() - imageInspectionDurationMs;
+      if (remainingDeadlineMs <= 0) {
+        throw new Error("Deployment command deadline exceeded before the deployment request was signed.");
+      }
       const controller = new AbortController();
       const deadline = setTimeout(() => controller.abort(), remainingDeadlineMs);
       const operationId = nanoid();

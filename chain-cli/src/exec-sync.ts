@@ -25,8 +25,9 @@ export function execSyncStdio(cmd: string, env?: NodeJS.ProcessEnv): void {
 /**
  * Execute a command without shell interpolation (safe from command injection).
  * Arguments are passed directly to the executable. An optional timeoutMs bounds
- * how long the synchronous child process is allowed to run.
+ * how long the synchronous child process is allowed to run; on timeout the child is
+ * killed with SIGKILL, since a child that ignores SIGTERM would keep the call waiting.
  */
 export function execFileSync(command: string, args: string[], timeoutMs?: number): string {
-  return origExecFileSync(command, args, { timeout: timeoutMs }).toString().trim();
+  return origExecFileSync(command, args, { timeout: timeoutMs, killSignal: "SIGKILL" }).toString().trim();
 }

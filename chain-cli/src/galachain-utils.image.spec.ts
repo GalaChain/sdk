@@ -18,6 +18,7 @@ let repoDigests: string[] = [];
 let imageId: unknown = consts.imageDigest;
 let capturedTimeouts: (number | undefined)[] = [];
 let capturedCommands: string[][] = [];
+let failContractNames = false;
 
 jest.mock("./exec-sync", () => ({
   execFileSync(command: string, args: string[], timeoutMs?: number) {
@@ -35,7 +36,13 @@ jest.mock("./exec-sync", () => ({
       ]);
     }
     if (cmd.includes("get-contract-names")) {
+      if (failContractNames) {
+        throw new Error("spawnSync docker ETIMEDOUT");
+      }
       return JSON.stringify([{ contractName: "TestContract" }]);
+    }
+    if (cmd.startsWith("docker rm")) {
+      return "";
     }
     throw new Error(`Non-mocked command: ${cmd}`);
   }
@@ -162,6 +169,19 @@ describe("contract extraction", () => {
 
   afterEach(() => {
     imageId = consts.imageDigest;
+    failContractNames = false;
+  });
+
+  it("removes the named container when listing contracts fails or times out", () => {
+    // Given
+    failContractNames = true;
+
+    // When & Then
+    expect(() => getChaincodeImageInfo("example:1")).toThrow(/ETIMEDOUT/);
+    const run = capturedCommands.find((cmd) => cmd.includes("run")) ?? [];
+    const containerName = run[run.indexOf("--name") + 1];
+    expect(containerName).toMatch(/^gc-contract-names-/);
+    expect(capturedCommands).toContainEqual(["docker", "rm", "--force", containerName]);
   });
 
   it("runs the inspected image by its immutable ID, not the tag", () => {

@@ -21,6 +21,7 @@ import {
   dockerInspectResponse,
   execSyncMock
 } from "../../__test__/data";
+import { deployChaincode } from "../../galachain-utils";
 import Deploy from "./index";
 
 jest.setTimeout(10000);
@@ -308,6 +309,48 @@ describe("Deploy Command", () => {
       dateNowSpy.mockRestore();
       setTimeoutSpy.mockRestore();
     }
+  });
+
+  it("fails before signing or sending when image inspection used up the deadline", async () => {
+    // Given
+    process.env.DEPLOYMENT_DEADLINE_MS = "200";
+    const dateNowSpy = jest.spyOn(Date, "now");
+    dateNowSpy.mockReturnValueOnce(0); // start of image inspection
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: deadline for docker inspect + docker run
+    dateNowSpy.mockReturnValueOnce(0); // getChaincodeImageInfo: remaining time before docker run
+    dateNowSpy.mockReturnValueOnce(200); // image inspection took the whole deadline
+    mockedAxios.post = jest.fn();
+
+    try {
+      // When & Then
+      await expect(Deploy.run(["--no-prompt", "some/image-name:1d"])).rejects.toThrow(
+        "Deployment command deadline exceeded before the deployment request was signed."
+      );
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    } finally {
+      dateNowSpy.mockRestore();
+    }
+  });
+
+  it("does not send the deploy request when the deadline passed during signing", async () => {
+    // Given
+    const controller = new AbortController();
+    controller.abort();
+    mockedAxios.post = jest.fn();
+
+    // When & Then
+    await expect(
+      deployChaincode({
+        privateKey: consts.developerPrivateKey,
+        operationId: "op-1",
+        imageTag: "some/image-name:1d",
+        imageDigest: consts.imageDigest,
+        chaincode: "gc-test",
+        contracts: [{ contractName: "TestContract" }],
+        signal: controller.signal
+      })
+    ).rejects.toThrow("Deployment command deadline exceeded. (operation ID: op-1)");
+    expect(mockedAxios.post).not.toHaveBeenCalled();
   });
 
   it("reports the operation ID when the deploy request fails", async () => {
