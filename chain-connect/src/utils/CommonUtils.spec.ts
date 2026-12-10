@@ -251,6 +251,37 @@ describe("EIP-712 Signing", () => {
     expect(ethers.verifyTypedData(domain, types, signingValue, signature)).toBe(wallet.address);
   });
 
+  it("coerces numbers declared as strings inside a fixed-length array of structs", async () => {
+    // Given an existing schema with a fixed-length array, as kept when appending a signature
+    const types = {
+      Split: [{ name: "legs", type: "Leg[2]" }],
+      Leg: [
+        { name: "share", type: "string" },
+        { name: "count", type: "uint256" }
+      ]
+    };
+    const params = {
+      legs: [
+        { share: 0.25, count: 1 },
+        { share: 0.75, count: 2 }
+      ]
+    };
+
+    // When
+    const signingValue = valueForTypedDataSigning(types, "Split", params);
+    const wallet = new ethers.Wallet("0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const signature = await wallet.signTypedData({ name: "GalaChain" }, types, signingValue);
+
+    // Then
+    expect(signingValue.legs).toEqual([
+      { share: "0.25", count: 1 },
+      { share: "0.75", count: 2 }
+    ]);
+    expect(ethers.verifyTypedData({ name: "GalaChain" }, types, signingValue, signature)).toBe(
+      wallet.address
+    );
+  });
+
   it("signs a representative DTO with generated types and verifies it", async () => {
     // Given a DTO exercising every supported scalar shape: strings, a boolean, a positive
     // and a negative integer, a fractional number (signed as a string), an integer array

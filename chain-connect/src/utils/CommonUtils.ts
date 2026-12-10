@@ -190,12 +190,25 @@ export function generateEIP712Types<T>(typeName: string, params: T): EIP712Types
   return ordered;
 }
 
+// Element type of a dynamic ("T[]") or fixed-length ("T[3]") array type, read from the
+// outermost (last) dimension with a linear scan; undefined when the type is not an array.
+function arrayElementTypeOf(type: string): string | undefined {
+  if (!type.endsWith("]")) {
+    return undefined;
+  }
+  let i = type.length - 2;
+  while (i >= 0 && type[i] >= "0" && type[i] <= "9") {
+    i--;
+  }
+  return i >= 0 && type[i] === "[" ? type.slice(0, i) : undefined;
+}
+
 function coerceTypedValue(types: EIP712Types, type: string, value: unknown): unknown {
-  if (type.endsWith("[]")) {
+  const elementType = arrayElementTypeOf(type);
+  if (elementType !== undefined) {
     if (!Array.isArray(value)) {
       return value;
     }
-    const elementType = type.slice(0, -2);
     return value.map((item) => coerceTypedValue(types, elementType, item));
   }
 
