@@ -20,6 +20,7 @@ import {
   RangedChainObject,
   TokenAllowance,
   TokenBalance,
+  TokenClaim,
   TokenInstance,
   TokenInstanceQueryKey,
   TokenMintAllowance,
@@ -93,6 +94,49 @@ describe("GrantAllowance", () => {
     }));
     expect(response).toEqual(GalaChainResponse.Success([allowance]));
     expect(getWrites()).toEqual(writesMap(allowance));
+  });
+
+  it("should refuse to grant again under an identity whose claim history remains", async () => {
+    // Given
+    const nftInstance = await createValidChainObject(TokenInstance, {
+      ...nft.tokenInstance1(),
+      owner: users.testUser2.identityKey
+    });
+    const nftBalance = new TokenBalance({ owner: users.testUser2.identityKey, ...nft.tokenClassKey() });
+    nftBalance.addInstance(new BigNumber("1"));
+
+    const testFixture = fixture(GalaChainTokenContract)
+      .registeredUsers(users.testUser2)
+      .savedState(nft.tokenClass(), nftInstance, nftBalance);
+    const { ctx, contract } = testFixture;
+
+    // A claim recorded by an earlier, since deleted, allowance granted at this same time
+    const earlierClaim = plainToInstance(TokenClaim, {
+      ownerKey: users.testUser1.identityKey,
+      issuerKey: users.testUser2.identityKey,
+      ...nft.tokenInstance1KeyPlain(),
+      action: AllowanceType.Lock,
+      allowanceCreated: ctx.txUnixTime,
+      claimSequence: new BigNumber("1"),
+      quantity: new BigNumber("1"),
+      created: ctx.txUnixTime
+    });
+    testFixture.savedState(earlierClaim);
+
+    const dto = await createValidSubmitDTO(GrantAllowanceDto, {
+      tokenInstance: await createValidDTO(TokenInstanceQueryKey, nft.tokenInstance1KeyPlain()),
+      quantities: [{ user: users.testUser1.identityKey, quantity: new BigNumber("1") }],
+      allowanceType: AllowanceType.Lock,
+      uses: new BigNumber("1")
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+      .signed(users.testUser2.privateKey);
+
+    // When
+    const response = await contract.GrantAllowance(ctx, dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("CONFLICT"));
   });
 
   it("should reject non-mint NFT allowance with quantity other than 1", async () => {

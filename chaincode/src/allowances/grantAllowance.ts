@@ -16,10 +16,12 @@ import {
   AllowanceKey,
   AllowanceType,
   ChainObject,
+  ConflictError,
   GrantAllowanceDto,
   GrantAllowanceQuantity,
   TokenAllowance,
   TokenBalance,
+  TokenClaim,
   TokenClass,
   TokenInstance,
   TokenInstanceKey,
@@ -683,6 +685,32 @@ export async function grantAllowance(
   }
 }
 
+// Claims are keyed by the allowance identity and a sequence that restarts with a new allowance
+// row. If an allowance was deleted and is granted again under the same identity (same created
+// time), its new claims would overwrite the old ones, so refuse that grant instead.
+async function ensureNoClaimHistory(ctx: GalaChainContext, tokenAllowance: TokenAllowance): Promise<void> {
+  const claimIdentity = [
+    tokenAllowance.grantedTo,
+    tokenAllowance.collection,
+    tokenAllowance.category,
+    tokenAllowance.type,
+    tokenAllowance.additionalKey,
+    tokenAllowance.instance.toFixed(),
+    tokenAllowance.allowanceType.toString(),
+    tokenAllowance.grantedBy,
+    tokenAllowance.created.toString()
+  ];
+
+  for await (const kv of ctx.stub.getCachedStateByPartialCompositeKey(TokenClaim.INDEX_KEY, claimIdentity)) {
+    if (kv.value && kv.value.length > 0) {
+      throw new ConflictError(
+        `Allowance ${tokenAllowance.getCompositeKey()} was used before under the same identity and ` +
+          `its claim history is kept. Grant it again in a later transaction.`
+      );
+    }
+  }
+}
+
 async function resolveAllowanceOverwrite(
   ctx: GalaChainContext,
   tokenAllowance: TokenAllowance
@@ -696,6 +724,7 @@ async function resolveAllowanceOverwrite(
   });
 
   if (existing === undefined) {
+    await ensureNoClaimHistory(ctx, tokenAllowance);
     return tokenAllowance;
   }
 
