@@ -48,6 +48,22 @@ describe("log requests", () => {
     await expect(getLogs({ privateKey })).rejects.toBeInstanceOf(BadRequestError);
   });
 
+  it("classifies HTTP 401 and 403 as unauthorized, keeping the status and server message", async () => {
+    // Given
+    (axios.get as jest.Mock).mockRejectedValueOnce(httpError(401, "token expired"));
+    (axios.get as jest.Mock).mockRejectedValueOnce(httpError(403, "forbidden"));
+
+    // When
+    const unauthenticated = await getLogs({ privateKey }).catch((e) => e);
+    const forbidden = await getLogs({ privateKey }).catch((e) => e);
+
+    // Then
+    expect(unauthenticated).toBeInstanceOf(UnauthorizedError);
+    expect(unauthenticated).toMatchObject({ status: 401, message: "token expired" });
+    expect(forbidden).toBeInstanceOf(UnauthorizedError);
+    expect(forbidden).toMatchObject({ status: 403, message: "forbidden" });
+  });
+
   it("stays pending until the stream ends and rejects stream errors", async () => {
     let resolveGet: (value: unknown) => void = () => undefined;
     const getCalled = new Promise<void>((resolve) => {

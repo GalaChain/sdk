@@ -1000,8 +1000,8 @@ function classifyLogRequestError(error: unknown): Error {
   const data = error.response?.data as { message?: string } | undefined;
   const message = data?.message;
 
-  if (status === 403) {
-    return new UnauthorizedError("Unauthorized.");
+  if (status === 401 || status === 403) {
+    return new UnauthorizedError(message || "Unauthorized.", status);
   }
   if (status === 400) {
     return new BadRequestError(`Bad request: ${message || error.message}`);

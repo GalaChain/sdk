@@ -14,7 +14,10 @@
  */
 
 export class UnauthorizedError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly status?: number
+  ) {
     super(message);
     this.name = "UnauthorizedError";
   }
