@@ -26,6 +26,7 @@ import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency, nft } from "../testdata/index";
 import { InvalidDecimalError } from "../token";
 import { MissingLockError, NonFungibleUnlockQuantityError, UnlockForbiddenUserError } from "./LockError";
+import { unlockToken } from "./unlockToken";
 
 describe("UnlockToken", () => {
   test(`UnlockToken removes a "lock" hold from a user's GalaChainTokenBalance`, async () => {
@@ -148,6 +149,39 @@ describe("UnlockToken", () => {
     // Then
     expect(response).toEqual(GalaChainResponse.Success(balanceNoLockedHolds));
     expect(getWrites()).toEqual(writesMap(balanceNoLockedHolds));
+  });
+
+  test("NFT unlock does not use the token authority bypass when the caller opts out", async () => {
+    // Given
+    const nftInstance = nft.tokenInstance1();
+    const balanceWithLockedHold = nft.tokenBalance().copy();
+    balanceWithLockedHold.lockInstance(
+      new TokenHold({
+        createdBy: users.testUser1.identityKey,
+        instanceId: nftInstance.instance,
+        quantity: new BigNumber("1"),
+        created: 1,
+        expires: 0,
+        name: "foreign hold"
+      }),
+      1
+    );
+
+    const { ctx } = fixture(GalaChainTokenContract)
+      .callingUser(users.admin)
+      .savedState(nft.tokenClass(), nftInstance, balanceWithLockedHold);
+
+    // When
+    const unlock = unlockToken(ctx, {
+      tokenInstanceKey: nft.tokenInstance1Key(),
+      name: "foreign hold",
+      quantity: new BigNumber("1"),
+      owner: balanceWithLockedHold.owner,
+      useTokenAuthority: false
+    });
+
+    // Then
+    await expect(unlock).rejects.toBeInstanceOf(UnlockForbiddenUserError);
   });
 
   test("Fungible unlocks for Token Authority", async () => {

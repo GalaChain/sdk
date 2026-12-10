@@ -74,10 +74,11 @@ export async function unlockToken(
       ? balance.isNftHoldReleasableBy(applicableHold, ctx.callingUser)
       : balance.owner === ctx.callingUser;
 
-  // if calling user is not authorized, always token class authority can unlock
+  // if calling user is not authorized, the token class authority can unlock, unless
+  // the caller opted out of that bypass to release only its own named holds
   if (!authorized) {
     const tokenClass = await fetchTokenClass(ctx, tokenInstanceKey);
-    const isTokenAuthority = tokenClass.authorities.includes(ctx.callingUser);
+    const isTokenAuthority = (useTokenAuthority ?? true) && tokenClass.authorities.includes(ctx.callingUser);
 
     if (!isTokenAuthority) {
       throw new UnlockForbiddenUserError(ctx.callingUser, tokenInstanceKey.toStringKey());
