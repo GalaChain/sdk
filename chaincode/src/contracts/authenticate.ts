@@ -322,6 +322,8 @@ async function getUserProfileAndPublicKey(
   const result = validateUserRef(signerAddress);
   const isClientAlias =
     result === UserRefValidationResult.VALID_USER_ALIAS && !signerAddress.startsWith("eth|");
+  const isStableEthAlias =
+    result === UserRefValidationResult.VALID_USER_ALIAS && signerAddress.startsWith("eth|");
 
   // it is allowed to use a prefixed or noncanonical eth address spelling
   const addr =
@@ -337,6 +339,19 @@ async function getUserProfileAndPublicKey(
     // A client alias registered with its own public key (not a multisig roster)
     // is keyed on chain by its derived eth address, not by the alias itself.
     // Resolve it through the registered public key before giving up.
+    const aliasPublicKey = await PublicKeyService.getPublicKey(ctx, asValidUserAlias(signerAddress));
+    if (aliasPublicKey !== undefined) {
+      profile = await PublicKeyService.getUserProfile(
+        ctx,
+        PublicKeyService.getUserAddress(aliasPublicKey.publicKey)
+      );
+    }
+  }
+
+  if (profile?.alias === invalidatedUserAlias && isStableEthAlias) {
+    // An eth|<address> account keeps that alias after rotating to a new key, while the address's
+    // own profile is invalidated. Follow the key now registered under the alias. A bare address
+    // still names the retired key and stays invalid.
     const aliasPublicKey = await PublicKeyService.getPublicKey(ctx, asValidUserAlias(signerAddress));
     if (aliasPublicKey !== undefined) {
       profile = await PublicKeyService.getUserProfile(

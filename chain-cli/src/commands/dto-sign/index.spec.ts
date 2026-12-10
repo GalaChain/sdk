@@ -112,12 +112,32 @@ describe("DtoSign Command", () => {
     expect(output).not.toContain("signerPublicKey");
   });
 
+  it("leaves a stable eth| alias to be resolved on chain on a DER signature", async () => {
+    // Given - an eth| account keeps its alias after rotating to a different key
+    const result: (string | Uint8Array)[] = [];
+    jest.spyOn(process.stdout, "write").mockImplementation((v) => {
+      result.push(v);
+      return true;
+    });
+    const otherAddress = signatures.getEthAddress(signatures.getPublicKey("11".repeat(32)));
+    mockParseJsonFromStringOrFile.mockResolvedValueOnce({
+      tokenClass: { collection: "CLITest" },
+      signerAddress: `eth|${otherAddress}`
+    });
+
+    // When
+    await DtoSign.run([keyFile, dataTestJson, "-d"]);
+
+    // Then
+    expect(result.join("")).toContain(`eth|${otherAddress}`);
+  });
+
   it("rejects a signer address that does not match the key on a DER signature", async () => {
     // Given
     const otherAddress = signatures.getEthAddress(signatures.getPublicKey("11".repeat(32)));
     mockParseJsonFromStringOrFile.mockResolvedValueOnce({
       tokenClass: { collection: "CLITest" },
-      signerAddress: `eth|${otherAddress}`
+      signerAddress: `0x${otherAddress}`
     });
 
     // When & Then

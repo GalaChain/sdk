@@ -179,9 +179,10 @@ export default class DtoSign extends BaseCommand<typeof DtoSign> {
     }
 
     if (dto.signerAddress !== undefined) {
-      // Only eth addresses can be checked locally. Other user refs (e.g. client|...)
-      // are resolved on chain.
-      const ethAddress = /^(eth\|)?(0x)?([0-9a-fA-F]{40})$/.exec(dto.signerAddress)?.[3];
+      // Only a bare eth address names a key and can be checked locally. Aliases, including
+      // eth|<address>, which keeps naming the account after it rotates to a new key, are
+      // resolved on chain.
+      const ethAddress = /^(0x)?([0-9a-fA-F]{40})$/.exec(dto.signerAddress)?.[2];
       if (
         ethAddress !== undefined &&
         ethAddress.toLowerCase() !== signatures.getEthAddress(publicKey).toLowerCase()

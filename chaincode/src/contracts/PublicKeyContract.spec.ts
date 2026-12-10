@@ -1413,6 +1413,42 @@ describe("GetMyProfile", () => {
     expect(resp3).toEqual(resp1);
   });
 
+  it("should authenticate a DER signature for a stable eth| alias after its key rotated", async () => {
+    // Given
+    const chaincode = new TestChaincode([PublicKeyContract]);
+    const user = await createEthUser();
+    const newKey = signatures.genKeyPair();
+    const rotateDto = (
+      await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newKey.publicKey, userAlias: user.alias })
+    )
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+      .withPublicKeySignedBy(newKey.privateKey)
+      .signed(user.privateKey);
+    expect(await chaincode.invoke("PublicKeyContract:UpdatePublicKey", rotateDto)).toEqual(
+      transactionSuccess()
+    );
+
+    const viaStableAlias = new GetMyProfileDto().withOperation(
+      "asset-channel_basic-asset_PublicKeyContract:GetMyProfile"
+    );
+    viaStableAlias.signerAddress = asValidUserRef(user.alias);
+    viaStableAlias.sign(newKey.privateKey, true);
+
+    const viaRetiredAddress = new GetMyProfileDto().withOperation(
+      "asset-channel_basic-asset_PublicKeyContract:GetMyProfile"
+    );
+    viaRetiredAddress.signerAddress = asValidUserRef(user.ethAddress);
+    viaRetiredAddress.sign(newKey.privateKey, true);
+
+    // When
+    const stableResponse = await chaincode.invoke("PublicKeyContract:GetMyProfile", viaStableAlias);
+    const retiredResponse = await chaincode.invoke("PublicKeyContract:GetMyProfile", viaRetiredAddress);
+
+    // Then
+    expect(stableResponse).toEqual(transactionSuccess(expect.objectContaining({ alias: user.alias })));
+    expect(retiredResponse).not.toEqual(transactionSuccess(expect.anything()));
+  });
+
   it("should get unregistered profile (eth|)", async () => {
     // Given
     const chaincode = new TestChaincode([PublicKeyContract]);
