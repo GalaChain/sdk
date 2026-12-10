@@ -312,21 +312,21 @@ function GalaTransaction<In extends ChainCallDTO, Out>(
                 );
               }
 
-              // A handler may return an error response instead of throwing. If it already
-              // invoked external chaincode, discarding the local write cache cannot undo the
-              // external state change, so the whole transaction must fail. Rethrow so the
-              // catch below applies the same abort rule used for thrown failures.
-              if (GalaChainResponse.isError(normalizedResult) && ctx.stub.externalChaincodeWasInvoked) {
-                throw new RuntimeError(
-                  normalizedResult.Message ?? "Transaction failed after an external chaincode call"
-                );
-              }
-
               if (options?.after !== undefined) {
                 await ctx.otel.send(
                   "gala.after",
                   {},
                   async () => options.after?.apply(this, [ctx, dto, normalizedResult])
+                );
+              }
+
+              // A handler may return an error response instead of throwing. If the handler or
+              // the after hook invoked external chaincode, discarding the local write cache
+              // cannot undo the external state change, so the whole transaction must fail.
+              // Rethrow so the catch below applies the same abort rule used for thrown failures.
+              if (GalaChainResponse.isError(normalizedResult) && ctx.stub.externalChaincodeWasInvoked) {
+                throw new RuntimeError(
+                  normalizedResult.Message ?? "Transaction failed after an external chaincode call"
                 );
               }
 

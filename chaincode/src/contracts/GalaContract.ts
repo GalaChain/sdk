@@ -510,6 +510,11 @@ export abstract class GalaContract extends Contract {
             sandboxCtx.bindOperationMethod(`${this.getName()}:${method.methodName}`);
             opResponse = await this[method.methodName](sandboxCtx, op.dto);
           } catch (error) {
+            // An operation that aborts after an external invoke must abort the whole
+            // evaluation, as it does in a batch submit, rather than become an item error.
+            if (sandboxCtx.stub.externalChaincodeWasInvoked) {
+              throw error;
+            }
             opResponse = GalaChainResponse.Error(error);
           }
 

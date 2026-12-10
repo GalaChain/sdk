@@ -213,6 +213,31 @@ export default class TestGalaContract extends GalaContract {
     type: SUBMIT,
     in: KVDto,
     enforceUniqueKey: true,
+    allowedOrgs: ["CuratorOrg"],
+    after: async (ctx: GalaChainContext) => {
+      await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Submit", "{}"], "");
+    }
+  })
+  public async ReturnErrorThenExternalCallInAfterHook(
+    ctx: GalaChainContext,
+    dto: KVDto
+  ): Promise<GalaChainResponse<void>> {
+    await ctx.stub.putState(dto.key, Buffer.from(dto.value ?? "placeholder"));
+    return GalaChainResponse.Error(new NotImplementedError("Some error returned before the after hook"));
+  }
+
+  @UnsignedEvaluate({
+    in: KVDto
+  })
+  public async ThrowAfterCrossChannelCall(ctx: GalaChainContext, dto: KVDto): Promise<string> {
+    await ctx.stub.invokeChaincode("other-chaincode", ["OtherContract:Get", "{}"], "other-channel");
+    throw new NotImplementedError(`Some error after a cross-channel call for ${dto.key}`);
+  }
+
+  @GalaTransaction({
+    type: SUBMIT,
+    in: KVDto,
+    enforceUniqueKey: true,
     allowedOrgs: ["CuratorOrg"]
   })
   public async ReturnErrorAfterPutState(ctx: GalaChainContext, dto: KVDto): Promise<GalaChainResponse<void>> {

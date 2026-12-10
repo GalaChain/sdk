@@ -930,6 +930,40 @@ describe("GalaContract.Batch", () => {
     expect(response).toEqual(transactionSuccess([transactionErrorKey("SIMULATED_INVOKE_CHAINCODE")]));
   });
 
+  it("should fail the batch evaluate when an operation fails after invoking external chaincode", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [{ method: "ThrowAfterCrossChannelCall", dto: { key: "test-key-1" } }]
+    });
+
+    // When
+    const response = chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    await expect(response).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
+  });
+
+  it("should fail the transaction when the after hook invokes external chaincode for a failed result", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dto = plainToInstance(KVDto, {
+      key: "test-key-after-hook",
+      value: "zerg",
+      uniqueKey: "unique-key-after-hook"
+    });
+
+    // When
+    const response = chaincode.invoke(
+      "TestGalaContract:ReturnErrorThenExternalCallInAfterHook",
+      dto.serialize()
+    );
+
+    // Then
+    await expect(response).rejects.toEqual(expect.stringMatching(/External chaincode call succeeded/));
+    expect(chaincode.getWrites()).toEqual({});
+  });
+
   it("should fail the transaction when a handler returns an error after invoking external chaincode", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);
