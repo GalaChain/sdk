@@ -526,6 +526,17 @@ export async function getObjectHistory(
   bookmark?: string
 ): Promise<{ results: unknown[]; nextPageBookmark: string }> {
   const skip = parseObjectHistoryBookmark(bookmark);
+
+  // The history iterator cannot seek, so each page reads every entry before its offset.
+  // Bound the rows a page may read, and say so, instead of letting deep offsets grow the
+  // work without limit.
+  if (skip + limit > TOTAL_RESULTS_LIMIT) {
+    throw new ValidationFailedError(
+      `Object history can be paged only through its first ${TOTAL_RESULTS_LIMIT} entries; ` +
+        `offset ${skip} with limit ${limit} goes beyond that.`
+    );
+  }
+
   return withStateSpan(
     ctx,
     "state.getObjectHistory",

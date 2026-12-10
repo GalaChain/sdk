@@ -292,6 +292,20 @@ describe("getObjectHistory", () => {
     expect(result.nextPageBookmark).toBe("");
   });
 
+  it("should refuse a page that would read past the history scan limit", async () => {
+    // Given
+    const ctx = ctxReturningHistory(3);
+    const historyNext = jest.spyOn(ctx.stub, "getHistoryForKey");
+    const deepOffset = String(TOTAL_RESULTS_LIMIT);
+
+    // When
+    const page = getObjectHistory(ctx, "some-key", 10, deepOffset);
+
+    // Then
+    await expect(page).rejects.toThrow(`first ${TOTAL_RESULTS_LIMIT} entries`);
+    expect(historyNext).not.toHaveBeenCalled();
+  });
+
   it("should reject a malformed bookmark", async () => {
     // Given
     const ctx = ctxReturningHistory(3);
