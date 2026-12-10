@@ -92,7 +92,7 @@ export class CAClient {
    * first if none exists yet. If an identity for `userId` is already in the wallet and its
    * certificate has not expired, it is returned directly; this call does not re-enroll or
    * re-validate it against the CA. An identity whose certificate has expired (and an expired
-   * admin identity) is dropped through `invalidateIdentity` and refreshed first.
+   * admin identity) is dropped and refreshed first.
    */
   async getIdentityOrRegisterUser(userId: string): Promise<Identity> {
     const key = onboardingKey(this.provisioningScope, userId);
@@ -101,13 +101,35 @@ export class CAClient {
       return current;
     }
 
-    const pending = this.provisionUser(userId).finally(() => {
-      if (userProvisioning.get(key) === pending) {
-        userProvisioning.delete(key);
-      }
-    });
+    const generation = identityGenerations.get(key) ?? 0;
+    const pending = this.provisionUser(userId)
+      .then((identity) => this.rejectIfInvalidatedSince(key, generation, userId, identity))
+      .finally(() => {
+        if (userProvisioning.get(key) === pending) {
+          userProvisioning.delete(key);
+        }
+      });
     userProvisioning.set(key, pending);
     return pending;
+  }
+
+  // An identity provisioned while invalidateIdentity ran is obsolete: drop what that
+  // provisioning stored instead of handing it out or leaving it in the wallet.
+  private async rejectIfInvalidatedSince(
+    key: string,
+    generation: number,
+    userId: string,
+    identity: Identity
+  ): Promise<Identity> {
+    if ((identityGenerations.get(key) ?? 0) === generation) {
+      return identity;
+    }
+    const wallet = await this.wallet;
+    const stored = await wallet.get(userId);
+    if (stored !== undefined && sameCertificate(stored, identity)) {
+      await wallet.remove(userId);
+    }
+    throw new Error(`Identity ${userId} was invalidated while it was being provisioned; request it again`);
   }
 
   /**
@@ -120,6 +142,14 @@ export class CAClient {
    * other CA/wallet scopes are unaffected.
    */
   public async invalidateIdentity(userId: string): Promise<void> {
+    const key = onboardingKey(this.provisioningScope, userId);
+    identityGenerations.set(key, (identityGenerations.get(key) ?? 0) + 1);
+    // Later callers start a fresh provisioning instead of joining one that began before this.
+    userProvisioning.delete(key);
+    await this.removeIdentity(userId);
+  }
+
+  private async removeIdentity(userId: string): Promise<void> {
     const wallet = await this.wallet;
     const existing = await wallet.get(userId);
     await wallet.remove(userId);
@@ -228,7 +258,7 @@ export class CAClient {
   private async invalidateIfExpired(userId: string): Promise<void> {
     const identity = await (await this.wallet).get(userId);
     if (identity !== undefined && certificateExpired(identity)) {
-      await this.invalidateIdentity(userId);
+      await this.removeIdentity(userId);
     }
   }
 
@@ -270,6 +300,13 @@ export class CAClient {
 const userProvisioning = new Map<string, Promise<Identity>>();
 const registrationSecrets = new Map<string, string>();
 const refreshCredentials = new Map<string, Identity>();
+const identityGenerations = new Map<string, number>();
+
+function sameCertificate(a: Identity, b: Identity): boolean {
+  const certificateOf = (identity: Identity) =>
+    (identity as { credentials?: { certificate?: string } }).credentials?.certificate;
+  return certificateOf(a) !== undefined && certificateOf(a) === certificateOf(b);
+}
 
 function onboardingKey(provisioningScope: string, userId: string): string {
   return JSON.stringify([provisioningScope, userId]);

@@ -539,6 +539,28 @@ describe("enrollment retry", () => {
     // Then
     expect(enroll).toHaveBeenCalledTimes(2);
   });
+
+  it("does not hand out or keep an identity whose enrollment finished after invalidation", async () => {
+    // Given a user enrollment that is still running
+    let finishUserEnrollment: () => void = () => undefined;
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => {
+      if (enrollmentID === "alice") {
+        await new Promise<void>((resolve) => (finishUserEnrollment = resolve));
+      }
+      return enrolled(enrollmentID);
+    });
+    const client = new CAClient("OrgStaleEnroll", "admin", "pw", orgProfile("OrgStaleEnroll"));
+    const provisioning = client.getIdentityOrRegisterUser("alice");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the identity is invalidated before that enrollment finishes
+    await client.invalidateIdentity("alice");
+    finishUserEnrollment();
+
+    // Then
+    await expect(provisioning).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await (await client.wallet).get("alice")).toBeUndefined();
+  });
 });
 
 describe("pending enrollment ids", () => {
