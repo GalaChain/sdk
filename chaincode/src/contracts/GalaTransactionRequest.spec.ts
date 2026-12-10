@@ -256,6 +256,49 @@ describe("applySavedRequests repeated sweeps", () => {
     expect(applyCount).toEqual(1);
   });
 
+  it("removes a parseable row without a request shape and still applies later requests", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ApplyPutKv"]: async (sandboxCtx, params) => {
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      }
+    };
+
+    const nullRowKey = RangedChainObject.getRangedKeyFromParts(REQUEST_QUEUE_INDEX_KEY, [
+      contractName,
+      "0000000000000001",
+      "TestGalaContract:ApplyPutKv",
+      "null-row-tx"
+    ]);
+    await ctx.stub.putState(nullRowKey, Buffer.from("null"));
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const applied = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(applied).toHaveLength(2);
+    expect(applied[0].requestKey).toEqual(nullRowKey);
+    expect(applied[0].result.Status).toEqual(GalaChainResponseType.Error);
+    expect(applied[1].result.Status).toEqual(GalaChainResponseType.Success);
+    expect(ctx.stub.getDeletes()[nullRowKey]).toBe(true);
+  });
+
   it("removes a malformed row and still applies later eligible requests", async () => {
     // Given
     const contractName = "TestGalaContract";

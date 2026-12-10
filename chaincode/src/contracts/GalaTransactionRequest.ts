@@ -243,6 +243,17 @@ export async function applySavedRequests(
     let request: SavedRequest;
     try {
       request = JSON.parse(Buffer.from(kv.value).toString("utf8")) as SavedRequest;
+      // Parseable JSON such as null or an array is still not a request; reject it here so it
+      // is removed like unparseable JSON instead of failing later outside this recovery.
+      if (
+        request === null ||
+        typeof request !== "object" ||
+        Array.isArray(request) ||
+        typeof request.requestMethodKey !== "string" ||
+        typeof request.callingUser !== "string"
+      ) {
+        throw new Error("Queued request does not have the expected shape");
+      }
     } catch (error) {
       // A row that cannot be parsed can never be applied. Remove it and record a per-row
       // error so one malformed row does not abort the sweep and block later eligible requests.
