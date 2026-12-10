@@ -26,7 +26,7 @@ import {
   TotalSupplyExceededError,
   UnauthorizedAllowanceRefreshError
 } from "./AllowanceError";
-import { checkAllowances } from "./checkAllowances";
+import { checkAllowances, isAllowanceExpired, isAllowanceSpent } from "./checkAllowances";
 import { DeleteAllowancesParams, deleteAllowances } from "./deleteAllowances";
 import { FetchAllowancesParams, fetchAllowances, fetchAllowancesWithPagination } from "./fetchAllowances";
 import { FullAllowanceCheckParams, fullAllowanceCheck } from "./fullAllowanceCheck";
@@ -54,6 +54,8 @@ export {
   TotalSupplyExceededError,
   UnauthorizedAllowanceRefreshError,
   checkAllowances,
+  isAllowanceExpired,
+  isAllowanceSpent,
   useAllowances,
   fetchAllowances,
   fetchAllowancesWithPagination,

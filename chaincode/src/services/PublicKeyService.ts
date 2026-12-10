@@ -33,6 +33,7 @@ import {
 } from "@gala-chain/api";
 import { Context } from "fabric-contract-api";
 
+import { isAllowanceExpired, isAllowanceSpent } from "../allowances";
 import { GalaChainContext } from "../types";
 import {
   OrphanedStateError,
@@ -339,15 +340,21 @@ export class PublicKeyService {
   private static async holdsAnyAllowance(ctx: GalaChainContext, alias: UserAlias): Promise<boolean> {
     // Only allowances granted to the alias are checked. grantedTo is the
     // leading chain key, so the alias targets those records directly and the
-    // query stops at the first match.
+    // query stops at the first match that has usable capacity.
     //
     // Allowances granted by the alias are not checked: the allowance index is
     // keyed by grantedTo, not by grantor, so there is no bounded query for
     // them. Walking the whole allowance table on every registration is not
     // acceptable, so grants made by the address are left out of this check.
     const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, [alias]);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    for await (const _res of iterator) {
+    for await (const res of iterator) {
+      const allowance = ChainObject.deserialize<TokenAllowance>(
+        TokenAllowance,
+        Buffer.from(res.value).toString("utf8")
+      );
+      if (isAllowanceExpired(ctx, allowance)) continue;
+      if (isAllowanceSpent(allowance)) continue;
+      if (allowance.quantity.isZero()) continue;
       return true;
     }
     return false;

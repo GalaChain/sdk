@@ -631,6 +631,135 @@ describe("RegisterUser with state held under the eth address", () => {
     // Then
     expect(response).toEqual(transactionSuccess());
   });
+
+  it("should allow registration when the only allowance is expired", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    allowance.expires = 1;
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should allow registration when the only allowance has exhausted uses", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    allowance.uses = new BigNumber(1);
+    allowance.usesSpent = new BigNumber(1);
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should allow registration when the only allowance has exhausted quantity", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    allowance.quantitySpent = allowance.quantity;
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should allow registration when the only allowance has zero quantity", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    allowance.quantity = new BigNumber(0);
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should allow registration when the only allowance has zero uses", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const allowance = currency.tokenAllowance();
+    allowance.grantedTo = ethAlias;
+    allowance.grantedBy = asValidUserAlias("client|admin");
+    allowance.uses = new BigNumber(0);
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [allowance.getCompositeKey()]: allowance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should reject registration when a usable allowance exists among exhausted ones", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+
+    const exhausted = currency.tokenAllowance();
+    exhausted.grantedTo = ethAlias;
+    exhausted.grantedBy = asValidUserAlias("client|admin");
+    exhausted.usesSpent = exhausted.uses;
+
+    const usable = currency.tokenAllowance();
+    usable.grantedTo = ethAlias;
+    usable.grantedBy = asValidUserAlias("client|admin");
+    usable.created = exhausted.created + 1;
+
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [exhausted.getCompositeKey()]: exhausted.serialize(),
+      [usable.getCompositeKey()]: usable.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+  });
 });
 
 describe("PublicKeyService.isRoleOnlyProfile", () => {
