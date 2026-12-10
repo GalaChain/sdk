@@ -29,10 +29,10 @@ export class UniqueTransactionService {
   // checks read as a compatibility fallback.
   private static GLOBAL_SCOPE = "global";
 
-  // A signer's Ethereum address stays the same when its identity is registered
-  // or its key is rotated, while the application alias does not. Scope replay
-  // records by the address when one is known so those transitions cannot move
-  // the scope and let an already consumed key be used again.
+  // The Ethereum address is derived from the signing key, so it changes on
+  // key rotation. Use it as the primary scope since it cannot be forged, but
+  // also write under the application alias (which is stable across rotation)
+  // so a key consumed before rotation is still found afterwards.
   private static replayCaller(ctx: GalaChainContext): string {
     try {
       return `eth|${ctx.callingUserAddress}`;
@@ -170,6 +170,12 @@ export class UniqueTransactionService {
     // A key consumed before caller scope still lives under the old single-part record.
     await UniqueTransactionService.ensureUniqueKey(ctx, uniqueKey, [uniqueKey]);
     await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, caller, rollbackWithEffect);
+    // Write under the alias too so a key consumed before rotation is found
+    // when the signing address changes. The alias stays stable across rotation
+    // while the address does not.
+    if (alias !== undefined && alias !== caller) {
+      await UniqueTransactionService.putUniqueTransaction(ctx, uniqueKey, alias, rollbackWithEffect);
+    }
   }
 
   /**

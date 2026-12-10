@@ -339,6 +339,7 @@ describe("GalaContract.DryRun", () => {
         },
         writes: {
           [superhero.getCompositeKey()]: serialize({ age: 32, name: "Batman" }),
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: expect.any(String),
           [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
         },
         deletes: {}
@@ -526,6 +527,7 @@ describe("GalaContract.DryRun", () => {
           [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: ""
         },
         writes: {
+          [`\u0000UNTX\u0000${callerAlias}\u0000${dto.uniqueKey}\u0000`]: expect.any(String),
           [`\u0000UNTX\u0000eth|${callerEthAddress}\u0000${dto.uniqueKey}\u0000`]: expect.any(String)
         },
         deletes: {}

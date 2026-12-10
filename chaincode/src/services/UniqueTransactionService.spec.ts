@@ -269,6 +269,55 @@ describe("UniqueTransactionService", () => {
     );
   });
 
+  it("rejects a key consumed before key rotation when the signing address changes", async () => {
+    // Given a key consumed under the old signing address
+    const oldAddress = users.testUser1.ethAddress;
+    const newAddress = users.testUser2.ethAddress;
+    const alias = "client|alice" as UserAlias;
+
+    const consumed = new CallerUniqueTransaction();
+    consumed.caller = alias;
+    consumed.uniqueKey = "rotation-uk";
+    consumed.created = 1;
+    consumed.transactionId = "old-tx";
+
+    // and a context where the same alias now signs with a different key (rotation)
+    const { ctx } = fixture(TestGalaContract)
+      .callingUser({ alias, ethAddress: newAddress, roles: users.testUser1.roles })
+      .savedState(consumed);
+
+    // When & Then the key still conflicts because the alias record persists
+    await expect(UniqueTransactionService.ensureUniqueTransaction(ctx, "rotation-uk")).rejects.toThrow(
+      UniqueTransactionConflictError
+    );
+  });
+
+  it("writes an alias-scoped record so rotation cannot evade replay detection", async () => {
+    // Given a context whose signing address differs from the alias
+    const ethAddress = users.testUser1.ethAddress;
+    const alias = "client|alice" as UserAlias;
+
+    const { ctx } = fixture(TestGalaContract).callingUser({
+      alias,
+      ethAddress,
+      roles: users.testUser1.roles
+    });
+
+    // When a unique key is consumed
+    await UniqueTransactionService.ensureUniqueTransaction(ctx, "write-alias-uk");
+
+    // Then there is both an address-scoped and an alias-scoped write
+    const stub = ctx.stub as unknown as { getWrites(): Record<string, Uint8Array> };
+    const writes = stub.getWrites();
+    const callers = Object.values(writes)
+      .filter((v) => v.length > 0)
+      .map((v) => JSON.parse(Buffer.from(v).toString("utf8")) as { caller?: string })
+      .filter((r) => r.caller !== undefined)
+      .map((r) => r.caller!);
+    expect(callers).toContain(`eth|${ethAddress}`);
+    expect(callers).toContain(alias);
+  });
+
   it("rejects a key already stored without a caller", async () => {
     const legacy = new UniqueTransaction();
     legacy.uniqueKey = "legacy-uk";
