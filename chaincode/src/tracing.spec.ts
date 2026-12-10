@@ -631,6 +631,37 @@ describe("tracing", () => {
     await endTransactionSpan(nested);
   });
 
+  it("should keep an unsampled local operation as the parent of a nested transaction span", async () => {
+    // Given — the enclosing operation is a local span that was not sampled
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+    process.env.OTEL_SERVICE_NAME = "test-chaincode";
+    await _resetTracingForTests();
+
+    const callerTrace = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7"
+    };
+    const { trace: otelTrace, TraceFlags } = await import("@opentelemetry/api");
+    const unsampledOperation = otelTrace.wrapSpanContext({
+      traceId: "11111111111111111111111111111111",
+      spanId: "2222222222222222",
+      traceFlags: TraceFlags.NONE,
+      isRemote: false
+    });
+
+    // When
+    let nested: Span | undefined;
+    await runInSpanContext(unsampledOperation, async () => {
+      nested = startTransactionSpan("TestContract:Nested", callerTrace);
+    });
+
+    // Then — the nested span stays in the operation's trace, not the caller's
+    expect(nested?.spanContext().traceId).toBe(unsampledOperation.spanContext().traceId);
+    expect(nested?.spanContext().traceId).not.toBe(callerTrace.traceId);
+
+    await endTransactionSpan(nested);
+  });
+
   it("should parent the outer transaction span to the caller trace when no span is active", async () => {
     // Given — the outer transaction boundary: no local span is active yet
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";

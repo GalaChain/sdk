@@ -24,6 +24,7 @@ import {
   TraceFlags,
   context,
   diag,
+  isSpanContextValid,
   trace
 } from "@opentelemetry/api";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
@@ -201,6 +202,22 @@ export function isTracingEnabled(): boolean {
   return provider !== undefined;
 }
 
+/**
+ * A span started in this process is the right parent even when it is not sampled, so a
+ * nested call keeps its place and sampling decision. A remote span context (the caller
+ * trace from dto.trace) is not, since children would link to another service's span id.
+ */
+function isLocalParent(span: Span | undefined): span is Span {
+  if (!span) {
+    return false;
+  }
+  if (span.isRecording()) {
+    return true;
+  }
+  const spanContext = span.spanContext();
+  return isSpanContextValid(spanContext) && !spanContext.isRemote;
+}
+
 function isValidParentTrace(traceCtx: OtelTraceContext): boolean {
   return TRACE_ID_RE.test(traceCtx.traceId) && SPAN_ID_RE.test(traceCtx.spanId);
 }
@@ -213,7 +230,7 @@ function isValidParentTrace(traceCtx: OtelTraceContext): boolean {
  */
 function resolveTransactionParentContext(parent: OtelTraceContext | undefined) {
   const activeCtx = context.active();
-  if (trace.getSpan(activeCtx)?.isRecording()) {
+  if (isLocalParent(trace.getSpan(activeCtx))) {
     return activeCtx;
   }
   if (parent && isValidParentTrace(parent)) {
@@ -322,7 +339,7 @@ export async function runInSpanContext<T>(span: Span | undefined, fn: () => Prom
  */
 function resolveParentSpan(fallback?: Span): Span | undefined {
   const active = trace.getSpan(context.active());
-  if (active?.isRecording()) {
+  if (isLocalParent(active)) {
     return active;
   }
   return fallback ?? active;
