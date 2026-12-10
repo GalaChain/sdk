@@ -38,7 +38,8 @@ import { ChainCallDTO, SubmitCallDTO } from "./dtos";
 import { CreateTokenClassDto } from "./token";
 
 function allocationIdentity(allocation: Allocation): string {
-  return `${allocation?.owner ?? ""}:${allocation?.name ?? ""}`;
+  // Owners and names may both contain ":", so encode the pair unambiguously
+  return JSON.stringify([allocation?.owner ?? "", allocation?.name ?? ""]);
 }
 
 export class Allocation {

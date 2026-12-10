@@ -53,6 +53,17 @@ describe("VestingToken allocations", () => {
     expect(errors).toHaveLength(0);
   });
 
+  it("keeps owner/name pairs distinct when both contain a colon", async () => {
+    // Given
+    const allocations = [allocation("client|a", "b:c", "1"), allocation("client|a:b", "c", "1")];
+
+    // When
+    const errors = await validationErrors(allocations);
+
+    // Then
+    expect(errors).toHaveLength(0);
+  });
+
   it("rejects allocations that share the same owner and name, even as distinct objects", async () => {
     // Given
     const allocations = [allocation("client|owner1", "team", "1"), allocation("client|owner1", "team", "2")];
