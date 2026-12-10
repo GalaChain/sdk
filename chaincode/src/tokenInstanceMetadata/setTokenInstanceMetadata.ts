@@ -34,12 +34,39 @@ import { buildTokenInstanceMetadataCompositeKey, ensureNftInstance } from "./tok
 // assigns by reference rather than rebuilding, and it would reach world state unbounded, since
 // undeclared fields are subject to none of the MaxLength caps declared on these types.
 // Rebuild both from their declared fields only, so nothing else is persisted.
-function toStoredAttribute(attribute: TokenInstanceMetadataAttribute): TokenInstanceMetadataAttribute {
+function toStoredAttribute(
+  attribute: TokenInstanceMetadataAttribute,
+  valueSignedAsString: boolean
+): TokenInstanceMetadataAttribute {
   return plainToInstance(TokenInstanceMetadataAttribute, {
     traitType: attribute.traitType,
-    value: attribute.value,
+    value: valueSignedAsString ? String(attribute.value) : attribute.value,
     displayType: attribute.displayType
   });
+}
+
+type SignedTypeField = { name?: unknown; type?: unknown };
+
+// EIP-712 signs a number declared as "string" by its text, so 9 and "9" carry the same
+// signature. When the signed types declare attribute values as strings, store the signed
+// text, so the stored value type does not depend on which form the submitter sent.
+function attributeValueSignedAsString(types: Record<string, unknown> | undefined): boolean {
+  if (types === undefined) {
+    return false;
+  }
+  const fieldsOf = (typeName: string): SignedTypeField[] => {
+    const fields = types[typeName];
+    return Array.isArray(fields) ? (fields as SignedTypeField[]) : [];
+  };
+  return Object.keys(types).some((typeName) =>
+    fieldsOf(typeName).some((field) => {
+      if (field.name !== "attributes" || typeof field.type !== "string") {
+        return false;
+      }
+      const attributeType = field.type.replace(/\[\]$/, "");
+      return fieldsOf(attributeType).some((f) => f.name === "value" && f.type === "string");
+    })
+  );
 }
 
 function toStoredCustomField(
@@ -63,6 +90,8 @@ export interface SetTokenInstanceMetadataParams {
   youtubeUrl?: string;
   attributes?: TokenInstanceMetadataAttribute[];
   customFields?: TokenInstanceMetadataCustomField[];
+  // EIP-712 types the request was signed with, if any
+  types?: Record<string, unknown>;
 }
 
 export async function setTokenInstanceMetadata(
@@ -93,6 +122,8 @@ export async function setTokenInstanceMetadata(
   const metadataExists = await objectExists(ctx, metadataKey);
   const existing = metadataExists ? await getObjectByKey(ctx, TokenInstanceMetadata, metadataKey) : undefined;
 
+  const valueSignedAsString = attributeValueSignedAsString(params.types);
+
   const metadata = await createValidChainObject(TokenInstanceMetadata, {
     collection: tokenInstance.collection,
     category: tokenInstance.category,
@@ -107,7 +138,7 @@ export async function setTokenInstanceMetadata(
     animationUrl: params.animationUrl,
     backgroundColor: params.backgroundColor,
     youtubeUrl: params.youtubeUrl,
-    attributes: params.attributes?.map(toStoredAttribute),
+    attributes: params.attributes?.map((attribute) => toStoredAttribute(attribute, valueSignedAsString)),
     customFields: params.customFields?.map(toStoredCustomField),
     createdBy: existing?.createdBy ?? ctx.callingUser,
     created: existing?.created ?? ctx.txUnixTime,

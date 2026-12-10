@@ -35,7 +35,7 @@ import {
   TokenInstanceNotFoundError,
   UserNotAuthorizedForProjectError
 } from "./TokenInstanceMetadataError";
-import { SetTokenInstanceMetadataParams } from "./setTokenInstanceMetadata";
+import { SetTokenInstanceMetadataParams, setTokenInstanceMetadata } from "./setTokenInstanceMetadata";
 
 const project = "TestProject";
 
@@ -302,6 +302,63 @@ it("should not persist signing envelope fields supplied on attributes or custom 
 
   expect(Object.keys(metadata.attributes[0]).sort()).toEqual(["displayType", "traitType", "value"]);
   expect(Object.keys(metadata.customFields[0]).sort()).toEqual(["key", "value"]);
+});
+
+describe("attribute values signed with EIP-712 types", () => {
+  const typesWithValue = (valueType: string) => ({
+    SetTokenInstanceMetadata: [
+      { name: "project", type: "string" },
+      { name: "attributes", type: "attributes[]" }
+    ],
+    attributes: [
+      { name: "traitType", type: "string" },
+      { name: "value", type: valueType }
+    ]
+  });
+
+  async function storedValues(value: string | number, types?: Record<string, unknown>) {
+    const { ctx } = fixture(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(nft.tokenClass(), nft.tokenInstance1(), authorizationFor(users.testUser1.identityKey));
+
+    const metadata = await setTokenInstanceMetadata(ctx, {
+      tokenInstance: nft.tokenInstance1Key(),
+      project,
+      attributes: [plainToInstance(TokenInstanceMetadataAttribute, { traitType: "Potency", value })],
+      types
+    });
+
+    return metadata.attributes?.map((a) => a.value);
+  }
+
+  it("stores the signed text whether the value was sent as a number or a string", async () => {
+    // Given
+    const types = typesWithValue("string");
+
+    // When
+    const fromNumber = await storedValues(9, types);
+    const fromString = await storedValues("9", types);
+
+    // Then
+    expect(fromNumber).toEqual(["9"]);
+    expect(fromString).toEqual(["9"]);
+  });
+
+  it("keeps a number signed with an integer type", async () => {
+    // When
+    const stored = await storedValues(9, typesWithValue("uint256"));
+
+    // Then
+    expect(stored).toEqual([9]);
+  });
+
+  it("keeps the submitted value type when the request has no EIP-712 types", async () => {
+    // When
+    const stored = await storedValues(9);
+
+    // Then
+    expect(stored).toEqual([9]);
+  });
 });
 
 function defaultMetadataProps() {

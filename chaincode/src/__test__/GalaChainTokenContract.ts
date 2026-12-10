@@ -261,7 +261,8 @@ export default class GalaChainTokenContract extends GalaContract {
       backgroundColor: dto.backgroundColor,
       youtubeUrl: dto.youtubeUrl,
       attributes: dto.attributes,
-      customFields: dto.customFields
+      customFields: dto.customFields,
+      types: dto.types
     });
   }
 
