@@ -27,6 +27,7 @@ import {
   copyEnvFile,
   createConfigtxProfiles,
   customValidation,
+  localhostNameFrom,
   restoreFiles,
   watchEnv,
   watchModeCommand
@@ -588,6 +589,28 @@ describe("watchModeCommand", () => {
 
     // Then
     expect(command).toContain(`./chaincode-dev-start.sh "watch" "product" "${fabloRoot}"`);
+  });
+});
+
+describe("localhostNameFrom", () => {
+  it.each([
+    ["the selected file over a preloaded value", "LOCALHOST_NAME", "new-host"],
+    ["a real shell export over the selected file", "", "old-host"]
+  ])("takes the connection profile host from %s", (_, preloadedKeys, expectedHost) => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-watch-env-"));
+    const fabloRoot = path.join(root, "network");
+    fs.mkdirSync(fabloRoot);
+    fs.writeFileSync(path.join(root, ".new-env"), "LOCALHOST_NAME=new-host\n");
+    const processEnv = { LOCALHOST_NAME: "old-host", GALACHAIN_CLI_PRELOADED_ENV_KEYS: preloadedKeys };
+
+    // When
+    const host = localhostNameFrom(watchEnv(fabloRoot, ".new-env", processEnv));
+
+    // Then
+    expect(host).toBe(expectedHost);
+
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 

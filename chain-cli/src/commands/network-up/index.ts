@@ -135,7 +135,9 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
       assertApiConfigMatchesNetwork(apiConfigPath, flags.channel ?? [], flags.chaincodeName ?? []);
     }
 
-    const localhostName = process.env.LOCALHOST_NAME ?? "localhost";
+    // Connection profiles and the watch child must see the same selected environment.
+    const networkEnv = watchEnv(fabloRoot, flags.envConfig);
+    const localhostName = localhostNameFrom(networkEnv);
     console.log("Network root directory:", fabloRoot);
 
     copyNetworkScriptsTo(fabloRoot);
@@ -170,7 +172,7 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
     printTestAdminCredentials(fabloRoot);
 
     if (flags.watch) {
-      startChaincodeInWatchMode(fabloRoot, singleArgs, flags.envConfig);
+      startChaincodeInWatchMode(fabloRoot, singleArgs, networkEnv);
     }
   }
 }
@@ -280,12 +282,12 @@ export function watchEnv(
   return { ...fileEnv, ...shellEnv };
 }
 
-function startChaincodeInWatchMode(
-  fabloRoot: string,
-  args: SingleArg[],
-  envConfigPath: string | undefined
-): void {
-  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName), watchEnv(fabloRoot, envConfigPath));
+export function localhostNameFrom(env: NodeJS.ProcessEnv): string {
+  return env.LOCALHOST_NAME ?? "localhost";
+}
+
+function startChaincodeInWatchMode(fabloRoot: string, args: SingleArg[], env: NodeJS.ProcessEnv): void {
+  execSyncStdio(watchModeCommand(fabloRoot, args[0].chaincodeName), env);
 }
 
 // Restrict to owner read/write so a copied secret does not pick up a broader mode than its
