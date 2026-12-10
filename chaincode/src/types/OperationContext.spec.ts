@@ -12,10 +12,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { fixture } from "@gala-chain/test";
 import { Context } from "fabric-contract-api";
 import { common, msp, protos } from "fabric-protos";
 import { ChaincodeStub } from "fabric-shim";
 
+import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { getChaincodeId, getOperationContext } from "./OperationContext";
 
 function signedProposalBytes(chaincodeName: string, fcn: string): Uint8Array {
@@ -150,6 +152,22 @@ describe("getOperationContext", () => {
     expect(() => getOperationContext(ctx, "TokenContract")).toThrow('chaincode "product_chaincode"');
   });
 
+  it("rejects a colon-bearing default contract that would share another pair's operation id", () => {
+    // Given default contract "A:B" exposing "C", which would read as contract "A", method "B:C"
+    const ctx = shimContext("product-chaincode", "C");
+
+    // When & Then
+    expect(() => getOperationContext(ctx, "A:B")).toThrow("exactly one contract and one method");
+  });
+
+  it("rejects a method name that contains a colon", () => {
+    // Given
+    const ctx = shimContext("product-chaincode", "A:B:C");
+
+    // When & Then
+    expect(() => getOperationContext(ctx, "A")).toThrow("exactly one contract and one method");
+  });
+
   it("rejects a contract that contains a separator character", () => {
     // Given
     const ctx = shimContext("product-chaincode", "TransferToken");
@@ -164,5 +182,26 @@ describe("getOperationContext", () => {
 
     // When & Then
     expect(() => getOperationContext(ctx, "TokenContract")).toThrow('channel "product_channel"');
+  });
+});
+
+describe("bindOperationMethod", () => {
+  it("rejects an inner method name that splits into more than one contract and method", () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract);
+
+    // When & Then
+    expect(() => ctx.bindOperationMethod("A:B:C")).toThrow("exactly one contract and one method");
+  });
+
+  it("binds a canonical inner method name", () => {
+    // Given
+    const { ctx } = fixture(GalaChainTokenContract);
+
+    // When
+    ctx.bindOperationMethod("GalaChainToken:TransferToken");
+
+    // Then
+    expect(ctx.operationCtx.methodName).toEqual("GalaChainToken:TransferToken");
   });
 });

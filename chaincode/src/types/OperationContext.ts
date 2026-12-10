@@ -12,7 +12,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { RuntimeError, assertSeparatorFreeOperationParts } from "@gala-chain/api";
+import {
+  RuntimeError,
+  assertCanonicalOperationMethod,
+  assertSeparatorFreeOperationParts
+} from "@gala-chain/api";
 import { Context } from "fabric-contract-api";
 import { protos } from "fabric-protos";
 import { ChaincodeStub } from "fabric-shim";
@@ -35,8 +39,10 @@ export function getOperationContext(ctx: Context, contractName?: string): Operat
   // The operation name joins channel, chaincode, and contract with "_" and separates them
   // from the method with ":". Reject a component that itself contains one of these characters,
   // which would make the name ambiguous, keeping this rule consistent with the client builder.
-  const contract = methodName.includes(":") ? methodName.slice(0, methodName.indexOf(":")) : undefined;
-  assertSeparatorFreeOperationParts({ channel: channelId, chaincode: chaincodeId, contract });
+  assertSeparatorFreeOperationParts({ channel: channelId, chaincode: chaincodeId });
+  if (methodName.includes(":")) {
+    assertCanonicalOperationMethod(methodName);
+  }
 
   const fullOperationId = `${channelId}_${chaincodeId}_${methodName}`;
 

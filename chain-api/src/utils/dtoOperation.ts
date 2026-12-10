@@ -43,6 +43,23 @@ export function assertSeparatorFreeOperationParts(parts: DtoOperationParts): voi
   }
 }
 
+/**
+ * Rejects a resolved "Contract:Method" name that does not split into exactly one contract and
+ * one method. A contract or method containing ":" (or a contract containing "_") would let
+ * distinct contract and method pairs, such as "A:B" + "C" and "A" + "B:C", share one
+ * operation name.
+ */
+export function assertCanonicalOperationMethod(methodName: string): void {
+  const parts = methodName.split(":");
+  if (parts.length !== 2 || parts[0].length === 0 || parts[1].length === 0) {
+    throw new Error(
+      `Cannot build an operation name: "${methodName}" must be exactly one contract and one method ` +
+        'joined by ":", and neither may contain ":".'
+    );
+  }
+  assertSeparatorFreeOperationParts({ contract: parts[0] });
+}
+
 export function configuredDtoOperation(
   parts: DtoOperationParts | undefined,
   method: string

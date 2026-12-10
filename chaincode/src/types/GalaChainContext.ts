@@ -12,7 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { OtelTraceContext, UnauthorizedError, UserAlias, UserProfile, UserRole } from "@gala-chain/api";
+import {
+  OtelTraceContext,
+  UnauthorizedError,
+  UserAlias,
+  UserProfile,
+  UserRole,
+  assertCanonicalOperationMethod
+} from "@gala-chain/api";
 import { Attributes, Span } from "@opentelemetry/api";
 import BigNumber from "bignumber.js";
 import { Context } from "fabric-contract-api";
@@ -339,6 +346,9 @@ export class GalaChainContext extends Context {
   // The batch stub still names the outer call. An inner DTO is checked against Contract:method,
   // the same name a direct call uses.
   public bindOperationMethod(methodName: string): void {
+    if (methodName.includes(":")) {
+      assertCanonicalOperationMethod(methodName);
+    }
     const current = this.operationCtx;
     this.operationCtxValue = {
       channelId: current.channelId,
