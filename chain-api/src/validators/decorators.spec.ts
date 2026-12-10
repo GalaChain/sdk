@@ -234,6 +234,21 @@ describe("IsBoundedObject", () => {
     expect(output.length).toEqual(0);
   });
 
+  it("should reject a wide object without collecting all of its values", async () => {
+    // Given
+    const dto = new MockDto();
+    dto.value = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`k${i}`, i]));
+    const values = jest.spyOn(Object, "values");
+
+    // When
+    const output = await dto.validate();
+
+    // Then
+    expect(output.map((e) => e.property)).toContain("value");
+    expect(values.mock.calls.some(([arg]) => arg === dto.value)).toBe(false);
+    values.mockRestore();
+  });
+
   it("should reject an object nested deeper than the depth budget", async () => {
     // Given
     const dto = new MockDto();

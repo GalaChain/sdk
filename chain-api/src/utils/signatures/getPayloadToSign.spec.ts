@@ -711,10 +711,46 @@ describe("newKeyProofPayload", () => {
 
 describe("TypedDataEncoder type-token length guard", () => {
   it("rejects a type name exceeding the length limit", () => {
-    const longName = "A".repeat(1025);
+    const longName = "A".repeat(257);
     expect(() => new TypedDataEncoder({ [longName]: [{ name: "x", type: "uint256" }] })).toThrow(
-      /exceeds 1024/
+      /type name exceeds 256/
     );
+  });
+
+  it("rejects a field name exceeding the length limit", () => {
+    // Given
+    const types = { Foo: [{ name: "f".repeat(257), type: "uint256" }] };
+
+    // When & Then
+    expect(() => new TypedDataEncoder(types)).toThrow(/field name must be a string of at most 256/);
+  });
+
+  it("rejects more fields in total than the limit, spread across types", () => {
+    // Given
+    const fields = (prefix: string) =>
+      Array.from({ length: 600 }, (_, i) => ({ name: `${prefix}${i}`, type: "uint256" }));
+    const types = { Foo: [...fields("a"), { name: "bar", type: "Bar" }], Bar: fields("b") };
+
+    // When & Then
+    expect(() => new TypedDataEncoder(types)).toThrow(/more than 1024 fields in total/);
+  });
+
+  it("rejects more types than the limit", () => {
+    // Given
+    const types = Object.fromEntries(
+      Array.from({ length: 129 }, (_, i) => [`T${i}`, [{ name: "x", type: "uint256" }]])
+    );
+
+    // When & Then
+    expect(() => new TypedDataEncoder(types)).toThrow(/more than 128 types/);
+  });
+
+  it("rejects a field type with more array dimensions than the limit", () => {
+    // Given
+    const types = { Foo: [{ name: "a", type: "uint256" + "[]".repeat(9) }] };
+
+    // When & Then
+    expect(() => new TypedDataEncoder(types)).toThrow(/more than 8 array dimensions/);
   });
 
   it("rejects a field type exceeding the length limit", () => {

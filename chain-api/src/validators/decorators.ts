@@ -453,13 +453,25 @@ function isWithinStructuralBudget(
   if (depth > maxDepth) {
     return false;
   }
-  const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
-  for (const entry of entries) {
+  // Count entries one at a time, so a wide object is rejected without first materializing
+  // all of its values.
+  const visit = (entry: unknown): boolean => {
     counter.nodes += 1;
-    if (
-      counter.nodes > maxNodes ||
-      !isWithinStructuralBudget(entry, maxDepth, maxNodes, depth + 1, counter)
-    ) {
+    return (
+      counter.nodes <= maxNodes && isWithinStructuralBudget(entry, maxDepth, maxNodes, depth + 1, counter)
+    );
+  };
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (!visit(entry)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (Object.prototype.hasOwnProperty.call(record, key) && !visit(record[key])) {
       return false;
     }
   }

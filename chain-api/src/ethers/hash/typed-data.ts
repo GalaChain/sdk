@@ -322,20 +322,55 @@ export class TypedDataEncoder {
     // Link all subtypes within a given struct
     const subtypes: Map<string, Set<string>> = new Map();
 
+    // Bound every dimension of the schema before compiling it, so a small payload cannot
+    // expand into large encoder work: the number of types, the total number of fields, the
+    // length of every name and type token, and the array rank of a field type.
     const MAX_TYPE_TOKEN_LENGTH = 1024;
+    const MAX_NAME_LENGTH = 256;
+    const MAX_TYPES = 128;
+    const MAX_TOTAL_FIELDS = 1024;
+    const MAX_ARRAY_RANK = 8;
+
+    const typeNames = Object.keys(_types);
+    assertArgument(typeNames.length <= MAX_TYPES, `more than ${MAX_TYPES} types`, "types", _types);
+    let totalFields = 0;
 
     const types: Record<string, Array<TypedDataField>> = {};
-    Object.keys(_types).forEach((type) => {
+    typeNames.forEach((type) => {
       assertArgument(
-        type.length <= MAX_TYPE_TOKEN_LENGTH,
-        `type name exceeds ${MAX_TYPE_TOKEN_LENGTH} characters`,
+        type.length <= MAX_NAME_LENGTH,
+        `type name exceeds ${MAX_NAME_LENGTH} characters`,
+        "types",
+        _types
+      );
+      assertArgument(Array.isArray(_types[type]), `type ${type} must be a list of fields`, "types", _types);
+      totalFields += _types[type].length;
+      assertArgument(
+        totalFields <= MAX_TOTAL_FIELDS,
+        `more than ${MAX_TOTAL_FIELDS} fields in total`,
         "types",
         _types
       );
       types[type] = _types[type].map(({ name, type }) => {
         assertArgument(
-          type.length <= MAX_TYPE_TOKEN_LENGTH,
+          typeof name === "string" && name.length <= MAX_NAME_LENGTH,
+          `field name must be a string of at most ${MAX_NAME_LENGTH} characters`,
+          "types",
+          _types
+        );
+        assertArgument(
+          typeof type === "string" && type.length <= MAX_TYPE_TOKEN_LENGTH,
           `field type exceeds ${MAX_TYPE_TOKEN_LENGTH} characters`,
+          "types",
+          _types
+        );
+        let rank = 0;
+        for (let i = 0; i < type.length; i++) {
+          if (type[i] === "[") rank++;
+        }
+        assertArgument(
+          rank <= MAX_ARRAY_RANK,
+          `field type has more than ${MAX_ARRAY_RANK} array dimensions`,
           "types",
           _types
         );
