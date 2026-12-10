@@ -697,6 +697,34 @@ describe("PublicKeyContract Multisignature", () => {
       );
     });
 
+    it("should not allow adding a signer beyond the maximum roster size", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const multisigUser = await createRegisteredMultiSigUser(chaincode, {
+        keys: UserProfile.MAX_SIGNERS,
+        quorum: 1
+      });
+      const extraUser = await createRegisteredUser(chaincode);
+
+      const dto = (
+        await createValidSubmitDTO(AddSignerDto, {
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:AddSigner",
+          signerAddress: multisigUser.alias,
+          signer: extraUser.alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(multisigUser.keys[0].privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:AddSigner", dto);
+
+      // Then
+      expect(response).toEqual(transactionErrorMessageContains(`at most ${UserProfile.MAX_SIGNERS} signers`));
+      const profile = await getUserProfile(chaincode, multisigUser.alias);
+      expect(profile.Data?.signers).toHaveLength(UserProfile.MAX_SIGNERS);
+    });
+
     it("should not allow adding a signer that cannot supply a signature", async () => {
       // Given
       const chaincode = new TestChaincode([PublicKeyContract]);

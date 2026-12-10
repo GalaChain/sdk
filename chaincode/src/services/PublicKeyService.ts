@@ -96,6 +96,19 @@ export class PublicKeyService {
     }
 
     if (signers) {
+      // A transaction carries at most MAX_MULTISIG_SIGNERS signatures, so a larger roster or
+      // quorum would leave the profile unable to authorize the change that repairs it.
+      if (signers.length > UserProfile.MAX_SIGNERS) {
+        throw new ValidationFailedError(
+          `A multisig profile may have at most ${UserProfile.MAX_SIGNERS} signers, got ${signers.length}`
+        );
+      }
+      const maxQuorum = Math.min(signers.length, ChainCallDTO.MAX_MULTISIG_SIGNERS);
+      if (signatureQuorum > maxQuorum) {
+        throw new ValidationFailedError(
+          `Quorum ${signatureQuorum} cannot be reached: at most ${maxQuorum} signatures can authorize this profile`
+        );
+      }
       obj.signers = signers.sort();
     }
 
