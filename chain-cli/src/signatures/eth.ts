@@ -224,7 +224,7 @@ export interface Secp256k1Signature {
   r: BN;
   s: BN;
   recoveryParam: number | undefined;
-  chainId?: number | "delete";
+  chainId?: number | string | "delete";
 }
 
 function secp256k1signatureFrom130HexString(hex: string): Secp256k1Signature {
@@ -266,10 +266,34 @@ function secp256k1signatureFromDERHexString(hex: string): Secp256k1Signature {
   return { r, s, recoveryParam: undefined };
 }
 
+// Same wrapper rules as the chain-api verifier: an optional decimal chain-id prefix of at
+// most 78 digits, one colon, and a signature body of at most 146 characters.
+const MAX_CHAIN_ID_PREFIX_LENGTH = 78;
+const MAX_SIGNATURE_BODY_LENGTH = 146;
+const MAX_SIGNATURE_LENGTH = MAX_CHAIN_ID_PREFIX_LENGTH + 1 + MAX_SIGNATURE_BODY_LENGTH;
+
+function parsePrefixChainId(prefix: string): number | string | "delete" {
+  if (prefix.trim() === "") {
+    return "delete";
+  }
+  if (prefix.length > MAX_CHAIN_ID_PREFIX_LENGTH || !/^[0-9]+$/.test(prefix)) {
+    throw new InvalidSignatureFormatError(`Invalid chain id in signature prefix: ${prefix}`);
+  }
+  const value = BigInt(prefix);
+  return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value.toString();
+}
+
 function parseSecp256k1Signature(s: string): Secp256k1Signature {
-  const [part1, part2] = s.split(":");
-  const chainId = part2 ? parseInt(part1, 10) : undefined;
-  const signatureString = part2 ?? part1;
+  if (s.length > MAX_SIGNATURE_LENGTH) {
+    throw new InvalidSignatureFormatError(`Signature is too long: ${s.length} characters.`, {
+      length: s.length,
+      prefix: s.slice(0, 16)
+    });
+  }
+
+  const colonIndex = s.indexOf(":");
+  const hasPrefix = colonIndex >= 0;
+  const signatureString = hasPrefix ? s.slice(colonIndex + 1) : s;
 
   const sigObject = normalizeSecp256k1Signature(signatureString);
 
@@ -278,12 +302,8 @@ function parseSecp256k1Signature(s: string): Secp256k1Signature {
     throw new InvalidSignatureFormatError("S value is too high", { signature: s });
   }
 
-  if (part1.trim() === "") {
-    sigObject.chainId = "delete";
-  }
-
-  if (chainId !== undefined && !isNaN(chainId)) {
-    sigObject.chainId = chainId;
+  if (hasPrefix) {
+    sigObject.chainId = parsePrefixChainId(s.slice(0, colonIndex));
   }
 
   return sigObject;

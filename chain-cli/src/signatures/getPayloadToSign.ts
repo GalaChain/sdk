@@ -31,7 +31,10 @@ function isEip712Object(obj: object): boolean {
   );
 }
 
-export function getPayloadToSign(obj: object, _eipOverride: { chainId?: number | "delete" } = {}): Buffer {
+export function getPayloadToSign(
+  obj: object,
+  _eipOverride: { chainId?: number | string | "delete" } = {}
+): Buffer {
   void _eipOverride;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature, multisig, trace, prefix, ...plain } = instanceToPlain(obj);

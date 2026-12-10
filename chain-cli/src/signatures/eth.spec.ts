@@ -111,4 +111,27 @@ describe("signature", () => {
     expect(fromHex.recoveryParam).toBe(0);
     expect(fromBase64).toEqual(fromHex);
   });
+
+  describe("chain id prefix", () => {
+    const keys = signatures.genKeyPair();
+    const body = signatures.getSignature({ value: "x" }, signatures.normalizePrivateKey(keys.privateKey));
+
+    it("should read a decimal chain id prefix", () => {
+      // When
+      const parsed = signatures.parseSecp256k1Signature(`1:${body}`);
+
+      // Then
+      expect(parsed.chainId).toBe(1);
+    });
+
+    it("should reject a trailing colon component", () => {
+      // When & Then
+      expect(() => signatures.parseSecp256k1Signature(`1:${body}:extra`)).toThrow();
+    });
+
+    it("should reject a chain id prefix that is not purely decimal", () => {
+      // When & Then
+      expect(() => signatures.parseSecp256k1Signature(`1x:${body}`)).toThrow("Invalid chain id");
+    });
+  });
 });

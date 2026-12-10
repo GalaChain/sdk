@@ -301,6 +301,8 @@ export class Signature {
     }
 
     if (typeof sig === "string") {
+      // "0x" plus 64 or 65 bytes of hex; check the width before decoding.
+      assertError(sig.length === 130 || sig.length === 132, "invalid raw signature length");
       const bytes = getBytes(sig, "signature");
       if (bytes.length === 64) {
         const r = hexlify(bytes.slice(0, 32));
