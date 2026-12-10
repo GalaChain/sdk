@@ -44,6 +44,7 @@ import {
   ProfileExistsError,
   UserProfileNotFoundError
 } from "./PublicKeyError";
+import { RotatedKeyRecord } from "./RotatedKeyRecord";
 
 export class PublicKeyService {
   private static PK_INDEX_KEY = PK_INDEX_KEY;
@@ -112,6 +113,30 @@ export class PublicKeyService {
 
     const data = Buffer.from(userProfile.serialize());
     await ctx.stub.putState(key, data);
+  }
+
+  public static async putRotatedKeyRecord(
+    ctx: GalaChainContext,
+    oldEthAddress: string,
+    previousAlias: UserAlias
+  ): Promise<void> {
+    const record = new RotatedKeyRecord();
+    record.ethAddress = oldEthAddress;
+    record.previousAlias = previousAlias;
+    const key = ChainObject.getCompositeKeyFromParts(RotatedKeyRecord.INDEX_KEY, [oldEthAddress]);
+    await ctx.stub.putState(key, Buffer.from(record.serialize()));
+  }
+
+  public static async getRotatedKeyRecord(
+    ctx: GalaChainContext,
+    ethAddress: string
+  ): Promise<RotatedKeyRecord | undefined> {
+    const key = ChainObject.getCompositeKeyFromParts(RotatedKeyRecord.INDEX_KEY, [ethAddress]);
+    const data = await ctx.stub.getCachedState(key);
+    if (data.length === 0) {
+      return undefined;
+    }
+    return ChainObject.deserialize<RotatedKeyRecord>(RotatedKeyRecord, data.toString());
   }
 
   public static getUserAddress(publicKey: string): string {
@@ -542,6 +567,10 @@ export class PublicKeyService {
     // invalidate old user profile to prevent double registration under old public key
     // do it also for unregistered users (no check if profile exists)
     await PublicKeyService.invalidateUserProfile(ctx, oldAddress);
+
+    // Record which alias the retired address belonged to so historical proofs
+    // signed before this rotation can still be verified.
+    await PublicKeyService.putRotatedKeyRecord(ctx, oldAddress, userAlias);
 
     // ensure no user profile exists under new address, unless it is a
     // provisional role-only profile that possession of the new key may replace

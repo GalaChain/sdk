@@ -67,7 +67,9 @@ export async function creditFeeBalance(
   // same identity stay consistent across the burn and credit phases.
   const authorizedBy = await resolveUserAlias(ctx, authzDto.authority);
 
-  const authenticatedBy = await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined);
+  const authenticatedBy = await ensureIsAuthenticatedBy(ctx, authzDto, authorizedBy, undefined, {
+    allowRetiredKey: true
+  });
 
   if ((await resolveUserAlias(ctx, authority)) !== authorizedBy) {
     throw new UnauthorizedError(

@@ -14,6 +14,7 @@
  */
 import { PkInvalidSignatureError } from "./PublicKeyError";
 import { PublicKeyService } from "./PublicKeyService";
+import { RotatedKeyRecord } from "./RotatedKeyRecord";
 import { UniqueTransaction } from "./UniqueTransaction";
 import { UniqueTransactionConflictError, escapeControlCharacters } from "./UniqueTransactionError";
 import { UniqueTransactionService } from "./UniqueTransactionService";
@@ -26,6 +27,7 @@ import {
 
 export {
   PublicKeyService,
+  RotatedKeyRecord,
   UniqueTransaction,
   UniqueTransactionService,
   UniqueTransactionConflictError,

@@ -381,17 +381,94 @@ export async function ensureIsAuthenticatedBy(
   ctx: GalaChainContext,
   dto: ChainCallDTO,
   expectedAlias: string,
-  quorum: number | undefined
+  quorum: number | undefined,
+  options?: { allowRetiredKey?: boolean }
 ): Promise<{ alias: string; ethAddress?: string }> {
-  const user = await authenticate(ctx, dto, quorum);
+  try {
+    const user = await authenticate(ctx, dto, quorum);
 
-  if (user.alias !== expectedAlias) {
-    throw new ForbiddenError(`Dto is authenticated by ${user.alias}, not by ${expectedAlias}.`, {
-      authorized: user
-    });
+    if (user.alias !== expectedAlias) {
+      throw new ForbiddenError(`Dto is authenticated by ${user.alias}, not by ${expectedAlias}.`, {
+        authorized: user
+      });
+    }
+
+    return user;
+  } catch (err) {
+    if (!options?.allowRetiredKey || !(err instanceof RetiredPublicKeyError)) {
+      throw err;
+    }
+    return authenticateRetiredSigner(ctx, dto, expectedAlias);
+  }
+}
+
+async function authenticateRetiredSigner(
+  ctx: GalaChainContext,
+  dto: ChainCallDTO,
+  expectedAlias: string
+): Promise<{ alias: string; ethAddress?: string }> {
+  if (dto.signature === undefined && dto.multisig === undefined) {
+    throw new MissingSignatureError();
   }
 
-  return user;
+  assertSigningDomainName(dto);
+
+  if (dto.signature !== undefined) {
+    const address = await retiredSignerAddress(ctx, dto);
+    return verifyRetiredKeyBelongsToAlias(ctx, address, expectedAlias);
+  }
+
+  if (dto.multisig !== undefined) {
+    for (const [index, sig] of dto.multisig.entries()) {
+      const recovered = tryRecoverEthPublicKey(sig, dto);
+      if (recovered === undefined) {
+        throw new CannotRecoverPublicKeyError(index, sig);
+      }
+      const profile = await getUserProfile(ctx, recovered.publicKeyHex);
+      if (profile.alias === invalidatedUserAlias) {
+        await verifyRetiredKeyBelongsToAlias(ctx, recovered.address, expectedAlias);
+      }
+    }
+    return { alias: expectedAlias };
+  }
+
+  throw new MissingSignatureError();
+}
+
+async function retiredSignerAddress(ctx: GalaChainContext, dto: ChainCallDTO): Promise<string> {
+  const recovered = tryRecoverEthPublicKey(dto.signature!, dto);
+  if (recovered !== undefined) {
+    return recovered.address;
+  }
+  if (dto.signerPublicKey !== undefined) {
+    if (!dto.isSignatureValid(dto.signerPublicKey)) {
+      throw new PkInvalidSignatureError(PublicKeyService.getUserAddress(dto.signerPublicKey));
+    }
+    return PublicKeyService.getUserAddress(dto.signerPublicKey);
+  }
+  if (dto.signerAddress !== undefined) {
+    const resp = await getUserProfileAndPublicKey(ctx, dto.signerAddress);
+    if (!dto.isSignatureValid(resp.publicKey.publicKey)) {
+      throw new PkInvalidSignatureError(resp.profile.alias);
+    }
+    return resp.profile.ethAddress ?? PublicKeyService.getUserAddress(resp.publicKey.publicKey);
+  }
+  throw new MissingSignerError(dto.signature!);
+}
+
+async function verifyRetiredKeyBelongsToAlias(
+  ctx: GalaChainContext,
+  retiredAddress: string,
+  expectedAlias: string
+): Promise<{ alias: string }> {
+  const record = await PublicKeyService.getRotatedKeyRecord(ctx, retiredAddress);
+  if (record === undefined || record.previousAlias !== expectedAlias) {
+    throw new UnauthorizedError(
+      "The signing key was rotated and no rotation record links it to the expected authority.",
+      { retiredAddress, expectedAlias }
+    );
+  }
+  return { alias: expectedAlias };
 }
 
 /**

@@ -27,7 +27,10 @@ import {
   TokenBalance,
   TokenClass,
   TokenInstance,
+  UP_INDEX_KEY,
+  UserProfile,
   UserRole,
+  asValidUserAlias,
   asValidUserRef,
   createValidChainObject,
   createValidDTO,
@@ -36,6 +39,8 @@ import {
 import { fixture, randomUser, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
 import { IsNotEmpty, IsString } from "class-validator";
+
+import { RotatedKeyRecord } from "../services/RotatedKeyRecord";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { currency } from "../testdata/index";
@@ -497,6 +502,70 @@ describe("creditFeeBalance", () => {
     await expect(
       createValidDTO(FeePropertiesDto, { ...properties, additionalKey: 123 as unknown as string })
     ).rejects.toThrow(/additionalKey/);
+  });
+
+  it("credits a burn authorization signed before the authority rotated their key", async () => {
+    // Given a fee authority who signed a burn authorization with their OLD key
+    const authorizedFeeQuantity = new BigNumber("100");
+    const feeAuthority = randomUser("client|fee-authority", [UserRole.CURATOR]);
+    const submitter = randomUser("client|submitter", [UserRole.CURATOR]);
+
+    // The inner authorization is signed with the fee authority's key (which will be retired)
+    const authDto = await createValidSubmitDTO(FeeAuthorizationDto, {
+      authority: feeAuthority.identityKey,
+      quantity: authorizedFeeQuantity,
+      signerPublicKey: feeAuthority.publicKey
+    });
+    authDto.sign(feeAuthority.privateKey, true);
+
+    const savedPublicKey = new TestPublicKey();
+    savedPublicKey.publicKey = feeAuthority.publicKey;
+    savedPublicKey.userId = feeAuthority.identityKey;
+
+    // A rotation record maps the old signing address to the original alias
+    const rotatedKeyRecord = new RotatedKeyRecord();
+    rotatedKeyRecord.ethAddress = feeAuthority.ethAddress;
+    rotatedKeyRecord.previousAlias = feeAuthority.identityKey;
+
+    const { ctx, contract } = fixture(GalaChainTokenContract)
+      .caClientIdentity("client|admin", "CuratorOrg")
+      .registeredUsers(feeAuthority, submitter)
+      .savedState(savedPublicKey, rotatedKeyRecord);
+
+    // Invalidate the old profile to simulate key rotation
+    const oldProfileKey = ctx.stub.createCompositeKey(UP_INDEX_KEY, [feeAuthority.ethAddress]);
+    const invalidatedProfile = await createValidChainObject(UserProfile, {
+      alias: asValidUserAlias("client|invalidated"),
+      ethAddress: "0000000000000000000000000000000000000000",
+      roles: []
+    });
+    await ctx.stub.putState(oldProfileKey, Buffer.from(invalidatedProfile.serialize()));
+
+    // The outer DTO is signed by the submitter (whose key is still active),
+    // while the inner authorization carries the fee authority's old signature.
+    const verificationDto = await createValidSubmitDTO(FeeVerificationDto, {
+      authorization: authDto.serialize(),
+      authority: feeAuthority.identityKey,
+      created: 1,
+      txId: "tx-1",
+      quantity: authorizedFeeQuantity,
+      feeAuthorizationKey: "post-rotation-credit"
+    })
+      .withOperation("asset-channel_basic-asset_GalaChainToken:CreditFeeBalance")
+      .signed(submitter.privateKey);
+
+    // When
+    const response = await contract.CreditFeeBalance(ctx, verificationDto);
+
+    // Then the credit succeeds despite the inner signing key being retired
+    expect(response).toEqual(
+      GalaChainResponse.Success(
+        expect.objectContaining({
+          authority: feeAuthority.identityKey,
+          quantity: authorizedFeeQuantity
+        })
+      )
+    );
   });
 
   it("should reject non-string identifier fields on the stored FeeProperties model", async () => {
