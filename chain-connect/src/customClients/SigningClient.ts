@@ -58,7 +58,7 @@ export class SigningClient extends CustomClient {
 
       if (existing.length > 0) {
         assertMultisigReady(record);
-        return (await this.appendSignature(record, existing)) as U & {
+        return withRestoredTrace(record, await this.appendSignature(record, existing)) as U & {
           signature?: string;
           multisig?: string[];
           prefix?: string;
@@ -79,7 +79,7 @@ export class SigningClient extends CustomClient {
           types,
           valueForTypedDataSigning(types, method, prefixedPayload)
         );
-        return { ...prefixedPayload, signature, types, domain } as U & {
+        return withRestoredTrace(record, { ...prefixedPayload, signature, types, domain }) as U & {
           signature?: string;
           multisig?: string[];
           prefix?: string;
@@ -89,7 +89,7 @@ export class SigningClient extends CustomClient {
         const personalMessage = signatures.personalSignMessage(body);
         const personalPrefix = calculatePersonalSignPrefix(body);
         const signature = await this.wallet.signMessage(personalMessage);
-        return { ...body, prefix: personalPrefix, signature } as U & {
+        return withRestoredTrace(record, { ...body, prefix: personalPrefix, signature }) as U & {
           signature?: string;
           multisig?: string[];
           prefix?: string;
@@ -145,6 +145,10 @@ export class SigningClient extends CustomClient {
         "or the personal sign prefix, used by the existing signatures"
     );
   }
+}
+
+function withRestoredTrace<T extends object>(source: Record<string, unknown>, result: T): T {
+  return source.trace !== undefined ? ({ ...result, trace: source.trace } as T) : result;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
