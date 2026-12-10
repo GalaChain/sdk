@@ -42,6 +42,10 @@ export async function writeChannelPaymentReceipt(
       channelPaymentReceipt.getCompositeKey()
     );
     channelPaymentReceipt.quantity = existing.quantity.plus(channelPaymentReceipt.quantity);
+    // The combined receipt stays open while any contribution to it is open.
+    if (existing.status === FeeReceiptStatus.Open) {
+      channelPaymentReceipt.status = FeeReceiptStatus.Open;
+    }
   } catch (err) {
     if (!(err instanceof ObjectNotFoundError)) {
       throw err;

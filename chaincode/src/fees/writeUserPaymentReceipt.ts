@@ -51,8 +51,9 @@ export async function writeUserPaymentReceipt(
     }
   }
 
-  openFeeCodes = openFeeCodes.filter((feeCode) => feeCode !== data.feeCode);
-  if (data.status !== FeeReceiptStatus.Settled) {
+  // A settled contribution must not clear an earlier open contribution of the same fee code,
+  // since both share one channel receipt that stays open until it is settled.
+  if (data.status !== FeeReceiptStatus.Settled && !openFeeCodes.includes(data.feeCode)) {
     openFeeCodes.push(data.feeCode);
   }
   openFeeCodes.sort();

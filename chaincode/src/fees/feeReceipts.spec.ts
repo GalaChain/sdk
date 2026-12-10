@@ -243,6 +243,47 @@ describe("fee receipts", () => {
     expect(aggregatedUserReceipt.status).toBe(FeeReceiptStatus.Settled);
   });
 
+  it("keeps both receipts open when a settled contribution follows an open one of the same fee code", async () => {
+    // Given
+    const base = { year: "2026", month: "01", day: "02", paidByUser, txId: "tx-1", feeCode: "TransferToken" };
+    const { ctx } = fixture(GalaChainFeeContract);
+
+    // When
+    for (const status of [FeeReceiptStatus.Open, FeeReceiptStatus.Settled]) {
+      await writeChannelPaymentReceipt(ctx, { ...base, quantity: new BigNumber("1"), status });
+      await writeUserPaymentReceipt(ctx, { ...base, quantity: new BigNumber("1"), status });
+    }
+
+    // Then
+    const channelReceipt = await getObjectByKey(
+      ctx,
+      FeeChannelPaymentReceipt,
+      FeeChannelPaymentReceipt.getCompositeKeyFromParts(FeeChannelPaymentReceipt.INDEX_KEY, [
+        "2026",
+        "01",
+        "02",
+        "TransferToken",
+        paidByUser,
+        "tx-1"
+      ])
+    );
+    const userReceipt = await getObjectByKey(
+      ctx,
+      FeeUserPaymentReceipt,
+      FeeUserPaymentReceipt.getCompositeKeyFromParts(FeeUserPaymentReceipt.INDEX_KEY, [
+        paidByUser,
+        "2026",
+        "01",
+        "02",
+        "tx-1"
+      ])
+    );
+    expect(channelReceipt.status).toBe(FeeReceiptStatus.Open);
+    expect(channelReceipt.quantity).toEqual(new BigNumber("2"));
+    expect(userReceipt.status).toBe(FeeReceiptStatus.Open);
+    expect(userReceipt.openFeeCodes).toEqual(["TransferToken"]);
+  });
+
   it("keeps the user receipt open when an immediate payment follows an open cross-channel component", async () => {
     // Given
     const base = {
