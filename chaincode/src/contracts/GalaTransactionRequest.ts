@@ -15,6 +15,7 @@
 import {
   AppliedRequest,
   ApplyRequestsDto,
+  ChainError,
   ConflictError,
   GalaChainResponse,
   HasPendingApplyRequestsDto,
@@ -271,8 +272,10 @@ export async function applySavedRequests(
     try {
       response = await applySavedRequest(sandboxCtx, request, requestMethodHandlers);
     } catch (error) {
-      response = GalaChainResponse.Error(error);
-      ctx.logger.warn(`Failed to apply request ${requestKey}: ${(error as Error).message}`);
+      // A handler can throw any value, including null, so read it only through ChainError.
+      const chainError = ChainError.from(error as object);
+      response = GalaChainResponse.Error(chainError);
+      ctx.logger.warn(`Failed to apply request ${requestKey}: ${chainError.message}`);
     }
 
     UniqueTransactionService.copyUniqueTransactionWrites(sandboxCtx, ctx);

@@ -213,6 +213,46 @@ describe("applySavedRequests handler results", () => {
   });
 });
 
+describe("applySavedRequests thrown values", () => {
+  it("records a handler that throws null as a failed item and continues", async () => {
+    // Given
+    const contractName = "TestGalaContract";
+    const { ctx } = fixture(TestGalaContract).callingUser(users.testUser1);
+
+    const handlers: Record<string, RequestMethodHandler> = {
+      ["TestGalaContract:ThrowNull"]: async () => {
+        throw null;
+      },
+      ["TestGalaContract:ApplyPutKv"]: async (sandboxCtx, params) => {
+        await sandboxCtx.stub.putState(String(params.key), Buffer.from(String(params.value ?? "")));
+        return { key: params.key, value: params.value };
+      }
+    };
+
+    await saveRequest(ctx, contractName, "TestGalaContract:ThrowNull", {}, "request-uk-null");
+    await saveRequest(
+      ctx,
+      contractName,
+      "TestGalaContract:ApplyPutKv",
+      { key: "queued-key", value: "queued-value" },
+      "request-uk-1"
+    );
+    await ctx.stub.flushWrites();
+    ctx.stub.setWrites({});
+    ctx.stub.setDeletes({});
+
+    const dto = plainToInstance(ApplyRequestsDto, { uniqueKey: "apply-uk", minDelayMs: 0 });
+
+    // When
+    const applied = await applySavedRequests(ctx, contractName, dto, handlers);
+
+    // Then
+    expect(applied.map((a) => a.result.Status).sort()).toEqual(
+      [GalaChainResponseType.Error, GalaChainResponseType.Success].sort()
+    );
+  });
+});
+
 describe("applySavedRequests repeated sweeps", () => {
   it("applies a saved request at most once across sweeps in the same transaction", async () => {
     // Given
