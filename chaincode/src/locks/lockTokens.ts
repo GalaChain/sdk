@@ -26,6 +26,7 @@ import { BigNumber } from "bignumber.js";
 
 import { verifyAndUseAllowances } from "../allowances";
 import { fetchOrCreateBalance } from "../balances";
+import { resolveActingUser } from "../services";
 import { InvalidDecimalError, fetchTokenClass, fetchTokenInstance } from "../token";
 import { GalaChainContext } from "../types";
 import { putChainObject } from "../utils";
@@ -87,7 +88,7 @@ export async function lockToken(
 
   // Determine if user acts as a bridge
   const authorizedOnBehalf = await verifyAuthorizedOnBehalf(tokenInstanceKey.getTokenClassKey());
-  const callingOnBehalf = authorizedOnBehalf?.callingOnBehalf ?? ctx.callingUser;
+  const callingOnBehalf = await resolveActingUser(ctx, authorizedOnBehalf);
 
   // Determine actual owner of the token
   const owner = optionalOwner ?? callingOnBehalf;

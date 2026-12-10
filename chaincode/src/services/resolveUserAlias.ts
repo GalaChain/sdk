@@ -36,6 +36,22 @@ export async function resolveUserAliases(
   return aliases;
 }
 
+/**
+ * Returns the user a token operation acts for: the canonical alias of the on-behalf subject when
+ * one is given, otherwise the calling user. Allowance lookup, ownership comparisons, cleanup and
+ * consumption must all use this one spelling, or the same user given as eth|<address> and as its
+ * registered alias is treated as two different users.
+ */
+export async function resolveActingUser(
+  ctx: GalaChainContext,
+  authorizedOnBehalf: { callingOnBehalf: string } | undefined
+): Promise<UserAlias> {
+  if (authorizedOnBehalf === undefined) {
+    return ctx.callingUser;
+  }
+  return resolveUserAlias(ctx, authorizedOnBehalf.callingOnBehalf);
+}
+
 export async function resolveUserAlias(ctx: GalaChainContext, userRef: string): Promise<UserAlias> {
   const res = validateUserRef(userRef);
 

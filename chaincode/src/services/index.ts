@@ -21,6 +21,7 @@ import { UniqueTransactionService } from "./UniqueTransactionService";
 import {
   ethAliasFromUserRef,
   invalidatedUserAlias,
+  resolveActingUser,
   resolveUserAlias,
   resolveUserAliases
 } from "./resolveUserAlias";
@@ -33,6 +34,7 @@ export {
   UniqueTransactionConflictError,
   escapeControlCharacters,
   PkInvalidSignatureError,
+  resolveActingUser,
   resolveUserAlias,
   resolveUserAliases,
   ethAliasFromUserRef,

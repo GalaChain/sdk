@@ -31,6 +31,7 @@ import { BigNumber } from "bignumber.js";
 
 import { checkAllowances, ensureQuantityCanBeMinted, fetchAllowances, useAllowances } from "../allowances";
 import { fetchOrCreateBalance } from "../balances";
+import { resolveActingUser } from "../services";
 import { InvalidDecimalError } from "../token/TokenError";
 import { GalaChainContext } from "../types/GalaChainContext";
 import { ObjectNotFoundError, getObjectByKey, objectExists, putChainObject } from "../utils";
@@ -131,7 +132,7 @@ async function mintTokenInternal(
     applicableAllowances
   }: MintTokenParams
 ): Promise<Array<TokenInstanceKey>> {
-  const callingOnBehalf = authorizedOnBehalf?.callingOnBehalf ?? ctx.callingUser;
+  const callingOnBehalf = await resolveActingUser(ctx, authorizedOnBehalf);
 
   // This will throw an error if it can't be found
   const tokenClass = await getObjectByKey(

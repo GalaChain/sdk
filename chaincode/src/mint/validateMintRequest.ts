@@ -27,6 +27,7 @@ import {
 import BigNumber from "bignumber.js";
 
 import { AllowanceUsersMismatchError, checkAllowances } from "../allowances";
+import { resolveActingUser } from "../services";
 import { GalaChainContext } from "../types";
 import { getObjectByKey, getObjectsByPartialCompositeKey } from "../utils";
 
@@ -47,7 +48,9 @@ export async function validateMintRequest(
   const tokenClassKey = params.tokenClass;
   const quantity = params.quantity;
 
-  const callingOnBehalf: string = params.authorizedOnBehalf?.callingOnBehalf ?? callingUser;
+  const callingOnBehalf: string = params.authorizedOnBehalf
+    ? await resolveActingUser(ctx, params.authorizedOnBehalf)
+    : callingUser;
 
   const decimalPlaces = quantity.decimalPlaces() ?? 0;
   const allowedDecimals = tokenClass.isNonFungible ? 0 : tokenClass.decimals;
