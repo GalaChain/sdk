@@ -252,9 +252,11 @@ function sameTokenClass(leg: TokenClassIdentity | undefined, feeCurrency: TokenC
   );
 }
 
-// Collect every GalaChain token leg referenced by a bridge quote's embedded
-// exchange rate or cross-rate, so the quoted conversion can be bound to the
-// fee currency it claims to price.
+// Collect the GalaChain token endpoints of the conversion a bridge quote's embedded
+// exchange rate or cross-rate describes, so the quoted conversion can be bound to the
+// fee currency it claims to price. In a cross-rate, both component rates are quoted
+// in the cross-rate token, which only links the endpoints; a quote that uses the fee
+// currency only as that intermediary does not price it.
 function bridgeRateTokenLegs(quote: OracleBridgeFeeAssertionDto): (TokenInstanceKey | undefined)[] {
   const legs: (TokenInstanceKey | undefined)[] = [];
 
@@ -265,13 +267,7 @@ function bridgeRateTokenLegs(quote: OracleBridgeFeeAssertionDto): (TokenInstance
 
   const crossRate = quote.galaExchangeCrossRate;
   if (crossRate !== undefined) {
-    legs.push(
-      crossRate.crossRateToken,
-      crossRate.baseTokenCrossRate?.baseToken,
-      crossRate.baseTokenCrossRate?.quoteToken,
-      crossRate.quoteTokenCrossRate?.baseToken,
-      crossRate.quoteTokenCrossRate?.quoteToken
-    );
+    legs.push(crossRate.baseTokenCrossRate?.baseToken, crossRate.quoteTokenCrossRate?.baseToken);
   }
 
   return legs;

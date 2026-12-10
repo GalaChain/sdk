@@ -26,6 +26,7 @@ import {
   OracleBridgeFeeAssertionDto,
   OracleDefinition,
   OraclePriceAssertionDto,
+  OraclePriceCrossRateAssertionDto,
   UnauthorizedError,
   ValidationFailedError,
   asValidUserRef,
@@ -34,6 +35,7 @@ import {
 } from "@gala-chain/api";
 import { fixture, users } from "@gala-chain/test";
 import BigNumber from "bignumber.js";
+import { plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { KnownOracles } from "../oracle";
@@ -506,6 +508,71 @@ describe("requestTokenBridgeOutFeeGate", () => {
 
     // Then the quote is rejected before any record is written
     await expect(runGate).rejects.toThrow(ValidationFailedError);
+    expect(getWrites()).toEqual({});
+  });
+
+  it("rejects a cross-rate that uses the fee currency only as its intermediary", async () => {
+    // Given a configured fee currency used only as the cross-rate token between two
+    // unrelated external tokens
+    const oracleDefinition = new OracleDefinition();
+    oracleDefinition.name = KnownOracles.Bridge;
+    oracleDefinition.authorities = [oracle.identityKey];
+
+    const feeProperties = await createValidChainObject(FeeProperties, {
+      id: "galachain",
+      ...currency.tokenClassKey(),
+      instance: new BigNumber("0")
+    });
+
+    const { ctx, getWrites } = fixture<GalaChainContext, GalaChainTokenContract>(GalaChainTokenContract)
+      .callingUser(oracle)
+      .registeredUsers(oracle)
+      .savedState(oracleDefinition, feeProperties);
+
+    const priceIn = (symbol: string, rate: string) =>
+      plainToInstance(OraclePriceAssertionDto, {
+        oracle: KnownOracles.Bridge,
+        identity: oracle.identityKey,
+        externalBaseToken: { name: symbol, symbol },
+        quoteToken: currency.tokenInstanceKey(),
+        exchangeRate: new BigNumber(rate),
+        timestamp: ctx.txUnixTime
+      });
+    const crossRate = plainToInstance(OraclePriceCrossRateAssertionDto, {
+      oracle: KnownOracles.Bridge,
+      identity: oracle.identityKey,
+      baseTokenCrossRate: priceIn("BTC", "20"),
+      quoteTokenCrossRate: priceIn("ETH", "10"),
+      crossRateToken: currency.tokenInstanceKey(),
+      timestamp: ctx.txUnixTime
+    });
+    crossRate.crossRate = crossRate.calculateCrossRate();
+    await crossRate.validateOrReject();
+
+    const assertion = await createValidSubmitDTO(OracleBridgeFeeAssertionDto, {
+      galaExchangeCrossRate: crossRate,
+      galaDecimals: 8,
+      bridgeToken: currency.tokenClassKey(),
+      bridgeTokenIsNonFungible: false,
+      estimatedTxFeeUnitsTotal: new BigNumber("0"),
+      estimatedPricePerTxFeeUnit: new BigNumber("0"),
+      estimatedTotalTxFeeInExternalToken: new BigNumber("0"),
+      estimatedTotalTxFeeInGala: new BigNumber("0"),
+      destinationChainId: ChainId.Ethereum,
+      timestamp: ctx.txUnixTime,
+      signingIdentity: oracle.identityKey
+    }).signed(oracle.privateKey);
+
+    // When
+    const runGate = requestTokenBridgeOutFeeGate(ctx, {
+      destinationChainId: ChainId.Ethereum,
+      tokenInstance: currency.tokenInstanceKey(),
+      quantity: new BigNumber("1"),
+      destinationChainTxFee: assertion
+    });
+
+    // Then
+    await expect(runGate).rejects.toThrow("does not reference the fee currency");
     expect(getWrites()).toEqual({});
   });
 
