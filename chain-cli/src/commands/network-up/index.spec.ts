@@ -218,6 +218,51 @@ describe("network path checks", () => {
     fs.rmSync(project, { recursive: true, force: true });
   });
 
+  it.each([
+    ["a path that cleans to the root", "test-network\n!other/../test-network\n"],
+    ["an escaped character", "test-network\n!test\\-network\n"]
+  ])('rejects a network directory re-included by a "!" rule using %s', (_, rules) => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), rules);
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).toThrow(/Add "test-network" to that file/);
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it("allows an exclusion written as a path that cleans to the network root", () => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), "./other/../test-network//\n");
+
+    // When & Then
+    expect(() =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      )
+    ).not.toThrow();
+
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
   it('allows a "!" glob that cannot match inside the network root', () => {
     // Given
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));

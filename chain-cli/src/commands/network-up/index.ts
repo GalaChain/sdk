@@ -522,8 +522,7 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
           .filter((line) => line.length > 0 && !line.startsWith("#"))
           .map((line) => {
             const negate = line.startsWith("!");
-            const pattern = (negate ? line.slice(1) : line).replace(/^\.?\//, "").replace(/\/+$/, "");
-            return { negate, pattern };
+            return { negate, pattern: cleanDockerignorePattern(negate ? line.slice(1) : line) };
           })
       : [];
 
@@ -553,6 +552,11 @@ export function assertNetworkRootIgnoredByDocker(fabloRoot: string, chaincodeDir
 function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; pattern: string }[]): boolean {
   let ignored = false;
   for (const { negate, pattern } of rules) {
+    // Docker treats "\\" as an escape character in patterns, which the matcher below does not
+    // interpret, so a "!" rule using it could re-include the root without being recognized.
+    if (negate && pattern.includes("\\")) {
+      return false;
+    }
     if (negate && negatedPatternMatchesInsideRoot(pattern, relativeRoot)) {
       return false;
     }
@@ -568,6 +572,14 @@ function isRootFullyIgnored(relativeRoot: string, rules: { negate: boolean; patt
     }
   }
   return ignored;
+}
+
+// Cleans a pattern the way Docker does before matching: "." and ".." segments and repeated or
+// trailing slashes are resolved, so "other/../test-network" names "test-network", and a leading
+// slash is dropped.
+function cleanDockerignorePattern(pattern: string): string {
+  const cleaned = path.posix.normalize(pattern).replace(/^\/+/, "").replace(/\/+$/, "");
+  return cleaned === "." ? "" : cleaned;
 }
 
 // A "!" rule can re-include part of the excluded subtree without naming the root path. Besides a
