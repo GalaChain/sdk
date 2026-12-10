@@ -54,6 +54,7 @@ function ctxReturning(iterable: FabricIterable<CachedKV>): GalaChainContext {
   const ctx = new GalaChainContext({});
   ctx.stub = {
     getCachedStateByPartialCompositeKey: () => iterable,
+    getReadRowCount: () => 0,
     setActiveOtelSpan: () => undefined
   } as unknown as GalaChainContext["stub"];
   return ctx;

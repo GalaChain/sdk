@@ -222,6 +222,20 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
     async (span) => {
       const iterator = ctx.stub.getCachedStateByPartialCompositeKey(objectType, attributes);
 
+      // Rows hidden by deletes or empty writes staged in this transaction are dropped by the
+      // cached iterator, but Fabric still read them. Count those ledger rows too, so the limit
+      // reflects what Fabric read and a capped scan cannot look complete.
+      const ledgerRowsBefore = ctx.stub.getReadRowCount();
+      const rowsRead = () => Math.max(scannedCount, ctx.stub.getReadRowCount() - ledgerRowsBefore);
+      const failAtLimit = () => {
+        const message =
+          `Reached total results limit (${limit}). ` +
+          `It means your results would be probably incomplete. ` +
+          `Please narrow your query or use pagination.`;
+
+        throw new ForbiddenError(message, { objectType, attributes });
+      };
+
       const allResults: Array<T> = [];
       let scannedCount = 0;
 
@@ -240,14 +254,14 @@ export async function getObjectsByPartialCompositeKey<T extends ChainObject>(
 
         // Stop as soon as the limit is reached, so we don't keep iterating
         // and deserializing results that would be rejected anyway.
-        if (scannedCount >= limit) {
-          const message =
-            `Reached total results limit (${limit}). ` +
-            `It means your results would be probably incomplete. ` +
-            `Please narrow your query or use pagination.`;
-
-          throw new ForbiddenError(message, { objectType, attributes });
+        if (rowsRead() >= limit) {
+          failAtLimit();
         }
+      }
+
+      // Hidden rows after the last returned one are only counted once iteration ends.
+      if (rowsRead() >= limit) {
+        failAtLimit();
       }
 
       span?.setAttribute("gala.state.result_count", allResults.length);

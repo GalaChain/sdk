@@ -13,10 +13,12 @@
  * limitations under the License.
  */
 import { ChainKey, ChainObject, ForbiddenError, RangedChainObject } from "@gala-chain/api";
+import { TestChaincodeStub } from "@gala-chain/test";
 import { IsString } from "class-validator";
 
 import { GalaChainContext } from "../types";
 import { CachedKV, FabricIterable, fabricIterable } from "../types/FabricIterable";
+import { createGalaChainStub } from "../types/GalaChainStub";
 import {
   InvalidObjectHistoryBookmarkError,
   getObjectByKey,
@@ -81,6 +83,7 @@ function ctxReturning(iterable: FabricIterable<CachedKV>): GalaChainContext {
   const ctx = new GalaChainContext({});
   ctx.stub = {
     getCachedStateByPartialCompositeKey: () => iterable,
+    getReadRowCount: () => 0,
     setActiveOtelSpan: () => undefined
   } as unknown as GalaChainContext["stub"];
   return ctx;
@@ -114,6 +117,7 @@ function ctxReturningKeyed(iterable: FabricIterable<CachedKV>): GalaChainContext
   const ctx = new GalaChainContext({});
   ctx.stub = {
     getCachedStateByPartialCompositeKey: () => iterable,
+    getReadRowCount: () => 0,
     splitCompositeKey: (key: string) => ({
       objectType: TestKeyedObject.INDEX_KEY,
       attributes: [key.startsWith("match") ? "match" : "other"]
@@ -144,6 +148,23 @@ describe("getObjectsByPartialCompositeKey", () => {
     },
     120 * 1000
   );
+
+  it("should count ledger rows hidden by staged deletes toward the limit", async () => {
+    // Given — three stored objects, one of them deleted earlier in this transaction
+    const keys = ["a", "b", "c"].map((id) =>
+      ChainObject.getCompositeKeyFromParts(TestKeyedObject.INDEX_KEY, [id])
+    );
+    const state = Object.fromEntries(keys.map((key, i) => [key, JSON.stringify({ id: `id-${i}` })]));
+    const ctx = new GalaChainContext({});
+    ctx.stub = createGalaChainStub(new TestChaincodeStub([], state, {}), false, undefined);
+    await ctx.stub.deleteState(keys[0]);
+
+    // When — Fabric reads all three rows, the limit, even though only two are returned
+    const result = getObjectsByPartialCompositeKey(ctx, TestKeyedObject.INDEX_KEY, [], TestKeyedObject, 3);
+
+    // Then
+    await expect(result).rejects.toThrow("Reached total results limit");
+  });
 
   it("should return all results when under the limit", async () => {
     // Given
