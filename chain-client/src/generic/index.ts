@@ -23,7 +23,8 @@ export {
   Inferred,
   Serializable,
   UserAlias,
-  isClassType
+  isClassType,
+  validateTimeoutMs
 } from "./types";
 export { loadJson } from "./loadJson";
 export { genKeyPair, getEthAddress, getPublicKey } from "./keys";

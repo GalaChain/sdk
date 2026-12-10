@@ -21,7 +21,8 @@ import {
   ContractConfig,
   Inferred,
   Serializable,
-  isClassType
+  isClassType,
+  validateTimeoutMs
 } from "../generic";
 import { GalaChainResponse, serialize } from "../wire";
 import { HFClientBuilder } from "./HFClientBuilder";
@@ -52,7 +53,8 @@ async function runWithRequestOptions<R>(
     throw abortError(signal);
   }
 
-  const timeoutMs = options?.timeoutMs;
+  // 0 means no timeout; the abort signal still applies.
+  const timeoutMs = validateTimeoutMs(options?.timeoutMs) || undefined;
   if (timeoutMs === undefined && signal === undefined) {
     return operation(() => undefined);
   }

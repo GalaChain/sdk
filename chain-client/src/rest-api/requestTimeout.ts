@@ -12,23 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ChainClientRequestOptions } from "../generic";
+import { ChainClientRequestOptions, validateTimeoutMs } from "../generic";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 function resolveTimeoutMs(value: number | undefined): number {
-  if (value === undefined) {
-    return DEFAULT_REQUEST_TIMEOUT_MS;
-  }
-  // 0 disables the timeout, matching Axios's own `timeout: 0` behavior. Any other
-  // non-finite or negative value is rejected rather than silently defaulted.
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new Error(
-      `Invalid timeoutMs: ${value}. Use 0 for no timeout or a positive, finite number of milliseconds.`
-    );
-  }
-  return value;
+  return validateTimeoutMs(value) ?? DEFAULT_REQUEST_TIMEOUT_MS;
 }
 
 export interface RequestDeadline<T extends object> {

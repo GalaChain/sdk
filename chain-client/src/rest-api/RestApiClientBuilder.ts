@@ -19,7 +19,8 @@ import {
   ClassType,
   ContractConfig,
   Inferred,
-  Serializable
+  Serializable,
+  validateTimeoutMs
 } from "../generic";
 import { GalaChainResponse } from "../wire";
 import {
@@ -198,7 +199,9 @@ async function awaitClientWithDeadline(
   clientPromise: Promise<ChainClient>,
   options?: ChainClientRequestOptions
 ): Promise<{ client: ChainClient; options?: ChainClientRequestOptions }> {
-  const { signal, timeoutMs } = options ?? {};
+  const signal = options?.signal;
+  // 0 means no timeout: no readiness timer, and 0 is forwarded to the transport as is.
+  const timeoutMs = validateTimeoutMs(options?.timeoutMs) || undefined;
 
   if (signal?.aborted) {
     throw abortError(signal);

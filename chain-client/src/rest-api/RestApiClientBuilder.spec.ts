@@ -222,6 +222,40 @@ describe("chain REST client", () => {
     expect(discoveryCalls).toBe(1);
   });
 
+  it("treats a zero timeout as no timeout while waiting for readiness", async () => {
+    // Given discovery that answers only after a short delay
+    const url = "https://zero-timeout.example";
+    jest.spyOn(axios, "post").mockImplementation(async (path: string) => {
+      if (path.endsWith("/GetContractAPI")) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } } };
+      }
+      return { data: { Status: 1, Data: "pong" } };
+    });
+    const client = new RestApiClientBuilder(url, "Org1", credentials, restConfig).forContract(contract);
+
+    // When
+    const result = client.evaluateTransaction("Ping", undefined, undefined, { timeoutMs: 0 });
+
+    // Then
+    await expect(result).resolves.toBeDefined();
+  });
+
+  it("rejects an invalid timeout before waiting for readiness", async () => {
+    // Given
+    const client = new RestApiClientBuilder(
+      "https://invalid-timeout.example",
+      "Org1",
+      credentials,
+      restConfig
+    ).forContract(contract);
+
+    // When & Then
+    await expect(
+      client.evaluateTransaction("Ping", undefined, undefined, { timeoutMs: Number.NaN })
+    ).rejects.toThrow("Invalid timeoutMs");
+  });
+
   it("aborts discovery when an initialization waiter times out", async () => {
     jest.useFakeTimers();
     const url = "https://slow-init.example";

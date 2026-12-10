@@ -169,6 +169,32 @@ describe("Fabric client request options", () => {
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
+  it("treats a zero timeout as no timeout", async () => {
+    // Given a submit that completes after a short delay
+    const submit = jest.fn(
+      () => new Promise<Buffer>((resolve) => setTimeout(() => resolve(successBuffer), 20))
+    );
+    const { client } = makeClient(submit as jest.Mock);
+
+    // When
+    const result = client.submitTransaction("TransferToken", undefined, undefined, { timeoutMs: 0 });
+
+    // Then
+    await expect(result).resolves.toEqual({ Status: GalaChainResponseType.Success, Data: "ok" });
+  });
+
+  it("rejects an invalid timeout before connecting", async () => {
+    // Given
+    const submit = jest.fn().mockResolvedValue(successBuffer);
+    const { client, createTransaction } = makeClient(submit);
+
+    // When & Then
+    await expect(
+      client.submitTransaction("TransferToken", undefined, undefined, { timeoutMs: -1 })
+    ).rejects.toThrow("Invalid timeoutMs");
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
   it("resolves a transaction that completes within the requested timeout", async () => {
     // Given
     const submit = jest.fn().mockResolvedValue(successBuffer);

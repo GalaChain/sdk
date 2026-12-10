@@ -30,4 +30,19 @@ export interface ChainClientRequestOptions {
   timeoutMs?: number;
 }
 
+// Validates a caller's timeoutMs before any wait: undefined stays undefined, 0 means no
+// timeout (matching Axios's own `timeout: 0`), and any other non-finite or negative value is
+// rejected rather than silently defaulted. Shared by every client wrapper so they agree.
+export function validateTimeoutMs(value: number | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid timeoutMs: ${value}. Use 0 for no timeout or a positive, finite number of milliseconds.`
+    );
+  }
+  return value;
+}
+
 export type UserAlias = string & { __userAlias__: void };
