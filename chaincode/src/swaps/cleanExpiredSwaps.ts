@@ -132,7 +132,7 @@ export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: Token
 
     const offeredInstanceIndexKey = ChainObject.getCompositeKeyFromParts(
       TokenSwapRequestInstanceOffered.INDEX_KEY,
-      [collection, category, type, additionalKey, instance.toString(), nestedSwapRequestId]
+      [collection, category, type, additionalKey, instance.toFixed(), nestedSwapRequestId]
     );
 
     await deleteIndexIfExists(ctx, TokenSwapRequestInstanceOffered, offeredInstanceIndexKey);
@@ -143,7 +143,7 @@ export async function deindexTokenSwapRequest(ctx: GalaChainContext, swap: Token
 
     const wantedInstanceIndexKey = ChainObject.getCompositeKeyFromParts(
       TokenSwapRequestInstanceWanted.INDEX_KEY,
-      [collection, category, type, additionalKey, instance.toString(), nestedSwapRequestId]
+      [collection, category, type, additionalKey, instance.toFixed(), nestedSwapRequestId]
     );
 
     await deleteIndexIfExists(ctx, TokenSwapRequestInstanceWanted, wantedInstanceIndexKey);

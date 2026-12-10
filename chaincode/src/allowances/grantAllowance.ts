@@ -108,7 +108,7 @@ async function grantAllowanceByPartialKey(
             balance.category,
             balance.type,
             balance.additionalKey,
-            balanceInstance.toString(),
+            balanceInstance.toFixed(),
             allowanceType.toString(),
             ctx.callingUser // grantedBy ChainKey#7
           ];
@@ -730,7 +730,7 @@ export async function preventDuplicateAllowance(
     tokenAllowance.category,
     tokenAllowance.type,
     tokenAllowance.additionalKey,
-    tokenAllowance.instance.toString(),
+    tokenAllowance.instance.toFixed(),
     tokenAllowance.allowanceType.toString(),
     tokenAllowance.grantedBy
   ];

@@ -295,7 +295,7 @@ export async function fillTokenSwap(
         // its code appears to just need the string properties not the actual TokenInstance off chain
         // that might be worth reworking in the future
         const { collection, category, type, additionalKey, instance } = toTokenId;
-        const tokenInstanceKeyList = [collection, category, type, additionalKey, instance.toString()];
+        const tokenInstanceKeyList = [collection, category, type, additionalKey, instance.toFixed()];
         const instanceCompositeKey = TokenInstance.getCompositeKeyFromParts(
           TokenInstance.INDEX_KEY,
           tokenInstanceKeyList

@@ -111,6 +111,22 @@ describe("cleanTokenSwaps use comparison", () => {
     expect(Object.keys(getWrites()).sort()).toEqual(deletedKeys.sort());
   });
 
+  it("deletes the instance index of a leg whose instance id is too large for plain toString", async () => {
+    // Given
+    const swap = swapWithUses("1", "1");
+    swap.offered[0].tokenInstance.instance = new BigNumber("1e21");
+    const indexes = indexesFor(swap);
+    const { ctx, getWrites } = fixture(GalaChainTokenContract).savedState(swap, ...indexes);
+
+    // When
+    await cleanTokenSwaps(ctx, {});
+    await ctx.stub.flushWrites();
+
+    // Then
+    const deletedKeys = [swap, ...indexes].map((o) => o.getCompositeKey());
+    expect(Object.keys(getWrites()).sort()).toEqual(deletedKeys.sort());
+  });
+
   it("keeps cleaning other swaps when one record cannot be deindexed and reports it as skipped", async () => {
     // Given
     const good = swapWithUses("1", "1");

@@ -191,7 +191,7 @@ export async function requestTokenSwap(
         );
       } else {
         const { collection, category, type, additionalKey, instance } = tokenInstanceKey;
-        const tokenInstanceKeyList = [collection, category, type, additionalKey, instance.toString()];
+        const tokenInstanceKeyList = [collection, category, type, additionalKey, instance.toFixed()];
         const instanceCompositeKey = TokenInstance.getCompositeKeyFromParts(
           TokenInstance.INDEX_KEY,
           tokenInstanceKeyList

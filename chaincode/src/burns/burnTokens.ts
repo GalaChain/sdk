@@ -129,7 +129,7 @@ export async function burnTokens(
         category: tokenInstanceClassKey.category,
         type: tokenInstanceClassKey.type,
         additionalKey: tokenInstanceClassKey.additionalKey,
-        instance: tokenInstance.instance.toString(),
+        instance: tokenInstance.instance.toFixed(),
         allowanceType: AllowanceType.Burn,
         grantedBy: owner
       };
