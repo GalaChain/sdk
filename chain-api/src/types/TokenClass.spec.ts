@@ -162,6 +162,41 @@ it("should reject an authorities list that exceeds the supported size", async ()
   expect(update_).toThrow(`Token class may define at most ${MAX_TOKEN_CLASS_AUTHORITIES} authorities`);
 });
 
+it("should reject augmenting authorities past the supported size", async () => {
+  // Given - one existing authority plus the maximum number of new ones
+  const authorities = Array.from(
+    { length: MAX_TOKEN_CLASS_AUTHORITIES },
+    (_unused, i) => `client|admin${i}` as UserAlias
+  );
+
+  // When
+  const update_ = () => existingToken.updatedWith({ authorities });
+
+  // Then
+  expect(update_).toThrow(`Token class may define at most ${MAX_TOKEN_CLASS_AUTHORITIES} authorities`);
+});
+
+it("should keep updating a stored class that already holds more authorities than the maximum", async () => {
+  // Given
+  const legacyAuthorities = Array.from(
+    { length: MAX_TOKEN_CLASS_AUTHORITIES + 5 },
+    (_unused, i) => `client|legacy${i}` as UserAlias
+  );
+  const legacyToken = plainToInstance(TokenClass, { ...existingToken, authorities: legacyAuthorities });
+
+  // When
+  const describedToken = legacyToken.updatedWith({ description: "new description" });
+  const reducedToken = legacyToken.updatedWith({
+    authorities: ["client|new-admin" as UserAlias],
+    overwriteAuthorities: true
+  });
+
+  // Then
+  expect(describedToken.authorities).toEqual(legacyAuthorities);
+  expect(describedToken.description).toEqual("new description");
+  expect(reducedToken.authorities).toEqual(["client|new-admin"]);
+});
+
 it("should encode and decode token class key from base58 encoded string", async () => {
   // Given
   const classKey = new TokenClassKey();

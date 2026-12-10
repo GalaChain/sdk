@@ -322,7 +322,7 @@ function createUpdated(existingToken: TokenClass, toUpdate: ToUpdate): TokenClas
 
 // Upper bound on how many authorities a single token class can hold, so the record
 // stays small enough to read, update and resolve from within transaction limits.
-export const MAX_TOKEN_CLASS_AUTHORITIES = 1000;
+export const MAX_TOKEN_CLASS_AUTHORITIES = 20;
 
 /**
  * Deduplicates and sorts token class authorities so the stored list stays canonical,
