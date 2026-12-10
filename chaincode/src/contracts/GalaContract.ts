@@ -46,7 +46,7 @@ import {
 import { setSpanFailed } from "../tracing";
 import { GalaChainContext, GalaChainContextConfig, GalaChainStub } from "../types";
 import { getObjectHistory, getPlainObjectByKey } from "../utils";
-import { getApiMethod, getDispatchableApiMethods } from "./GalaContractApi";
+import { assertDirectDispatchIsDecorated, getApiMethod, getDispatchableApiMethods } from "./GalaContractApi";
 import { EVALUATE, GalaTransaction, SUBMIT, Submit } from "./GalaTransaction";
 import { applySavedRequests, hasPendingApplyRequests } from "./GalaTransactionRequest";
 import type { RequestMethodHandler } from "./GalaTransactionRequest";
@@ -150,6 +150,7 @@ export abstract class GalaContract extends Contract {
     // Fabric passes `fn` as the transaction name string (not a Function).
     const methodName = typeof fn === "string" ? fn : (fn as { name?: string })?.name ?? "unknown";
     const params = Array.isArray(parameters) ? parameters : [];
+    assertDirectDispatchIsDecorated(this, methodName);
 
     // Fallback when beforeTransaction did not run (direct/unit calls, nested batch).
     this.ensureOtelTransactionSpan(ctx, methodName, params[0]);

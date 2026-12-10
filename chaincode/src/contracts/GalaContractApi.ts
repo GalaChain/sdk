@@ -114,6 +114,20 @@ function hasDecoratedImplementation(target: Object, method: MethodAPI): boolean 
   );
 }
 
+// Direct Fabric dispatch uses the transaction metadata inherited from the class that declared
+// a Gala transaction, so it can reach an undecorated subclass override that skips the wrapper.
+// Reject such a call. A name that is not a registered Gala transaction (a deliberately
+// independent Fabric transaction) is left to Fabric.
+// eslint-disable-next-line @typescript-eslint/ban-types
+export function assertDirectDispatchIsDecorated(target: Object, methodName: string): void {
+  const method = getApiMethods(target).find((m) => m.methodName === methodName);
+  if (method !== undefined && !hasDecoratedImplementation(target, method)) {
+    throw new NotFoundError(
+      `Method ${methodName} is overridden without the transaction decorator and cannot be dispatched.`
+    );
+  }
+}
+
 // Returns the API entries that can be dispatched on target: those whose effective
 // implementation still runs through the transaction decorator. Used to list the
 // contract API, so an undecorated override is not advertised.

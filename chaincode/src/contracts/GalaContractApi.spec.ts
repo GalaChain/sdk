@@ -13,9 +13,12 @@
  * limitations under the License.
  */
 import { MethodAPI } from "@gala-chain/api";
+import { fixture } from "@gala-chain/test";
 
+import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import {
   DECORATED_TRANSACTION_METHOD,
+  assertDirectDispatchIsDecorated,
   getApiMethod,
   getApiMethods,
   getDispatchableApiMethods,
@@ -205,5 +208,50 @@ describe("GalaContractApi inheritance", () => {
 
     // Then
     expect(methods.map((m) => m.methodName)).toEqual(["GrandMethod", "LeafMethod"]);
+  });
+});
+
+describe("direct Fabric dispatch", () => {
+  it("rejects a registered transaction whose override skips the decorator", () => {
+    // Given
+    class DispatchParent {
+      DoThing = decorated(() => "decorated");
+    }
+    class DispatchChild extends DispatchParent {
+      DoThing = () => "undecorated";
+    }
+    updateApi(DispatchParent.prototype, method("DoThing"));
+
+    // When & Then
+    expect(() => assertDirectDispatchIsDecorated(new DispatchChild(), "DoThing")).toThrow(
+      "Method DoThing is overridden without the transaction decorator and cannot be dispatched."
+    );
+  });
+
+  it("leaves a name that is not a registered transaction to Fabric", () => {
+    // Given
+    class IndependentHost {
+      Independent = () => "plain";
+    }
+
+    // When & Then
+    expect(() => assertDirectDispatchIsDecorated(new IndependentHost(), "Independent")).not.toThrow();
+  });
+
+  it("stops a contract's aroundTransaction for an undecorated override of an inherited transaction", async () => {
+    // Given
+    class OverridingContract extends GalaChainTokenContract {
+      GetContractVersion = async () => "undecorated";
+    }
+    const contract = new OverridingContract();
+    const { ctx } = fixture(GalaChainTokenContract);
+
+    // When
+    // Fabric passes the transaction name, typed as a Function
+    // eslint-disable-next-line @typescript-eslint/ban-types
+    const call = contract.aroundTransaction(ctx, "GetContractVersion" as unknown as Function, []);
+
+    // Then
+    await expect(call).rejects.toThrow("overridden without the transaction decorator");
   });
 });
