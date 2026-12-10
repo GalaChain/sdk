@@ -14,21 +14,37 @@
  */
 import { ValidationError } from "class-validator";
 
+// Bounds the per-field messages kept for an error payload, so a value with many invalid
+// fields does not produce a proportionally large diagnostic. Messages past the limit are
+// counted, not built, and reported as one summary entry.
+export const MAX_VALIDATION_ERROR_MESSAGES = 100;
+
 export function getValidationErrorMessages(validationErrors: ValidationError[]): string[] {
-  return validationErrors
-    .map((e) => {
-      const constraints = e.constraints ?? {};
-      const constraintsKeys = Object.keys(constraints).sort();
-      const details = constraintsKeys.map((k) => `${k}: ${constraints[k]}`);
+  const messages: string[] = [];
+  let omitted = 0;
+  const pending: ValidationError[] = [...validationErrors].reverse();
 
-      if (e.children) {
-        const childDetails = getValidationErrorMessages(e.children);
-        details.push(...childDetails);
+  while (pending.length > 0) {
+    const e = pending.pop() as ValidationError;
+    const constraints = e.constraints ?? {};
+    for (const k of Object.keys(constraints).sort()) {
+      if (messages.length < MAX_VALIDATION_ERROR_MESSAGES) {
+        messages.push(`${k}: ${constraints[k]}`);
+      } else {
+        omitted++;
       }
+    }
+    if (e.children) {
+      for (let i = e.children.length - 1; i >= 0; i--) {
+        pending.push(e.children[i]);
+      }
+    }
+  }
 
-      return details;
-    })
-    .flat();
+  if (omitted > 0) {
+    messages.push(`and ${omitted} more validation errors`);
+  }
+  return messages;
 }
 
 // Keeps a DTO or chain object with many invalid fields from producing a proportionally

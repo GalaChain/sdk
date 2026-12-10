@@ -30,8 +30,23 @@ function escapeControlCharacters(value: string): string {
   return escaped;
 }
 
+// Describe non-string values without String(), which would recursively join a nested
+// array (or call a custom toString) before the excerpt is cut.
+function describeNonString(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[array of ${value.length}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    return "[object]";
+  }
+  if (typeof value === "function") {
+    return "[function]";
+  }
+  return String(value);
+}
+
 export function excerptRejectedValue(value: unknown): string {
-  const stringified = typeof value === "string" ? value : String(value);
+  const stringified = typeof value === "string" ? value : describeNonString(value);
   const excerpt =
     stringified.length > MAX_REJECTED_VALUE_EXCERPT_LENGTH
       ? stringified.slice(0, MAX_REJECTED_VALUE_EXCERPT_LENGTH) + "..."
