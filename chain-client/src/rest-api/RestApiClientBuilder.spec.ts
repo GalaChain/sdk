@@ -151,6 +151,30 @@ describe("chain REST client", () => {
     await expect(refreshed.evaluateTransaction("Ping")).rejects.toThrow(/not read-only/);
   });
 
+  it("keeps serving the published metadata when a refresh fails", async () => {
+    // Given a builder whose contract metadata has already been published
+    const url = "https://refresh-failure.example";
+    let discoveries = 0;
+    jest.spyOn(axios, "post").mockImplementation(async (path: string) => {
+      if (path.endsWith("/GetContractAPI")) {
+        discoveries += 1;
+        if (discoveries > 1) {
+          throw new Error("gateway down");
+        }
+        return { data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } } };
+      }
+      return { data: { Status: 1, Data: "pong" } };
+    });
+    const builder = new RestApiClientBuilder(url, "Org1", credentials, restConfig);
+    await builder.forContract(contract).evaluateTransaction("Ping");
+
+    // When
+    await expect(builder.refreshContractApis()).rejects.toThrow("gateway down");
+
+    // Then
+    await expect(builder.forContract(contract).evaluateTransaction("Ping")).resolves.toBeDefined();
+  });
+
   it("rejects malformed discovery metadata instead of publishing it", async () => {
     // Given discovery returns a method descriptor without an explicit isWrite flag
     const url = "https://malformed-metadata.example";

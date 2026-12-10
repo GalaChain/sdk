@@ -14,7 +14,12 @@
  */
 import axios from "axios";
 
-import { globalRestApiConfig, requireSecureRestApiUrl, validateContractApi } from "./GlobalRestApiConfig";
+import {
+  GlobalRestApiConfig,
+  globalRestApiConfig,
+  requireSecureRestApiUrl,
+  validateContractApi
+} from "./GlobalRestApiConfig";
 import { RestApiClientBuilder } from "./RestApiClientBuilder";
 
 const contract = { channel: "product", chaincode: "assets", contract: "GalaChainToken" };
@@ -122,6 +127,54 @@ describe("REST cache scope", () => {
     const called = post.mock.calls.map((call) => String(call[0]));
     expect(called).toContain(`${url}/route-a/tokens/Ping`);
     expect(called.some((requested) => requested.includes("route-b"))).toBe(false);
+  });
+});
+
+describe("builder scope refresh", () => {
+  const url = "https://scope-generation.example";
+  const apiWith = (isWrite: boolean) => ({
+    channelName: contract.channel,
+    chaincodeName: contract.chaincode,
+    contractName: contract.contract,
+    contractPath: "product/assets",
+    api: { methods: [{ methodName: "Ping", isWrite }] }
+  });
+
+  it("keeps a refresh's metadata when an earlier discovery finishes after it", async () => {
+    // Given an initial discovery that is still running
+    const config = new GlobalRestApiConfig();
+    const scope = "scope-a";
+    let finishInitial: (apis: ReturnType<typeof apiWith>[]) => void = () => undefined;
+    const initial = config.publishBuilderScopeApis(
+      url,
+      scope,
+      () => new Promise((resolve) => (finishInitial = resolve))
+    );
+
+    // When a refresh publishes first and the earlier discovery finishes afterwards
+    await config.refreshBuilderScopeApis(url, scope, async () => [apiWith(true)]);
+    finishInitial([apiWith(false)]);
+    await initial;
+
+    // Then
+    expect(config.getContractApi(url, contract, scope).api.methods[0].isWrite).toBe(true);
+  });
+
+  it("keeps the previous metadata usable when a refresh fails", async () => {
+    // Given
+    const config = new GlobalRestApiConfig();
+    const scope = "scope-b";
+    await config.publishBuilderScopeApis(url, scope, async () => [apiWith(false)]);
+
+    // When
+    const refresh = config.refreshBuilderScopeApis(url, scope, async () => {
+      throw new Error("discovery failed");
+    });
+
+    // Then
+    await expect(refresh).rejects.toThrow("discovery failed");
+    expect(config.getContractApi(url, contract, scope).api.methods[0].isWrite).toBe(false);
+    expect(config.hasPublishedBuilderScope(scope)).toBe(true);
   });
 });
 

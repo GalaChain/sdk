@@ -66,15 +66,9 @@ export class RestApiClientBuilder extends ChainClientBuilder {
 
   private async publishBuilderApis(signal?: AbortSignal): Promise<void> {
     const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
-    await globalRestApiConfig.publishBuilderScope(scope, async () => {
-      const apis = await this.getContractApisFromGCRestApi(signal);
-
-      for (const api of apis) {
-        globalRestApiConfig.setContractApi(this.restApiUrl, api, scope);
-      }
-
-      globalRestApiConfig.markBuilderScopePublished(scope);
-    });
+    await globalRestApiConfig.publishBuilderScopeApis(this.restApiUrl, scope, () =>
+      this.getContractApisFromGCRestApi(signal)
+    );
   }
 
   private async getContractApisFromGCRestApi(signal?: AbortSignal): Promise<SetContractApiParams[]> {
@@ -85,8 +79,9 @@ export class RestApiClientBuilder extends ChainClientBuilder {
 
   public async refreshContractApis(): Promise<void> {
     const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
-    globalRestApiConfig.invalidateBuilderScope(scope);
-    await this.publishBuilderApis();
+    await globalRestApiConfig.refreshBuilderScopeApis(this.restApiUrl, scope, () =>
+      this.getContractApisFromGCRestApi()
+    );
   }
 
   public forContract(config: ContractConfig): ChainClient {

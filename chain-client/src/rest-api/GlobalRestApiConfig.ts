@@ -103,6 +103,7 @@ export class GlobalRestApiConfig {
   private contractApiKeysByScope: Record<string, Set<string>> = {};
   private publishedBuilderScopes = new Set<string>();
   private publishingBuilderScopes: Record<string, Promise<void>> = {};
+  private builderScopeGenerations: Record<string, number> = {};
 
   public getStatus(apiUrl: string): RestApiStatus {
     const result = this.isRestApiInitializedAndHealthy[apiUrl];
@@ -237,9 +238,81 @@ export class GlobalRestApiConfig {
     return pending;
   }
 
-  public invalidateBuilderScope(scope: string) {
-    this.publishedBuilderScopes.delete(scope);
+  // Discovers and publishes the scope's metadata once; concurrent callers share the attempt.
+  // If a refresh starts meanwhile, the older result is dropped and the call waits for the refresh.
+  public publishBuilderScopeApis(
+    restApiUrl: string,
+    scope: string,
+    discover: () => Promise<SetContractApiParams[]>
+  ): Promise<void> {
+    return this.publishBuilderScope(scope, async () => {
+      const generation = this.builderScopeGeneration(scope);
+      const apis = await discover();
+      if (!this.replaceBuilderScope(restApiUrl, scope, apis, generation)) {
+        await this.publishingBuilderScopes[scope];
+      }
+    });
+  }
 
+  // Discovers the scope's metadata again and swaps it in one step. The current metadata stays
+  // usable until then and stays in place if discovery fails; publication waiters join this call.
+  public refreshBuilderScopeApis(
+    restApiUrl: string,
+    scope: string,
+    discover: () => Promise<SetContractApiParams[]>
+  ): Promise<void> {
+    const generation = this.nextBuilderScopeGeneration(scope);
+    const pending = discover()
+      .then((apis) => {
+        this.replaceBuilderScope(restApiUrl, scope, apis, generation);
+      })
+      .finally(() => {
+        if (this.publishingBuilderScopes[scope] === pending) {
+          delete this.publishingBuilderScopes[scope];
+        }
+      });
+    this.publishingBuilderScopes[scope] = pending;
+    return pending;
+  }
+
+  public invalidateBuilderScope(scope: string) {
+    this.nextBuilderScopeGeneration(scope);
+    this.publishedBuilderScopes.delete(scope);
+    this.removeBuilderScopeApis(scope);
+  }
+
+  public builderScopeGeneration(scope: string): number {
+    return this.builderScopeGenerations[scope] ?? 0;
+  }
+
+  // Starts a new generation for the scope, so results discovered for an earlier one are dropped.
+  public nextBuilderScopeGeneration(scope: string): number {
+    const generation = this.builderScopeGeneration(scope) + 1;
+    this.builderScopeGenerations[scope] = generation;
+    return generation;
+  }
+
+  // Replaces the scope's metadata in one step with APIs discovered for `generation`, and
+  // marks the scope published. Returns false, changing nothing, when a later generation has
+  // started since that discovery began.
+  public replaceBuilderScope(
+    restApiUrl: string,
+    scope: string,
+    apis: SetContractApiParams[],
+    generation: number
+  ): boolean {
+    if (generation !== this.builderScopeGeneration(scope)) {
+      return false;
+    }
+    this.removeBuilderScopeApis(scope);
+    for (const api of apis) {
+      this.setContractApi(restApiUrl, api, scope);
+    }
+    this.markBuilderScopePublished(scope);
+    return true;
+  }
+
+  private removeBuilderScopeApis(scope: string) {
     const keysForScope = this.contractApiKeysByScope[scope];
     if (keysForScope) {
       for (const key of keysForScope) {
