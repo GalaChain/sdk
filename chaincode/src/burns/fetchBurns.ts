@@ -15,6 +15,7 @@
 import {
   ChainObject,
   FetchBurnsDto,
+  ForbiddenError,
   RangedChainObject,
   TokenBurn,
   TokenBurnCounter,
@@ -25,6 +26,7 @@ import BigNumber from "bignumber.js";
 import { resolveUserAlias } from "../services";
 import { GalaChainContext } from "../types";
 import {
+  TOTAL_RESULTS_LIMIT,
   getObjectsByPartialCompositeKeyWithPagination,
   inverseKeyLength,
   inverseTime,
@@ -194,33 +196,43 @@ export async function fetchKnownBurnCount(
         const stringResult = Buffer.from(kv.value).toString("utf8");
         const entry = RangedChainObject.deserialize(TokenBurnCounter, stringResult);
 
-        // timeKey is a string padded with leading zeros. BigNumber will parse into an integer.
-        // const entryTime = new BigNumber(entry.timeKey);
+        // Inverted time keys read most recent first, so the last entry kept is the oldest.
+        const oldest = previousRequests[previousRequests.length - 1];
 
         if (
           !seekingFirstResult &&
           resultsCount >= minResults &&
-          previousRequests.length > 0 &&
-          entry.created < previousRequests[0].created &&
-          entry.totalKnownBurnsCount.isLessThan(previousRequests[0].totalKnownBurnsCount)
+          oldest !== undefined &&
+          entry.created < oldest.created &&
+          entry.totalKnownBurnsCount.isLessThan(oldest.totalKnownBurnsCount)
         ) {
           break;
+        }
+
+        // Bound the total work, and fail rather than return a count built from part of the history.
+        if (previousRequests.length >= TOTAL_RESULTS_LIMIT) {
+          throw new ForbiddenError(
+            `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reconstructing the known burn count. ` +
+              `Burn counters sharing one baseline are not keeping the history bounded for this token class.`,
+            { tokenClass: [token.collection, token.category, token.type, token.additionalKey].join("|") }
+          );
         }
 
         seekingFirstResult = false;
 
         resultsCount++;
 
-        // inverted timeKeys read most recent first; using unshift sorts a new array as oldest first.
-        // essentially, we rewind the tape and then play it forward.
-        // covering the following possible scenarios:
+        // Collect most recent first:
         //     a) no results yet - empty array, start with zero below.
         //     b) no recent results. continue back toward the beginning of the ledger until we find at least one.
         //     c) recent results. Get all results within two past block spans to cover any missing timestamp gaps from concurrent recent transactions.
-        previousRequests.unshift(entry);
+        previousRequests.push(entry);
       }
     }
   } catch (e) {
+    if (e instanceof ForbiddenError) {
+      throw e;
+    }
     throw new Error(`Failed to get iterator for getStateByRange with key: ${startKey}, ${iterator}, ${e}`);
   }
 

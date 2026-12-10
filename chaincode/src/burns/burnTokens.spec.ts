@@ -483,6 +483,25 @@ describe("BurnTokens", () => {
     ).rejects.toThrow("All tokenInstances's elements must be unique");
   });
 
+  it("should write nothing for a zero fungible burn", async () => {
+    // Given
+    const { ctx, getWrites } = fixture(GalaChainTokenContract)
+      .callingUser(users.testUser1)
+      .savedState(currency.tokenClass(), currency.tokenInstance(), currency.tokenBalance())
+      .savedRangeState([]);
+
+    // When
+    const result = await burnTokens(ctx, {
+      toBurn: [{ tokenInstanceKey: currency.tokenInstanceKey(), quantity: new BigNumber("0") }],
+      owner: users.testUser1.identityKey
+    });
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(result).toEqual([]);
+    expect(getWrites()).toEqual({});
+  });
+
   it(
     "should increment the total when burnTokens() is called multiple times with identical " +
       "token instance parameters within a single transaction",

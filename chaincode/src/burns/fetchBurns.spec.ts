@@ -14,6 +14,7 @@
  */
 import {
   FetchBurnsDto,
+  ForbiddenError,
   GalaChainResponse,
   TokenBurn,
   TokenBurnCounter,
@@ -28,7 +29,7 @@ import { plainToInstance } from "class-transformer";
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
 import { nft } from "../testdata/index";
 import { GalaChainContext } from "../types";
-import { inverseTime, lookbackTimeOffset, lookbackTxCount } from "../utils";
+import { TOTAL_RESULTS_LIMIT, inverseTime, lookbackTimeOffset, lookbackTxCount } from "../utils";
 import { fetchBurns, fetchKnownBurnCount } from "./fetchBurns";
 
 // Emulates a Fabric paginated query returning a single bounded page of records.
@@ -165,6 +166,40 @@ describe("FetchBurns", () => {
 });
 
 describe("fetchKnownBurnCount", () => {
+  it("fails explicitly when a same-baseline history exceeds the traversal budget", async () => {
+    // Given
+    const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };
+    const fx = fixture(GalaChainTokenContract);
+
+    // Every counter shares one baseline, so the scan never reaches a lower one and would
+    // keep reading without a bound. Serialize one counter and replay it beyond the budget.
+    const counter = plainToInstance(TokenBurnCounter, {
+      ...token,
+      timeKey: inverseTime(fx.ctx, lookbackTimeOffset),
+      burnedBy: users.testUser1.identityKey,
+      instance: new BigNumber(0),
+      totalKnownBurnsCount: new BigNumber(0),
+      created: 1,
+      quantity: new BigNumber(1),
+      referenceId: "ref-dense",
+      epoch: "0"
+    });
+    const value = Buffer.from(counter.serialize());
+
+    async function* denseHistory() {
+      for (let i = 0; i <= TOTAL_RESULTS_LIMIT; i += 1) {
+        yield { value };
+      }
+    }
+    fx.ctx.stub.getStateByRange = jest.fn().mockReturnValue(denseHistory());
+
+    // When
+    const count = fetchKnownBurnCount(fx.ctx, token);
+
+    // Then
+    await expect(count).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
   it("should count every quantity in a same-baseline cohort larger than the record window", async () => {
     // Given
     const token = { collection: "TEST", category: "Item", type: "Potion", additionalKey: "none" };

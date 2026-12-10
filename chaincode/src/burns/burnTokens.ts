@@ -102,6 +102,13 @@ export async function burnTokens(
 
   for (const tokenQuantity of burnQuantitiesSummedByInstance) {
     const tokenInstance = await fetchTokenInstance(ctx, tokenQuantity.tokenInstanceKey);
+
+    // A zero fungible burn changes nothing, but its counter would join the class's burn
+    // history at an unchanged baseline, growing what every later reconstruction must read.
+    if (!tokenInstance.isNonFungible && tokenQuantity.quantity.isZero()) {
+      continue;
+    }
+
     const tokenInstanceClassKey = await TokenClass.buildClassKeyObject(tokenInstance);
     const tokenClass = await getObjectByKey(
       ctx,
