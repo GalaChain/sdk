@@ -13,10 +13,11 @@
  * limitations under the License.
  */
 import { signatures } from "@gala-chain/api";
+import { instanceToPlain } from "class-transformer";
 import { randomBytes } from "crypto";
+import stringify from "json-stringify-deterministic";
 
 import { normalizePrivateKey } from "../generic/keys";
-import { serialize } from "./serialize";
 
 export function randomUniqueKey(): string {
   return randomBytes(32).toString("base64");
@@ -28,16 +29,23 @@ export function signPlain(
 ): Record<string, unknown> & {
   serialize(): string;
 } {
-  const payload = { ...plain };
-  delete payload.signature;
-  delete payload.multisig;
+  // Drop helpers copied from an earlier signed result (such as its serialize method) along
+  // with the previous approval, so only data is signed and sent.
+  const payload: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(plain)) {
+    if (typeof value !== "function" && field !== "signature" && field !== "multisig") {
+      payload[field] = value;
+    }
+  }
   // Build the signed bytes with the same canonicalization the verifier uses
   // (trace exclusion, prefix and typed-data handling) so signing and
   // verification agree on the preimage.
   const key = normalizePrivateKey(privateKey);
   const signature = signatures.getSignature(payload, key);
   const signed = { ...payload, signature };
-  // Serialize the plain signed data directly instead of dispatching back
-  // through the returned object's own serialize method, which would recurse.
-  return Object.assign({ ...signed }, { serialize: () => serialize(signed) });
+  const serialized = stringify(instanceToPlain(signed));
+  const result: Record<string, unknown> = { ...signed };
+  // Non-enumerable, so passing this result to signPlain again does not copy it.
+  Object.defineProperty(result, "serialize", { value: () => serialized });
+  return result as Record<string, unknown> & { serialize(): string };
 }

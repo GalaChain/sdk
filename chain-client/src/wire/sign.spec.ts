@@ -36,6 +36,24 @@ describe("signPlain", () => {
     expect(signatures.isValidSignature(signed.signature as string, transported, publicKey)).toBe(true);
   });
 
+  it("should serialize the latest payload and signature when a signed result is signed again", () => {
+    // Given an earlier signed result reused as input with a changed field
+    const { privateKey, publicKey } = genKeyPair();
+    const first = signPlain({ user: "client|alice", quantity: "1", uniqueKey: "key-1" }, privateKey);
+    const changed = { ...first, quantity: "2", uniqueKey: "key-2" };
+
+    // When
+    const second = signPlain(changed, privateKey);
+
+    // Then
+    const sent = JSON.parse(serialize(second));
+    expect(sent.quantity).toBe("2");
+    expect(sent.uniqueKey).toBe("key-2");
+    expect(sent.signature).toBe(second.signature);
+    expect(sent.signature).not.toBe(first.signature);
+    expect(signatures.isValidSignature(sent.signature, { ...sent }, publicKey)).toBe(true);
+  });
+
   it("should keep the signed preimage aligned with the verifier when trace is present", () => {
     // Given
     const { privateKey, publicKey } = genKeyPair();
