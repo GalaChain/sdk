@@ -28,6 +28,7 @@ import {
   createConfigtxProfiles,
   customValidation,
   localhostNameFrom,
+  networkUpBackupPaths,
   restoreFiles,
   watchEnv,
   watchModeCommand
@@ -589,6 +590,37 @@ describe("watchModeCommand", () => {
 
     // Then
     expect(command).toContain(`./chaincode-dev-start.sh "watch" "product" "${fabloRoot}"`);
+  });
+});
+
+describe("networkUpBackupPaths", () => {
+  it("covers the API config, client profiles, copied network scripts and chaincode .env files", () => {
+    // Given
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-backup-"));
+    const scripts = path.join(root, "scripts");
+    fs.mkdirSync(path.join(scripts, "ops-api"), { recursive: true });
+    fs.writeFileSync(path.join(scripts, "start.sh"), "");
+    fs.writeFileSync(path.join(scripts, "ops-api", "ops-api.sh"), "");
+    const fabloRoot = path.join(root, "network");
+    const apiConfigPath = path.join(fabloRoot, "api-config.json");
+    const chaincodeDir = path.join(root, "chaincode");
+
+    // When
+    const paths = networkUpBackupPaths(fabloRoot, apiConfigPath, [chaincodeDir], scripts);
+
+    // Then
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        apiConfigPath,
+        path.join(fabloRoot, "connection-profiles", "cpp-curator.json"),
+        path.join(fabloRoot, "connection-profiles-docker", "cpp-users.json"),
+        path.join(fabloRoot, "start.sh"),
+        path.join(fabloRoot, "ops-api", "ops-api.sh"),
+        path.join(chaincodeDir, ".env")
+      ])
+    );
+
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 

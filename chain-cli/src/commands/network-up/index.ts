@@ -114,42 +114,49 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
     const fabloRoot = path.resolve(flags.fabloRoot);
     const apiConfigPath = path.resolve(fabloRoot, "api-config.json");
 
-    // The API config and connection profiles below are overwritten with this run's requested
-    // settings before Fablo attempts to reconfigure an existing generated network. Fablo's
-    // "up" command can still reject that reconfiguration (for example an incompatible existing
-    // crypto-config), leaving the existing network running under its old settings while these
-    // files already describe the rejected new ones. Back them up first so a failed "up" can put
-    // the previous, still-matching files back.
-    const clientProfileBackup = backupFiles(clientProfilePaths(fabloRoot, apiConfigPath));
+    const singleArgs = reduce(flags).map((a) => ({
+      ...a,
+      chaincodeDir: a.chaincodeDir ?? defaultChaincodeDir
+    }));
 
-    // Generate API config content
-    if (flags.contracts) {
-      console.log("Processing api-config.json with contracts: " + flags.contracts);
-      await saveApiConfig(fabloRoot, flags.contracts, flags.channel, flags.chaincodeName);
-    }
-
-    // The REST API reads api-config.json to route to the started channels and chaincodes.
-    // Require and validate it before provisioning, so a missing or stale file fails fast
-    // instead of after the network has been brought up.
-    if (!flags.watch && !flags["no-rest-api"]) {
-      assertApiConfigMatchesNetwork(apiConfigPath, flags.channel ?? [], flags.chaincodeName ?? []);
-    }
+    // The API config, connection profiles, network scripts and chaincode .env files below are
+    // overwritten with this run's requested settings before Fablo attempts to reconfigure an
+    // existing generated network. Fablo's "up" command can still reject that reconfiguration (for
+    // example an incompatible existing crypto-config), leaving the existing network running under
+    // its old settings while these files already describe the rejected new ones. Back them up
+    // before the first write so any failure up to a successful "up" puts the previous files back.
+    // The Fablo configuration Fablo itself regenerates is intentionally not restored.
+    const backup = backupFiles(
+      networkUpBackupPaths(
+        fabloRoot,
+        apiConfigPath,
+        flags.envConfig ? singleArgs.map((a) => a.chaincodeDir) : []
+      )
+    );
 
     // Connection profiles and the watch child must see the same selected environment.
     const networkEnv = watchEnv(fabloRoot, flags.envConfig);
     const localhostName = localhostNameFrom(networkEnv);
     console.log("Network root directory:", fabloRoot);
 
-    copyNetworkScriptsTo(fabloRoot);
-
-    const singleArgs = reduce(flags).map((a) => ({
-      ...a,
-      chaincodeDir: a.chaincodeDir ?? defaultChaincodeDir
-    }));
-
     const fabloConfig = flags.watch ? "fablo-config-dev-mode.json" : "fablo-config-default.json";
 
     try {
+      // Generate API config content
+      if (flags.contracts) {
+        console.log("Processing api-config.json with contracts: " + flags.contracts);
+        await saveApiConfig(fabloRoot, flags.contracts, flags.channel, flags.chaincodeName);
+      }
+
+      // The REST API reads api-config.json to route to the started channels and chaincodes.
+      // Require and validate it before provisioning, so a missing or stale file fails fast
+      // instead of after the network has been brought up.
+      if (!flags.watch && !flags["no-rest-api"]) {
+        assertApiConfigMatchesNetwork(apiConfigPath, flags.channel ?? [], flags.chaincodeName ?? []);
+      }
+
+      copyNetworkScriptsTo(fabloRoot);
+
       await Fablo.directory(fabloRoot)
         .then(() => saveConnectionProfiles(fabloRoot, flags.watch, flags.channel ?? [], localhostName))
         .config(fabloConfig, (cfg) => updatedFabloConfig(cfg, fabloRoot, singleArgs))
@@ -163,7 +170,7 @@ export default class NetworkUp extends BaseCommand<typeof NetworkUp> {
         )
         .execute("up");
     } catch (error) {
-      restoreFiles(clientProfileBackup);
+      restoreFiles(backup);
       throw error;
     }
 
@@ -305,7 +312,7 @@ export function copyEnvFile(
 
   const envConfig = readFileSync(path.resolve(fabloRoot, "..", envConfigPath)).toString();
   chaincodeDirs.forEach((dir) => {
-    const chaincodeEnvPath = path.resolve("./", dir, ".env");
+    const chaincodeEnvPath = chaincodeEnvFilePath(dir);
     // Tighten an existing destination before writing so its secret contents are never
     // written under broader permissions the file may already carry. A newly created file
     // gets envFileMode straight from writeFileSync, so it only needs the mode option.
@@ -797,8 +804,43 @@ function reduce(args: any): SingleArg[] {
   }));
 }
 
+function chaincodeEnvFilePath(chaincodeDir: string): string {
+  return path.resolve("./", chaincodeDir, ".env");
+}
+
+function networkScriptsSourceDir(): string {
+  return path.resolve(require.resolve("."), "../../../network");
+}
+
+function filesUnder(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(entryPath) : [entryPath];
+  });
+}
+
+// Every file network-up overwrites before a successful Fablo "up": the API config, the client
+// connection profiles, the copied network scripts and the chaincode .env files.
+export function networkUpBackupPaths(
+  fabloRoot: string,
+  apiConfigPath: string,
+  envChaincodeDirs: string[],
+  scriptsSourceDir: string = networkScriptsSourceDir()
+): string[] {
+  const scriptTargets = filesUnder(scriptsSourceDir).map((source) =>
+    path.resolve(fabloRoot, path.relative(scriptsSourceDir, source))
+  );
+  return Array.from(
+    new Set([
+      ...clientProfilePaths(fabloRoot, apiConfigPath),
+      ...scriptTargets,
+      ...envChaincodeDirs.map(chaincodeEnvFilePath)
+    ])
+  );
+}
+
 function copyNetworkScriptsTo(targetPath: string): void {
-  const sourceScriptsDir = path.resolve(require.resolve("."), "../../../network");
+  const sourceScriptsDir = networkScriptsSourceDir();
   try {
     // Using Node.js fs instead of shell commands (safe from command injection)
     fs.mkdirSync(targetPath, { recursive: true });
