@@ -15,7 +15,7 @@
 import axios from "axios";
 
 import { axiosGetResponse, axiosPostResponse, consts, execSyncMock } from "../../__test__/data";
-import Register from "./index";
+import Register, { formatDeveloperPublicKeys } from "./index";
 
 jest.setTimeout(10000);
 
@@ -145,4 +145,25 @@ it("reports the operation ID when the registration request fails", async () => {
   } finally {
     axios.post = originalPost;
   }
+});
+
+describe("formatDeveloperPublicKeys", () => {
+  it("shows terminal control characters in a key file name as inert escapes", () => {
+    // Given
+    const info = [
+      {
+        fileName: "gc-dev-key\u001b[2K\r\u009b1A\u202egnp.pub",
+        address: "eth|0000000000000000000000000000000000000001",
+        publicKey: "04abcd"
+      }
+    ];
+
+    // When
+    const output = formatDeveloperPublicKeys(info);
+
+    // Then
+    expect(output).toEqual(
+      "    gc-dev-key\\u001b[2K\\u000d\\u009b1A\\u202egnp.pub: eth|0000000000000000000000000000000000000001\n      04abcd"
+    );
+  });
 });

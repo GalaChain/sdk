@@ -70,10 +70,7 @@ export default class Register extends BaseCommand<typeof Register> {
         throw new Error("No developer public keys found.");
       }
 
-      const developerPublicKeysList = developerPublicKeyInfo
-        .map(({ fileName, address, publicKey }) => `    ${fileName}: ${address}\n      ${publicKey}`)
-        .join("\n");
-      this.log(`  Developer public keys:\n${developerPublicKeysList}\n`);
+      this.log(`  Developer public keys:\n${formatDeveloperPublicKeys(developerPublicKeyInfo)}\n`);
 
       if (!flags["no-prompt"]) {
         const prompt = `Are you sure you want to register the chaincode on TNT? (y/n)`;
@@ -109,4 +106,34 @@ export default class Register extends BaseCommand<typeof Register> {
       this.error(`${error?.message ?? error}`);
     }
   }
+}
+
+// Characters a terminal may act on instead of printing: C0 and C1 controls (escape sequences,
+// carriage return, backspace) and the Unicode marks that reorder or hide text.
+function isTerminalActive(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x2028 && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2069) ||
+    code === 0xfeff
+  );
+}
+
+// Shows a file name as inert text, so a crafted name cannot rewrite or hide the key list shown
+// before the registration is confirmed.
+function inertText(text: string): string {
+  return Array.from(text, (ch) => {
+    const code = ch.charCodeAt(0);
+    return isTerminalActive(code) ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
+  }).join("");
+}
+
+export function formatDeveloperPublicKeys(
+  developerPublicKeyInfo: { fileName: string; address: string; publicKey: string }[]
+): string {
+  return developerPublicKeyInfo
+    .map(({ fileName, address, publicKey }) => `    ${inertText(fileName)}: ${address}\n      ${publicKey}`)
+    .join("\n");
 }
