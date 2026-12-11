@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash } from "crypto";
+
 import {
   ChainClient,
   ChainClientBuilder,
@@ -27,6 +29,7 @@ import {
   RestApiAdminCredentials,
   RestApiStatus,
   SetContractApiParams,
+  describeRestApiUrl,
   globalRestApiConfig,
   normalizeRestApiUrl,
   requireSecureRestApiUrl
@@ -37,18 +40,28 @@ import { RestApiConfig } from "./loadRestApiConfig";
 const REST_API_INIT_WAIT_MS = 10_000;
 
 export class RestApiClientBuilder extends ChainClientBuilder {
+  public readonly credentials: Readonly<RestApiAdminCredentials>;
+  public readonly restApiConfig: Readonly<RestApiConfig>;
+
+  // Computed once from frozen copies, so that later changes to the caller's credential or
+  // config objects cannot make discovery publish under a scope other than the one clients use.
+  private readonly scope: string;
+
   constructor(
     public readonly restApiUrl: string,
     public readonly orgMsp: string,
-    public readonly credentials: RestApiAdminCredentials,
-    public readonly restApiConfig: RestApiConfig
+    credentials: RestApiAdminCredentials,
+    restApiConfig: RestApiConfig
   ) {
     super();
     requireSecureRestApiUrl(restApiUrl);
+    this.credentials = Object.freeze({ ...credentials });
+    this.restApiConfig = deepFreeze(structuredClone(restApiConfig));
+    this.scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
   }
 
   private ensureInitializedRestApi(): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     const initialization = globalRestApiConfig.initialize(this.restApiUrl, scope, (signal) =>
       this.loadContractApis(signal)
     );
@@ -66,7 +79,7 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   private async publishBuilderApis(signal?: AbortSignal): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     await globalRestApiConfig.publishBuilderScopeApis(this.restApiUrl, scope, () =>
       this.getContractApisFromGCRestApi(signal)
     );
@@ -79,14 +92,14 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   public async refreshContractApis(): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     await globalRestApiConfig.refreshBuilderScopeApis(this.restApiUrl, scope, () =>
       this.getContractApisFromGCRestApi()
     );
   }
 
   public forContract(config: ContractConfig): ChainClient {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     return new AsyncProxyClient(
       this,
       () => this.ensureInitializedRestApi(),
@@ -166,19 +179,33 @@ class AsyncProxyClient extends ChainClient {
   }
 }
 
-function builderScopeKey(
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const nested of Object.values(value)) {
+      deepFreeze(nested);
+    }
+  }
+  return value;
+}
+
+export function builderScopeKey(
   apiUrl: string,
   orgMsp: string,
   credentials: RestApiAdminCredentials,
   restApiConfig: RestApiConfig
 ): string {
-  return JSON.stringify([
+  // The scope separates builders with different credentials, so it is derived from the admin
+  // key and secret. It is hashed so that the credentials never appear in a cache key, an
+  // error message or a log line that includes the scope.
+  const tuple = JSON.stringify([
     normalizeRestApiUrl(apiUrl),
     orgMsp,
     credentials.adminKey,
     credentials.adminSecret,
     restApiConfig
   ]);
+  return createHash("sha256").update(tuple).digest("hex");
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -272,7 +299,9 @@ function waitForInitialization(
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       globalRestApiConfig.abortInitialization(apiUrl, scope);
-      reject(new Error(`Failed to initialize Rest API at ${apiUrl} after 50 retries`));
+      reject(
+        new Error(`Rest API at ${describeRestApiUrl(apiUrl)} did not finish initializing within ${waitMs} ms`)
+      );
     }, waitMs);
 
     initialization.then(

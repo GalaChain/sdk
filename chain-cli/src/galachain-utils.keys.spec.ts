@@ -75,6 +75,20 @@ describe("saveApiConfig contract names", () => {
     expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
   });
 
+  it("rejects channel and contract names whose REST route the REST API would reject", async () => {
+    // Given
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+    // When & Then
+    await expect(
+      saveApiConfig(dir, ['[{"contractName":"Apple"}]'], ["orders.v2-channel"], ["basic"])
+    ).rejects.toThrow(/Channel "orders.v2-channel" gives the REST API route "orders.v2"/);
+    await expect(
+      saveApiConfig(dir, ['[{"contractName":"Apple.v2"}]'], ["product-channel"], ["basic"])
+    ).rejects.toThrow(/Contract "Apple.v2" gives the REST API route "Apple.v2"/);
+    expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
+  });
+
   it("removes -channel only when it is a suffix", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
 

@@ -37,13 +37,19 @@ import { catchAxiosError } from "./catchAxiosError";
 import { RestApiConfig } from "./loadRestApiConfig";
 import { awaitWithinDeadline, withRequestTimeout } from "./requestTimeout";
 
+interface OwnedContractApi {
+  contractPath: string;
+  api: ContractAPI;
+}
+
 async function getPath(
   restApiUrl: string,
   cfg: ContractConfig,
   method: string,
-  isWrite: boolean
+  isWrite: boolean,
+  ownedApi?: OwnedContractApi
 ): Promise<string> {
-  const { api, contractPath } = globalRestApiConfig.getContractApi(restApiUrl, cfg);
+  const { api, contractPath } = ownedApi ?? globalRestApiConfig.getContractApi(restApiUrl, cfg);
 
   const methodApi = api.methods.find((m) => m.methodName === method);
 
@@ -81,6 +87,7 @@ function unwrapFabloBody(data: unknown): Record<string, unknown> | undefined {
 export class FabloRestClient extends ChainClient {
   private readonly restApiUrl: Promise<string>;
   private readonly apiUrl: string;
+  private ownedContractApi?: Promise<OwnedContractApi>;
 
   constructor(
     builder: Promise<ChainClientBuilder>,
@@ -89,7 +96,8 @@ export class FabloRestClient extends ChainClient {
     private readonly credentials: RestApiAdminCredentials,
     private readonly token: Promise<string>,
     orgMsp: string,
-    userId = credentials.adminKey
+    userId = credentials.adminKey,
+    private readonly discoverContractApi?: (options?: ChainClientRequestOptions) => Promise<OwnedContractApi>
   ) {
     super(builder, userId, contractConfig, orgMsp);
     requireSecureRestApiUrl(restApiUrl);
@@ -148,7 +156,8 @@ export class FabloRestClient extends ChainClient {
     try {
       const restApiUrl = await awaitWithinDeadline(this.restApiUrl, config.signal);
       const token = await awaitWithinDeadline(this.token, config.signal);
-      const path = await getPath(restApiUrl, this.contractConfig, methodName, isWrite);
+      const ownedApi = await this.getOwnedContractApi(config.signal);
+      const path = await getPath(restApiUrl, this.contractConfig, methodName, isWrite, ownedApi);
       const headers = { Authorization: `Bearer ${token}` };
       response = await axios.post(path, payload, { ...config, headers }).catch((e) => catchAxiosError(e));
     } finally {
@@ -156,6 +165,24 @@ export class FabloRestClient extends ChainClient {
     }
 
     return GalaChainResponse.deserialize<T>(responseType, unwrapFabloBody(response?.data) ?? {});
+  }
+
+  // Metadata discovered for this client alone, when it was created by FabloRestClientBuilder.
+  // Concurrent calls share one discovery; a failed discovery is retried on the next call.
+  private async getOwnedContractApi(signal: AbortSignal): Promise<OwnedContractApi | undefined> {
+    if (this.discoverContractApi === undefined) {
+      return undefined;
+    }
+    if (this.ownedContractApi === undefined) {
+      const pending = this.discoverContractApi();
+      pending.catch(() => {
+        if (this.ownedContractApi === pending) {
+          this.ownedContractApi = undefined;
+        }
+      });
+      this.ownedContractApi = pending;
+    }
+    return await awaitWithinDeadline(this.ownedContractApi, signal);
   }
 
   public static async getContractApis(
@@ -201,5 +228,66 @@ export class FabloRestClient extends ChainClient {
     }
 
     return contractApis;
+  }
+}
+
+/**
+ * Creates clients for a Fablo REST endpoint. Each client waits for the bearer token, then
+ * discovers the metadata of its own contract before its first request, and keeps that metadata
+ * to itself instead of sharing it through the process-wide registry.
+ */
+export class FabloRestClientBuilder extends ChainClientBuilder {
+  public readonly credentials: Readonly<RestApiAdminCredentials>;
+
+  constructor(
+    public readonly restApiUrl: string,
+    public readonly orgMsp: string,
+    credentials: RestApiAdminCredentials,
+    private readonly token: Promise<string>
+  ) {
+    super();
+    requireSecureRestApiUrl(restApiUrl);
+    this.credentials = Object.freeze({ ...credentials });
+    void token.catch(() => undefined);
+  }
+
+  public forContract(config: ContractConfig): FabloRestClient {
+    const contract = Object.freeze({ ...config });
+    const discover = async (options?: ChainClientRequestOptions): Promise<OwnedContractApi> => {
+      const token = await this.token;
+      const restApiConfig = {
+        channels: [
+          {
+            channelName: contract.channel,
+            pathFragment: contract.channel,
+            contracts: [
+              {
+                chaincodeName: contract.chaincode,
+                contractName: contract.contract,
+                pathFragment: contract.contract
+              }
+            ]
+          }
+        ]
+      };
+      const [discovered] = await FabloRestClient.getContractApis(
+        token,
+        this.restApiUrl,
+        restApiConfig,
+        options
+      );
+      return { contractPath: discovered.contractPath, api: discovered.api };
+    };
+
+    return new FabloRestClient(
+      Promise.resolve(this),
+      this.restApiUrl,
+      contract,
+      this.credentials,
+      this.token,
+      this.orgMsp,
+      this.credentials.adminKey,
+      discover
+    );
   }
 }

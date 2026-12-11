@@ -445,6 +445,21 @@ describe("fetchWithTimeout", () => {
     }
   });
 
+  it("does not echo a rejected URL that carries credentials", async () => {
+    // Given
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    // When
+    const pending = fetchWithTimeout("https://user:url-secret@[bad-host/?token=query-secret", {
+      method: "POST"
+    });
+
+    // Then
+    await expect(pending).rejects.toThrow("Invalid request URL");
+    await expect(pending).rejects.not.toThrow(/url-secret|query-secret/);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("rejects a relative URL when no page origin is available", async () => {
     // Given
     const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -456,7 +471,7 @@ describe("fetchWithTimeout", () => {
       const pending = fetchWithTimeout("/v1/Submit", { method: "POST" });
 
       // Then
-      await expect(pending).rejects.toThrow("Invalid request URL: /v1/Submit");
+      await expect(pending).rejects.toThrow("Invalid request URL");
       expect(global.fetch).not.toHaveBeenCalled();
     } finally {
       if (originalLocation) {

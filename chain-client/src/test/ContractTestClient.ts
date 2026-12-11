@@ -12,7 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { jest } from "@jest/globals";
 import * as path from "path";
 
 import { ChainUserAPI, CommonContractAPI, buildChainUserAPI, commonContractAPI } from "../api";
@@ -50,8 +49,14 @@ export function setMockedChaincodeBuilder(factory: MockedBuilderFactory): void {
  * ```
  */
 
+// Present only inside the Jest runtime. The package root re-exports this module, so it must
+// load in plain Node too, where neither this global nor @jest/globals is available.
+declare const jest: { setTimeout(timeoutMs: number): unknown } | undefined;
+
 // use this timeout in each test that uses ContractTestClient
-jest.setTimeout(60 * 1000);
+if (typeof jest !== "undefined") {
+  jest.setTimeout(60 * 1000);
+}
 
 /**
  * Gets the network root path from environment variables.

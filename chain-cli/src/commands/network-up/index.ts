@@ -26,7 +26,7 @@ import BaseCommand from "../../base-command";
 import { getCPPs } from "../../connection-profile";
 import { defaultFabloRoot } from "../../consts";
 import { execSyncStdio } from "../../exec-sync";
-import { assertOperationNameParts, saveApiConfig } from "../../galachain-utils";
+import { SAFE_API_PATH_SEGMENT, assertOperationNameParts, saveApiConfig } from "../../galachain-utils";
 
 const defaultChaincodeDir = ".";
 
@@ -330,7 +330,6 @@ function apiConfigPairKey(channel: string, chaincodeName: string): string {
 // Collect the (channel, chaincode) pairs an api-config.json routes to, failing on a malformed file.
 // The same rules the REST API applies when it loads api-config.json, so a file it would reject
 // fails here, before the network is provisioned.
-const SAFE_API_PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 function apiConfigPairs(parsed: unknown, apiConfigPath: string): Set<string> {
   const invalid = (reason: string) =>

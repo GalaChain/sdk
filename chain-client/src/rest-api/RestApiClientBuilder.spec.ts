@@ -126,6 +126,27 @@ describe("chain REST client", () => {
     expect(globalRestApiConfig.getStatus(url)).toBe(RestApiStatus.INITIALIZED);
   });
 
+  it("keeps clients working when the caller changes its credential or config objects later", async () => {
+    // Given a client created from caller-owned credential and config objects
+    const url = "https://mutated-inputs.example";
+    jest.spyOn(axios, "post").mockResolvedValue({
+      data: { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } }
+    });
+    const ownCredentials = { ...credentials };
+    const ownConfig = structuredClone(restConfig);
+    const builder = new RestApiClientBuilder(url, "Org1", ownCredentials, ownConfig);
+    const client = builder.forContract(contract);
+
+    // When the caller changes those objects before readiness completes
+    ownCredentials.adminSecret = "rotated-secret";
+    ownConfig.channels = [];
+
+    // Then discovery publishes under the client's scope and the call succeeds
+    const result = await client.evaluateTransaction("Ping");
+    expect(GalaChainResponse.isSuccess(result)).toBe(true);
+    expect(builder.credentials.adminSecret).toBe(credentials.adminSecret);
+  });
+
   it("rediscovers contract metadata for a published scope after an explicit refresh", async () => {
     // Given a builder whose contract metadata has already been published
     const url = "https://refresh-scope.example";
@@ -271,7 +292,7 @@ describe("chain REST client", () => {
     const client = builder.forContract(contract);
     const pending = client.evaluateTransaction("Ping");
     const assertion = expect(pending).rejects.toThrow(
-      `Failed to initialize Rest API at ${url} after 50 retries`
+      `Rest API at ${url}/ did not finish initializing within 10000 ms`
     );
 
     await jest.advanceTimersByTimeAsync(10_000);

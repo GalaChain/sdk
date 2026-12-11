@@ -149,20 +149,15 @@ await client.disconnect();
 ### Fablo REST
 
 The standard REST builder (`gcclient.forApiConfig`) targets the GalaChain REST API only.
-To interact with a [Fablo REST](https://github.com/fablo-io/fablo-rest) endpoint, construct the
-exported `FabloRestClient` directly. It expects a bearer token obtained from the Fablo enrollment
-endpoint and the contract metadata for the target channel and chaincode, and it sends Fablo's
-authenticated `invoke`/`query` requests.
+To interact with a [Fablo REST](https://github.com/fablo-io/fablo-rest) endpoint, use the exported
+`FabloRestClientBuilder`. It takes a bearer token obtained from the Fablo enrollment endpoint.
+Each client it creates waits for the token, discovers the metadata of its own contract before
+the first request, and keeps that metadata to itself.
 
 ```typescript
-const client = new FabloRestClient(
-  Promise.resolve(builder),
-  apiUrl,
-  contract,
-  credentials,
-  Promise.resolve(token),
-  orgMsp
-);
+const builder = new FabloRestClientBuilder(apiUrl, orgMsp, credentials, tokenPromise);
+const client = builder.forContract({ channel, chaincode, contract });
+const response = await client.evaluateTransaction("GetContractAPI");
 ```
 
 ## Builder and actual client
