@@ -29,6 +29,11 @@ export declare const HFClient: typeof HFClientType;
 export declare const HFClientBuilder: typeof HFClientBuilderType;
 export declare const CAClient: typeof CAClientType;
 
+// Instance types under the same public names, so each name works as a type as well as a value.
+export type HFClient = HFClientType;
+export type HFClientBuilder = HFClientBuilderType;
+export type CAClient = CAClientType;
+
 declare const exports: Record<string, unknown>;
 
 const nodeRequire = createRequire(__filename);
