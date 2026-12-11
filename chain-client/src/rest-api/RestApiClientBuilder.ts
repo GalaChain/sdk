@@ -40,18 +40,28 @@ import { RestApiConfig } from "./loadRestApiConfig";
 const REST_API_INIT_WAIT_MS = 10_000;
 
 export class RestApiClientBuilder extends ChainClientBuilder {
+  public readonly credentials: Readonly<RestApiAdminCredentials>;
+  public readonly restApiConfig: Readonly<RestApiConfig>;
+
+  // Computed once from frozen copies, so that later changes to the caller's credential or
+  // config objects cannot make discovery publish under a scope other than the one clients use.
+  private readonly scope: string;
+
   constructor(
     public readonly restApiUrl: string,
     public readonly orgMsp: string,
-    public readonly credentials: RestApiAdminCredentials,
-    public readonly restApiConfig: RestApiConfig
+    credentials: RestApiAdminCredentials,
+    restApiConfig: RestApiConfig
   ) {
     super();
     requireSecureRestApiUrl(restApiUrl);
+    this.credentials = Object.freeze({ ...credentials });
+    this.restApiConfig = deepFreeze(structuredClone(restApiConfig));
+    this.scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
   }
 
   private ensureInitializedRestApi(): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     const initialization = globalRestApiConfig.initialize(this.restApiUrl, scope, (signal) =>
       this.loadContractApis(signal)
     );
@@ -69,7 +79,7 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   private async publishBuilderApis(signal?: AbortSignal): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     await globalRestApiConfig.publishBuilderScopeApis(this.restApiUrl, scope, () =>
       this.getContractApisFromGCRestApi(signal)
     );
@@ -82,14 +92,14 @@ export class RestApiClientBuilder extends ChainClientBuilder {
   }
 
   public async refreshContractApis(): Promise<void> {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     await globalRestApiConfig.refreshBuilderScopeApis(this.restApiUrl, scope, () =>
       this.getContractApisFromGCRestApi()
     );
   }
 
   public forContract(config: ContractConfig): ChainClient {
-    const scope = builderScopeKey(this.restApiUrl, this.orgMsp, this.credentials, this.restApiConfig);
+    const scope = this.scope;
     return new AsyncProxyClient(
       this,
       () => this.ensureInitializedRestApi(),
@@ -167,6 +177,16 @@ class AsyncProxyClient extends ChainClient {
     const { client, options: remaining } = await awaitClientWithDeadline(this.getClient(), options);
     return await client.submitTransaction(method, dtoOrResp, resp, remaining);
   }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const nested of Object.values(value)) {
+      deepFreeze(nested);
+    }
+  }
+  return value;
 }
 
 export function builderScopeKey(
