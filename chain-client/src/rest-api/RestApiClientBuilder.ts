@@ -12,6 +12,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash } from "crypto";
+
 import {
   ChainClient,
   ChainClientBuilder,
@@ -166,19 +168,23 @@ class AsyncProxyClient extends ChainClient {
   }
 }
 
-function builderScopeKey(
+export function builderScopeKey(
   apiUrl: string,
   orgMsp: string,
   credentials: RestApiAdminCredentials,
   restApiConfig: RestApiConfig
 ): string {
-  return JSON.stringify([
+  // The scope separates builders with different credentials, so it is derived from the admin
+  // key and secret. It is hashed so that the credentials never appear in a cache key, an
+  // error message or a log line that includes the scope.
+  const tuple = JSON.stringify([
     normalizeRestApiUrl(apiUrl),
     orgMsp,
     credentials.adminKey,
     credentials.adminSecret,
     restApiConfig
   ]);
+  return createHash("sha256").update(tuple).digest("hex");
 }
 
 function abortError(signal: AbortSignal): Error {

@@ -20,7 +20,7 @@ import {
   requireSecureRestApiUrl,
   validateContractApi
 } from "./GlobalRestApiConfig";
-import { RestApiClientBuilder } from "./RestApiClientBuilder";
+import { RestApiClientBuilder, builderScopeKey } from "./RestApiClientBuilder";
 
 const contract = { channel: "product", chaincode: "assets", contract: "GalaChainToken" };
 
@@ -183,8 +183,40 @@ describe("getContractApi", () => {
     const params = { channel: "missing", chaincode: "assets", contract: "Unknown" };
 
     expect(() => globalRestApiConfig.getContractApi("http://missing.example", params)).toThrow(
-      'Cannot find contract API for key ["http://missing.example","missing","assets","Unknown",""]'
+      "Cannot find contract API for channel missing, chaincode assets and contract Unknown at http://missing.example/"
     );
+  });
+
+  it("does not echo the builder scope or URL user info when metadata is missing", () => {
+    // Given
+    const params = { channel: "missing", chaincode: "assets", contract: "Unknown" };
+
+    // When
+    const lookup = () =>
+      globalRestApiConfig.getContractApi("https://user:url-secret@missing.example", params, "scope-secret");
+
+    // Then
+    expect(lookup).toThrow("at https://missing.example/");
+    expect(lookup).not.toThrow(/scope-secret|url-secret|user:/);
+  });
+});
+
+describe("builderScopeKey", () => {
+  it("separates builders by credentials without containing them", () => {
+    // Given
+    const config = { channels: [] };
+    const first = { adminKey: "admin-key-secret", adminSecret: "first-pass-secret" };
+    const second = { adminKey: "admin-key-secret", adminSecret: "second-pass-secret" };
+
+    // When
+    const firstScope = builderScopeKey("https://u:url-secret@host.example", "Org", first, config);
+    const sameScope = builderScopeKey("https://u:url-secret@host.example", "Org", { ...first }, config);
+    const secondScope = builderScopeKey("https://u:url-secret@host.example", "Org", second, config);
+
+    // Then
+    expect(sameScope).toBe(firstScope);
+    expect(secondScope).not.toBe(firstScope);
+    expect(firstScope).not.toMatch(/admin-key-secret|first-pass-secret|url-secret/);
   });
 });
 

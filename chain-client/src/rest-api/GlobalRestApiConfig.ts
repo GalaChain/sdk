@@ -202,7 +202,10 @@ export class GlobalRestApiConfig {
   public getContractApi(restApiUrl: string, params: ContractConfig, scope = "") {
     const key = contractApiKey(restApiUrl, params.channel, params.chaincode, params.contract, scope);
     if (!Object.prototype.hasOwnProperty.call(this.contractApis, key)) {
-      throw new Error(`Cannot find contract API for key ${key}`);
+      throw new Error(
+        `Cannot find contract API for channel ${params.channel}, chaincode ${params.chaincode} ` +
+          `and contract ${params.contract} at ${describeRestApiUrl(restApiUrl)}`
+      );
     }
 
     return this.contractApis[key];
@@ -327,6 +330,17 @@ const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 export function normalizeRestApiUrl(apiUrl: string): string {
   return apiUrl.replace(/\/+$/, "");
+}
+
+// Describes a REST API URL for error messages without user info, query or fragment, which may
+// carry credentials. Input that does not parse is never echoed.
+export function describeRestApiUrl(apiUrl: string): string {
+  try {
+    const url = new URL(apiUrl);
+    return `${url.protocol}//${url.host}${url.pathname}`;
+  } catch {
+    return "<invalid URL>";
+  }
 }
 
 export function requireSecureRestApiUrl(apiUrl: string): void {
