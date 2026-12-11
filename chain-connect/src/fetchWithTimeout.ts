@@ -25,6 +25,7 @@ const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
  * When allowInsecureHttp is set, remote http is accepted too, for internal networks
  * that terminate TLS elsewhere.
  */
+// The rejected input is never echoed: it may carry credentials in its user info or query.
 function requireSecureUrl(rawUrl: string, allowInsecureHttp = false): void {
   let url: URL;
   try {
@@ -35,12 +36,12 @@ function requireSecureUrl(rawUrl: string, allowInsecureHttp = false): void {
     // browser there is no base, so a relative URL stays rejected.
     const base = globalThis.location?.href;
     if (base === undefined) {
-      throw new Error(`Invalid request URL: ${rawUrl}`);
+      throw new Error("Invalid request URL");
     }
     try {
       url = new URL(rawUrl, base);
     } catch {
-      throw new Error(`Invalid request URL: ${rawUrl}`);
+      throw new Error("Invalid request URL");
     }
   }
 

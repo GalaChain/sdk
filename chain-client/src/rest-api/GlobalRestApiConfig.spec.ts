@@ -315,4 +315,18 @@ describe("requireSecureRestApiUrl", () => {
       /query string or fragment/
     );
   });
+
+  it("does not echo credentials from a rejected URL", () => {
+    // Given
+    const unparseable = "https://user:url-secret@[bad-host";
+    const withQuery = "https://user:url-secret@host.example/api?token=query-secret";
+
+    // When & Then
+    expect(() => requireSecureRestApiUrl(unparseable)).toThrow("Invalid REST API URL");
+    expect(() => requireSecureRestApiUrl(unparseable)).not.toThrow(/url-secret/);
+    expect(() => requireSecureRestApiUrl(withQuery)).toThrow(
+      "REST API URL must not include a query string or fragment: https://host.example/api"
+    );
+    expect(() => requireSecureRestApiUrl(withQuery)).not.toThrow(/url-secret|query-secret/);
+  });
 });

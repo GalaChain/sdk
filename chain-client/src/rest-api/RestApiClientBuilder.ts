@@ -29,6 +29,7 @@ import {
   RestApiAdminCredentials,
   RestApiStatus,
   SetContractApiParams,
+  describeRestApiUrl,
   globalRestApiConfig,
   normalizeRestApiUrl,
   requireSecureRestApiUrl
@@ -278,7 +279,7 @@ function waitForInitialization(
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       globalRestApiConfig.abortInitialization(apiUrl, scope);
-      reject(new Error(`Failed to initialize Rest API at ${apiUrl} after 50 retries`));
+      reject(new Error(`Failed to initialize Rest API at ${describeRestApiUrl(apiUrl)} after 50 retries`));
     }, waitMs);
 
     initialization.then(

@@ -348,11 +348,13 @@ export function requireSecureRestApiUrl(apiUrl: string): void {
   try {
     url = new URL(apiUrl);
   } catch {
-    throw new Error(`Invalid REST API URL: ${apiUrl}`);
+    throw new Error("Invalid REST API URL");
   }
 
   if (url.search !== "" || url.hash !== "") {
-    throw new Error(`REST API URL must not include a query string or fragment: ${apiUrl}`);
+    throw new Error(
+      `REST API URL must not include a query string or fragment: ${describeRestApiUrl(apiUrl)}`
+    );
   }
 
   if (url.protocol === "https:") {
