@@ -229,8 +229,15 @@ export class CAClient {
         // registration and trying to enroll an id the CA never registered. Keep it only when the
         // outcome is unknown (a timeout or a connection dropped after the request was sent),
         // where the id may already be registered with this secret.
-        if (!registrationOutcomeUnknown(error) && registrationSecrets.get(key) === userSecret) {
+        const outcomeUnknown = registrationOutcomeUnknown(error);
+        if (!outcomeUnknown && registrationSecrets.get(key) === userSecret) {
           registrationSecrets.delete(key);
+        }
+        // The local wallet and the retained secrets live only in this process, so after a restart
+        // or a retired wallet an id this client registered earlier is rejected as a duplicate.
+        // Recover such an id through the CA instead of failing on every attempt.
+        if (!outcomeUnknown && (await this.isExistingClientIdentity(wallet, userId))) {
+          return this.resetSecretAndEnroll(wallet, userId);
         }
         throw error;
       }
@@ -275,14 +282,41 @@ export class CAClient {
     }
   }
 
-  private async resetSecretAndEnroll(wallet: Wallet, userId: string): Promise<Identity> {
+  private async adminUserContext(wallet: Wallet) {
     const adminIdentity = await wallet.get(this.adminId);
     if (!adminIdentity) {
       throw new Error("An identity for the admin user does not exist in the wallet");
     }
 
     const provider = wallet.getProviderRegistry().getProvider(adminIdentity.type);
-    const adminUser = await provider.getUserContext(adminIdentity, this.adminId);
+    return provider.getUserContext(adminIdentity, this.adminId);
+  }
+
+  // True when the CA already has `userId` as a client identity in the admin's own affiliation,
+  // which is what this client's registration creates. Only such an id is recovered by a secret
+  // reset; any other existing identity, or a failed lookup, leaves the registration error as is.
+  private async isExistingClientIdentity(wallet: Wallet, userId: string): Promise<boolean> {
+    try {
+      const adminUser = await this.adminUserContext(wallet);
+      const identityService = this.caClient.newIdentityService();
+      const [user, admin] = await Promise.all([
+        identityService.getOne(userId, adminUser),
+        identityService.getOne(this.adminId, adminUser)
+      ]);
+      const userInfo = user?.success ? (user.result as { type?: unknown; affiliation?: unknown }) : undefined;
+      const adminInfo = admin?.success ? (admin.result as { affiliation?: unknown }) : undefined;
+      return (
+        userInfo?.type === "client" &&
+        typeof adminInfo?.affiliation === "string" &&
+        userInfo.affiliation === adminInfo.affiliation
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async resetSecretAndEnroll(wallet: Wallet, userId: string): Promise<Identity> {
+    const adminUser = await this.adminUserContext(wallet);
 
     // Reset the id's secret to a fresh random value through the CA identity service, then enroll
     // once with it. The secret is passed straight to enrollment and never retained.

@@ -270,6 +270,7 @@ describe("enrollment retry", () => {
   const enroll = jest.fn();
   const reenroll = jest.fn();
   const identityUpdate = jest.fn();
+  const identityGetOne = jest.fn();
 
   beforeEach(() => {
     register.mockClear();
@@ -277,11 +278,13 @@ describe("enrollment retry", () => {
     reenroll.mockReset();
     identityUpdate.mockReset();
     identityUpdate.mockResolvedValue({ success: true, result: {}, errors: [], messages: [] });
+    identityGetOne.mockReset();
+    identityGetOne.mockRejectedValue(new Error("Failed to get User"));
     (FabricCAServices as unknown as jest.Mock).mockImplementation(() => ({
       enroll,
       register,
       reenroll,
-      newIdentityService: () => ({ update: identityUpdate })
+      newIdentityService: () => ({ update: identityUpdate, getOne: identityGetOne })
     }));
     jest.spyOn(Wallets, "newInMemoryWallet").mockImplementation(async () => {
       const stored = new Map<string, unknown>();
@@ -412,6 +415,54 @@ describe("enrollment retry", () => {
     expect(secondSecret).not.toBe(firstSecret);
     expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "dave", enrollmentSecret: secondSecret });
     expect(certificateOf(identity)).toBe("dave-cert");
+  });
+
+  it("recovers an id the CA already has as a client after the local wallet was lost", async () => {
+    // Given a CA that already registered "erin" as a client in the admin's affiliation
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register.mockRejectedValueOnce(new Error("Identity 'erin' is already registered"));
+    identityGetOne.mockImplementation(async (id: string) => ({
+      success: true,
+      result: { id, type: "client", affiliation: "org1" }
+    }));
+    const client = new CAClient("OrgRecover", "admin", "pw", orgProfile("OrgRecover"));
+
+    // When a fresh process provisions the id
+    const identity = await client.getIdentityOrRegisterUser("erin");
+
+    // Then the admin resets its secret and enrolls once with it
+    const resetReq = identityUpdate.mock.calls[0][1] as { enrollmentSecret: string };
+    expect(identityUpdate.mock.calls[0][0]).toBe("erin");
+    expect(enroll).toHaveBeenLastCalledWith({
+      enrollmentID: "erin",
+      enrollmentSecret: resetReq.enrollmentSecret
+    });
+    expect(certificateOf(identity)).toBe("erin-cert");
+  });
+
+  it("does not take over an existing id that is not a client in the admin's affiliation", async () => {
+    // Given
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    register
+      .mockRejectedValueOnce(new Error("Identity 'peer0' is already registered"))
+      .mockRejectedValueOnce(new Error("Identity 'frank' is already registered"));
+    identityGetOne.mockImplementation(async (id: string) => ({
+      success: true,
+      result:
+        id === "admin"
+          ? { id, type: "admin", affiliation: "org1" }
+          : { id, type: "peer", affiliation: "org1" }
+    }));
+    const otherAffiliation = new CAClient("OrgForeign", "admin", "pw", orgProfile("OrgForeign"));
+
+    // When & Then
+    await expect(otherAffiliation.getIdentityOrRegisterUser("peer0")).rejects.toThrow("already registered");
+    identityGetOne.mockImplementation(async (id: string) => ({
+      success: true,
+      result: { id, type: "client", affiliation: id === "admin" ? "org1" : "org2" }
+    }));
+    await expect(otherAffiliation.getIdentityOrRegisterUser("frank")).rejects.toThrow("already registered");
+    expect(identityUpdate).not.toHaveBeenCalled();
   });
 
   it("retries administrator enrollment after a rejection", async () => {
