@@ -286,6 +286,69 @@ describe("network path checks", () => {
     fs.rmSync(project, { recursive: true, force: true });
   });
 
+  it.each([
+    ["repeated stars in one segment", "a".repeat(40), `!${"*a".repeat(20)}*Z`, false],
+    ["repeated ** segments", Array(20).fill("a").join("/"), `!${"**/".repeat(40)}Z`, true]
+  ])('checks a "!" rule with %s in bounded time', (_, relativeRoot, negation, reIncludes) => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), `${relativeRoot}\n${negation}\n`);
+    const check = () =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, relativeRoot)
+        })
+      );
+    const started = Date.now();
+
+    // When
+    let rejected = false;
+    try {
+      check();
+    } catch {
+      rejected = true;
+    }
+
+    // Then
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(rejected).toBe(reIncludes);
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["a star, a class and a single-character wildcard", "!t*-[m-o]e?work", true],
+    ["a negated class", "!t*-[^n]etwork", false],
+    ["a pattern longer than the root name", "!test-network?", false]
+  ])('matches a "!" glob with %s like Docker does', (_, negation, reIncludes) => {
+    // Given
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gala-project-"));
+    fs.writeFileSync(path.join(project, ".dockerignore"), `test-network\n${negation}\n`);
+
+    // When
+    const check = () =>
+      customValidation(
+        flags({
+          channel: ["product-channel"],
+          channelType: ["curator"],
+          chaincodeName: ["product"],
+          chaincodeDir: [project],
+          fabloRoot: path.join(project, "test-network")
+        })
+      );
+
+    // Then
+    if (reIncludes) {
+      expect(check).toThrow(/Add "test-network" to that file/);
+    } else {
+      expect(check).not.toThrow();
+    }
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
   it("checks the env file next to the network root", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gala-network-"));
     const network = path.join(root, "test-network");

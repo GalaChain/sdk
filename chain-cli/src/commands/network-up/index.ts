@@ -656,7 +656,7 @@ function negatedPatternMatchesInsideRoot(pattern: string, relativeRoot: string):
   const patternSegments = pattern.split("/");
   const rootSegments = relativeRoot.split("/");
 
-  const canMatchInside = (p: number, r: number): boolean => {
+  const canMatchInside = memoizeSegmentMatch((p, r, recurse) => {
     if (r === rootSegments.length) {
       return p < patternSegments.length; // whole root matched; a remaining segment reaches a descendant
     }
@@ -664,12 +664,31 @@ function negatedPatternMatchesInsideRoot(pattern: string, relativeRoot: string):
       return false; // pattern ran out before covering the whole root
     }
     if (patternSegments[p] === "**") {
-      return canMatchInside(p + 1, r) || canMatchInside(p, r + 1);
+      return recurse(p + 1, r) || recurse(p, r + 1);
     }
-    return matchesSegment(patternSegments[p], rootSegments[r]) && canMatchInside(p + 1, r + 1);
-  };
+    return matchesSegment(patternSegments[p], rootSegments[r]) && recurse(p + 1, r + 1);
+  });
 
   return canMatchInside(0, 0);
+}
+
+// Each (pattern segment, root segment) pair is evaluated at most once, so repeated "**" segments
+// cost at most patternSegments × rootSegments steps instead of growing exponentially.
+function memoizeSegmentMatch(
+  step: (p: number, r: number, recurse: (p: number, r: number) => boolean) => boolean
+): (p: number, r: number) => boolean {
+  const results = new Map<string, boolean>();
+  const recurse = (p: number, r: number): boolean => {
+    const key = `${p}/${r}`;
+    const known = results.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const result = step(p, r, recurse);
+    results.set(key, result);
+    return result;
+  };
+  return recurse;
 }
 
 // A "!" rule can also re-include the whole root subtree by matching the root directory itself or an
@@ -680,7 +699,7 @@ function patternMatchesRootOrAbove(pattern: string, relativeRoot: string): boole
   const patternSegments = pattern.split("/");
   const rootSegments = relativeRoot.split("/");
 
-  const matches = (p: number, r: number): boolean => {
+  const matches = memoizeSegmentMatch((p, r, recurse) => {
     if (p === patternSegments.length) {
       return r > 0; // consumed a non-empty prefix of the root: the root itself or an ancestor of it
     }
@@ -688,36 +707,99 @@ function patternMatchesRootOrAbove(pattern: string, relativeRoot: string): boole
       return false; // whole root consumed but pattern continues, so it reaches a descendant instead
     }
     if (patternSegments[p] === "**") {
-      return matches(p + 1, r) || matches(p, r + 1);
+      return recurse(p + 1, r) || recurse(p, r + 1);
     }
-    return matchesSegment(patternSegments[p], rootSegments[r]) && matches(p + 1, r + 1);
-  };
+    return matchesSegment(patternSegments[p], rootSegments[r]) && recurse(p + 1, r + 1);
+  });
 
   return matches(0, 0);
 }
 
-// Matches a single path segment against one .dockerignore glob segment ("*", "?" and "[...]").
-function matchesSegment(patternSegment: string, value: string): boolean {
-  let regex = "^";
+type SegmentToken =
+  | { kind: "star" }
+  | { kind: "any" }
+  | { kind: "literal"; char: string }
+  | { kind: "class"; negated: boolean; ranges: [string, string][] };
+
+// Splits one .dockerignore glob segment into tokens. Adjacent "*" collapse into one, since they
+// match the same strings.
+function tokenizeSegment(patternSegment: string): SegmentToken[] {
+  const tokens: SegmentToken[] = [];
   for (let i = 0; i < patternSegment.length; i++) {
     const ch = patternSegment[i];
     if (ch === "*") {
-      regex += "[^/]*";
+      if (tokens[tokens.length - 1]?.kind !== "star") {
+        tokens.push({ kind: "star" });
+      }
     } else if (ch === "?") {
-      regex += "[^/]";
+      tokens.push({ kind: "any" });
     } else if (ch === "[") {
-      let charClass = "[";
       i += 1;
-      while (i < patternSegment.length && patternSegment[i] !== "]") {
-        charClass += patternSegment[i];
+      const negated = patternSegment[i] === "^";
+      if (negated) {
         i += 1;
       }
-      regex += `${charClass}]`;
+      const ranges: [string, string][] = [];
+      while (i < patternSegment.length && patternSegment[i] !== "]") {
+        const low = patternSegment[i];
+        if (patternSegment[i + 1] === "-" && i + 2 < patternSegment.length && patternSegment[i + 2] !== "]") {
+          ranges.push([low, patternSegment[i + 2]]);
+          i += 3;
+        } else {
+          ranges.push([low, low]);
+          i += 1;
+        }
+      }
+      tokens.push({ kind: "class", negated, ranges });
     } else {
-      regex += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      tokens.push({ kind: "literal", char: ch });
     }
   }
-  return new RegExp(`${regex}$`).test(value);
+  return tokens;
+}
+
+function tokenMatches(token: SegmentToken, char: string): boolean {
+  switch (token.kind) {
+    case "any":
+      return true;
+    case "literal":
+      return token.char === char;
+    case "class":
+      return token.ranges.some(([low, high]) => low <= char && char <= high) !== token.negated;
+    default:
+      return false;
+  }
+}
+
+// Matches a single path segment against one .dockerignore glob segment ("*", "?" and "[...]").
+// Uses the standard wildcard walk that only returns to the most recent "*", so the work is at most
+// pattern length × value length, whatever the number or placement of the stars.
+function matchesSegment(patternSegment: string, value: string): boolean {
+  const tokens = tokenizeSegment(patternSegment);
+  let t = 0;
+  let v = 0;
+  let starToken = -1;
+  let starValue = 0;
+  while (v < value.length) {
+    if (t < tokens.length && tokens[t].kind === "star") {
+      starToken = t;
+      starValue = v;
+      t += 1;
+    } else if (t < tokens.length && tokenMatches(tokens[t], value[v])) {
+      t += 1;
+      v += 1;
+    } else if (starToken >= 0) {
+      t = starToken + 1;
+      starValue += 1;
+      v = starValue;
+    } else {
+      return false;
+    }
+  }
+  while (t < tokens.length && tokens[t].kind === "star") {
+    t += 1;
+  }
+  return t === tokens.length;
 }
 
 function isEqualOrInside(directory: string, candidate: string): boolean {
