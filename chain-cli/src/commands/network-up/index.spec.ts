@@ -287,6 +287,22 @@ describe("network path checks", () => {
   });
 
   it.each([
+    ["channel", { channel: ["product_channel"] }],
+    ["chaincode", { chaincodeName: ["asset_cc"] }]
+  ])("rejects a %s name with an underscore, which signed operation names cannot contain", (_, override) => {
+    // Given
+    const networkFlags = flags({
+      channel: ["product-channel"],
+      channelType: ["curator"],
+      chaincodeName: ["product"],
+      ...override
+    });
+
+    // When & Then
+    expect(() => customValidation(networkFlags)).toThrow(/contains invalid characters/);
+  });
+
+  it.each([
     ["repeated stars in one segment", "a".repeat(40), `!${"*a".repeat(20)}*Z`, false],
     ["repeated ** segments", Array(20).fill("a").join("/"), `!${"**/".repeat(40)}Z`, true]
   ])('checks a "!" rule with %s in bounded time', (_, relativeRoot, negation, reIncludes) => {
@@ -524,6 +540,20 @@ describe("assertApiConfigMatchesNetwork", () => {
         ).not.toThrow();
       }
     );
+  });
+
+  it("rejects a config naming a contract with an operation name separator", () => {
+    // Given
+    const config = apiConfig([{ channel: "product-channel", chaincode: "product" }]) as {
+      channels: { contracts: { contractName: string }[] }[];
+    };
+    config.channels[0].contracts[0].contractName = "Product_V2";
+    withConfigFile(JSON.stringify(config), (apiConfigPath) => {
+      // When & Then
+      expect(() => assertApiConfigMatchesNetwork(apiConfigPath, ["product-channel"], ["product"])).toThrow(
+        /contract name "Product_V2" must not contain "_"/
+      );
+    });
   });
 
   it("rejects a missing config before provisioning", () => {

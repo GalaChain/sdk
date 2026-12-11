@@ -26,7 +26,7 @@ import BaseCommand from "../../base-command";
 import { getCPPs } from "../../connection-profile";
 import { defaultFabloRoot } from "../../consts";
 import { execSyncStdio } from "../../exec-sync";
-import { saveApiConfig } from "../../galachain-utils";
+import { assertOperationNameParts, saveApiConfig } from "../../galachain-utils";
 
 const defaultChaincodeDir = ".";
 
@@ -395,6 +395,11 @@ function apiConfigPairs(parsed: unknown, apiConfigPath: string): Set<string> {
       const { chaincodeName, contractName, pathFragment: contractPath } = contract;
       if (!isName(chaincodeName) || !isName(contractName)) {
         throw invalid(`${contractWhere} needs a chaincode name and a contract name`);
+      }
+      try {
+        assertOperationNameParts({ channel: channelName, chaincode: chaincodeName, contract: contractName });
+      } catch (e) {
+        throw invalid(`${contractWhere}: ${(e as Error).message}`);
       }
       if (!isPathFragment(contractPath)) {
         throw invalid(`${contractWhere} has an invalid path fragment`);
@@ -820,8 +825,10 @@ export function customValidation(flags: any): void {
     because blocklists are prone to bypass via overlooked dangerous characters.
   */
 
-  // Allowlist for names: alphanumeric, hyphen, underscore, dot only
-  const allowedNameChars = /^[a-zA-Z0-9._-]+$/;
+  // Allowlist for names: alphanumeric, hyphen, dot only. Underscore is excluded because channel and
+  // chaincode names are joined with "_" in signed operation names, and the chain rejects a name
+  // that contains it.
+  const allowedNameChars = /^[a-zA-Z0-9.-]+$/;
   // Allowlist for paths: alphanumeric, hyphen, underscore, dot, forward slash only
   const allowedPathChars = /^[a-zA-Z0-9._/-]+$/;
 
@@ -842,7 +849,7 @@ export function customValidation(flags: any): void {
       }
       if (!allowedNameChars.test(flag)) {
         throw new Error(
-          `Error: Flag "${flag}" contains invalid characters. Only alphanumeric characters, hyphens (-), underscores (_), and dots (.) are allowed.`
+          `Error: Flag "${flag}" contains invalid characters. Only alphanumeric characters, hyphens (-), and dots (.) are allowed.`
         );
       }
     });

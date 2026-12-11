@@ -807,6 +807,21 @@ function mergeChannelContracts(target: ApiChannelConfig, source: ApiChannelConfi
   }
 }
 
+// Kept consistent with @gala-chain/api's assertSeparatorFreeOperationParts: signed operation names
+// join channel, chaincode and contract with "_" and the method with ":", so the chain rejects any of
+// these names that contains either character. Rejecting them here stops a network whose calls
+// would all fail from being configured.
+export function assertOperationNameParts(parts: { channel: string; chaincode: string; contract: string }) {
+  for (const [label, part] of Object.entries(parts)) {
+    if (part.includes("_") || part.includes(":")) {
+      throw new Error(
+        `The ${label} name "${part}" must not contain "_" or ":". ` +
+          "These characters separate the parts of a signed operation name."
+      );
+    }
+  }
+}
+
 function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string): ApiChannelConfig {
   const contractNamesArr = JSON.parse(contracts) as { contractName?: unknown }[];
 
@@ -827,6 +842,7 @@ function getApiConfigForChannel(channel: string, chaincodeName: string, contract
     if (seenNames.has(contractName)) {
       throw new Error(`Duplicate contract name "${contractName}".`);
     }
+    assertOperationNameParts({ channel, chaincode: chaincodeName, contract: contractName });
     seenNames.add(contractName);
     return {
       contractName,

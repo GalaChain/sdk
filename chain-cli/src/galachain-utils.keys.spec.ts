@@ -46,6 +46,24 @@ describe("saveApiConfig contract names", () => {
     ).rejects.toThrow(/Duplicate contract name "Apple"/);
   });
 
+  it.each([
+    ["contract", ['[{"contractName":"Apple_V2"}]'], ["product-channel"], ["basic"]],
+    ["chaincode", ['[{"contractName":"Apple"}]'], ["product-channel"], ["asset_cc"]],
+    ["channel", ['[{"contractName":"Apple"}]'], ["product_channel"], ["basic"]]
+  ])(
+    "rejects a %s name that signed operation names cannot contain",
+    async (label, contracts, channel, chaincode) => {
+      // Given
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
+
+      // When & Then
+      await expect(saveApiConfig(dir, contracts, channel, chaincode)).rejects.toThrow(
+        new RegExp(`${label} name "[^"]+" must not contain "_"`)
+      );
+      expect(fs.existsSync(path.join(dir, "api-config.json"))).toBe(false);
+    }
+  );
+
   it("rejects an empty contracts list instead of writing a channel the loader would reject", async () => {
     // Given
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "api-config-"));
