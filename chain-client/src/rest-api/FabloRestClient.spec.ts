@@ -18,7 +18,7 @@ import { AddressInfo } from "net";
 
 import { ChainClientBuilder } from "../generic";
 import { GalaChainResponse } from "../wire";
-import { FabloRestClient } from "./FabloRestClient";
+import { FabloRestClient, FabloRestClientBuilder } from "./FabloRestClient";
 import { globalRestApiConfig } from "./GlobalRestApiConfig";
 
 const url = "https://fablo.example";
@@ -241,5 +241,87 @@ describe("Fablo REST client", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+});
+
+describe("Fablo REST client builder", () => {
+  const builderUrl = "https://fablo-builder.example";
+  const metadata = { Status: 1, Data: { methods: [{ methodName: "Ping", isWrite: false }] } };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("discovers the contract's metadata before the first request in a fresh process", async () => {
+    // Given no metadata registered for the endpoint
+    const post = jest
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { response: metadata } })
+      .mockResolvedValue({ data: { response: { Status: 1, Data: "pong" } } });
+    const builder = new FabloRestClientBuilder(builderUrl, "Org1", credentials, Promise.resolve("token-b"));
+    const client = builder.forContract(contract);
+
+    // When
+    const result = await client.evaluateTransaction("Ping");
+
+    // Then metadata is fetched with the token, then the method is queried
+    expect(GalaChainResponse.isSuccess(result)).toBe(true);
+    const [discoveryPath, discoveryPayload, discoveryConfig] = post.mock.calls[0];
+    expect(discoveryPath).toBe(`${builderUrl}/query/${contract.channel}/${contract.chaincode}`);
+    expect(discoveryPayload).toEqual({ method: `${contract.contract}:GetContractAPI`, args: [] });
+    expect(discoveryConfig?.headers).toMatchObject({ Authorization: "Bearer token-b" });
+    expect(post.mock.calls[1][0]).toBe(`${builderUrl}/query/${contract.channel}/${contract.chaincode}`);
+    expect(post.mock.calls[1][1]).toEqual({ method: `${contract.contract}:Ping`, args: [] });
+  });
+
+  it("keeps discovered metadata to the client instead of the shared registry", async () => {
+    // Given
+    jest
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { response: metadata } })
+      .mockResolvedValue({ data: { response: { Status: 1, Data: "pong" } } });
+    const builder = new FabloRestClientBuilder(builderUrl, "Org1", credentials, Promise.resolve("token-b"));
+
+    // When
+    await builder.forContract(contract).evaluateTransaction("Ping");
+
+    // Then
+    expect(() => globalRestApiConfig.getContractApi(builderUrl, contract)).toThrow(
+      /Cannot find contract API/
+    );
+  });
+
+  it("discovers once for concurrent calls and retries after a failed discovery", async () => {
+    // Given the first discovery fails and later ones succeed
+    const post = jest.spyOn(axios, "post").mockImplementation(async (_path, payload) => {
+      const method = (payload as { method: string }).method;
+      if (method.endsWith(":GetContractAPI")) {
+        if (post.mock.calls.length === 1) {
+          throw new Error("gateway down");
+        }
+        return { data: { response: metadata } };
+      }
+      return { data: { response: { Status: 1, Data: "pong" } } };
+    });
+    const client = new FabloRestClientBuilder(
+      builderUrl,
+      "Org1",
+      credentials,
+      Promise.resolve("token-b")
+    ).forContract(contract);
+    await expect(client.evaluateTransaction("Ping")).rejects.toThrow("gateway down");
+
+    // When two calls run concurrently after the failure
+    const results = await Promise.all([
+      client.evaluateTransaction("Ping"),
+      client.evaluateTransaction("Ping")
+    ]);
+
+    // Then both succeed after a single new discovery
+    expect(results.every((r) => GalaChainResponse.isSuccess(r))).toBe(true);
+    const discoveries = post.mock.calls.filter(([, p]) =>
+      (p as { method: string }).method.endsWith(":GetContractAPI")
+    );
+    expect(discoveries).toHaveLength(2);
   });
 });
