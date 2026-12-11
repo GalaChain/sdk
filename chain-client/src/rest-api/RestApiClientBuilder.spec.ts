@@ -271,7 +271,7 @@ describe("chain REST client", () => {
     const client = builder.forContract(contract);
     const pending = client.evaluateTransaction("Ping");
     const assertion = expect(pending).rejects.toThrow(
-      `Failed to initialize Rest API at ${url}/ after 50 retries`
+      `Rest API at ${url}/ did not finish initializing within 10000 ms`
     );
 
     await jest.advanceTimersByTimeAsync(10_000);

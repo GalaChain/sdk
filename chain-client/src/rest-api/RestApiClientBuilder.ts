@@ -279,7 +279,9 @@ function waitForInitialization(
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       globalRestApiConfig.abortInitialization(apiUrl, scope);
-      reject(new Error(`Failed to initialize Rest API at ${describeRestApiUrl(apiUrl)} after 50 retries`));
+      reject(
+        new Error(`Rest API at ${describeRestApiUrl(apiUrl)} did not finish initializing within ${waitMs} ms`)
+      );
     }, waitMs);
 
     initialization.then(
