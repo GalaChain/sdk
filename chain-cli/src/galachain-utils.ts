@@ -807,6 +807,19 @@ function mergeChannelContracts(target: ApiChannelConfig, source: ApiChannelConfi
   }
 }
 
+// The route segment rule the REST API applies when it loads api-config.json. Channel and contract
+// path fragments that break it would be written here and then rejected by the REST API.
+export const SAFE_API_PATH_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+function assertSafeApiPathSegment(kind: string, name: string, pathFragment: string): void {
+  if (!SAFE_API_PATH_SEGMENT.test(pathFragment)) {
+    throw new Error(
+      `${kind} "${name}" gives the REST API route "${pathFragment}", which may contain only ` +
+        "letters, digits, '_' and '-'."
+    );
+  }
+}
+
 function getApiConfigForChannel(channel: string, chaincodeName: string, contracts: string): ApiChannelConfig {
   const contractNamesArr = JSON.parse(contracts) as { contractName?: unknown }[];
 
@@ -828,6 +841,7 @@ function getApiConfigForChannel(channel: string, chaincodeName: string, contract
       throw new Error(`Duplicate contract name "${contractName}".`);
     }
     seenNames.add(contractName);
+    assertSafeApiPathSegment("Contract", contractName, contractName);
     return {
       contractName,
       chaincodeName,
@@ -835,8 +849,11 @@ function getApiConfigForChannel(channel: string, chaincodeName: string, contract
     };
   });
 
+  const pathFragment = channelPathFragment(channel);
+  assertSafeApiPathSegment("Channel", channel, pathFragment);
+
   return {
-    pathFragment: channelPathFragment(channel),
+    pathFragment,
     channelName: channel,
     asLocalHost: true,
     contracts: contractsArr
