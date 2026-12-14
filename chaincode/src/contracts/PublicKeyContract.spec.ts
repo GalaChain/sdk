@@ -591,6 +591,61 @@ describe("RegisterUser with state held under the eth address", () => {
     );
   });
 
+  it("should reject registration when an empty balance of the eth address has restricted destinations", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const balance = emptyBalanceFor(ethAlias);
+    balance.restrictTargets([asValidUserAlias("client|admin")], 0);
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+  });
+
+  it("should reject registration when an empty balance of the eth address is frozen", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const balance = emptyBalanceFor(ethAlias);
+    balance.freezeTargets();
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("ORPHANED_STATE"));
+  });
+
+  it("should allow registration when the destination restriction of an empty balance has been lifted", async () => {
+    // Given
+    const keyPair = signatures.genKeyPair();
+    const ethAlias = ethAliasOf(keyPair);
+    const balance = emptyBalanceFor(ethAlias);
+    balance.freezeTargets();
+    balance.allowAllTargets(0); // due long before the registration time
+    const chaincode = new TestChaincode([PublicKeyContract], {
+      [balance.getCompositeKey()]: balance.serialize()
+    });
+    const signedDto = await registerDto("client|user1" as UserAlias, keyPair);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", signedDto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
   it("should reject registration when an allowance is granted to the eth address", async () => {
     // Given
     const keyPair = signatures.genKeyPair();

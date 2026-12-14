@@ -339,7 +339,9 @@ export class PublicKeyService {
    * eth| alias still holds state that would be left behind.
    *
    * Only token balances and allowances are checked, on purpose: these are the
-   * references that would make assets unreachable under the new alias. Other
+   * references that would make assets unreachable under the new alias. An
+   * empty balance counts when it carries destination restrictions, so a new
+   * alias cannot be used to receive tokens free of them. Other
    * references (token class authorities, multisig rosters, and similar) are out
    * of scope here and will be handled if they turn out to matter.
    *
@@ -372,8 +374,22 @@ export class PublicKeyService {
       if (balance.getAllowanceCheckInstanceIds().length > 0) {
         return true;
       }
+      // An empty balance still carries curator-set destination restrictions. Under a new alias the
+      // owner would receive into a fresh, unrestricted balance, so keep the restriction in force.
+      if (PublicKeyService.hasDestinationRestriction(ctx, balance)) {
+        return true;
+      }
     }
     return false;
+  }
+
+  private static hasDestinationRestriction(ctx: GalaChainContext, balance: TokenBalance): boolean {
+    const targets = balance.targets;
+    if (targets === undefined) {
+      return false;
+    }
+    targets.promoteDue(ctx.txUnixTime);
+    return targets.allowed !== undefined || targets.pendingAllowed !== undefined;
   }
 
   private static async holdsAnyAllowance(ctx: GalaChainContext, alias: UserAlias): Promise<boolean> {
