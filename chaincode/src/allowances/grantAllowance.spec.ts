@@ -1148,6 +1148,50 @@ describe("GrantAllowance", () => {
         ])
       );
     });
+
+    it("admits a grant on a class minted before grant records only up to the mintable remainder", async () => {
+      // Given
+      // A legacy class: 973 minted without grant records, 27 granted on record, cap 1000.
+      const legacyClass = currency.tokenClass((t) => ({
+        ...t,
+        maxSupply: new BigNumber("1000"),
+        maxCapacity: new BigNumber("Infinity"),
+        totalSupply: new BigNumber("973")
+      }));
+      const { ctx: seedCtx } = fixture(GalaChainTokenContract);
+      const priorGrant = await createValidRangedChainObject(TokenMintAllowanceRequest, {
+        id: "-",
+        collection: legacyClass.collection,
+        category: legacyClass.category,
+        type: legacyClass.type,
+        additionalKey: legacyClass.additionalKey,
+        timeKey: inverseTime(seedCtx, 60_000),
+        totalKnownMintAllowancesCount: new BigNumber("0"),
+        grantedBy: users.admin.identityKey,
+        grantedTo: users.testUser1.identityKey,
+        created: seedCtx.txUnixTime - 60_000,
+        quantity: new BigNumber("27"),
+        state: TokenMintStatus.Unknown,
+        epoch: inverseEpoch(seedCtx, 60_000),
+        expires: 0,
+        uses: new BigNumber("1")
+      });
+      priorGrant.id = priorGrant.requestId();
+      const setup = () =>
+        fixture(GalaChainTokenContract)
+          .registeredUsers(users.admin, users.testUser2)
+          .callingUser(users.admin)
+          .savedState(legacyClass, currency.tokenInstance())
+          .savedRangeState([priorGrant]);
+
+      // When
+      const overRemainder = grantAllowance(setup().ctx, await mintGrant(users.testUser2.identityKey, "28"));
+      const atRemainder = grantAllowance(setup().ctx, await mintGrant(users.testUser2.identityKey, "27"));
+
+      // Then
+      await expect(overRemainder).rejects.toThrow(TotalSupplyExceededError);
+      await expect(atRemainder).resolves.toHaveLength(1);
+    });
   });
 
   it("grants a finite-quantity mint allowance with unlimited uses", async () => {
