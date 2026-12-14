@@ -14,6 +14,7 @@
  */
 import {
   AllowanceType,
+  BatchDto,
   ChainObject,
   GalaChainResponse,
   GrantAllowanceDto,
@@ -38,7 +39,7 @@ import BigNumber from "bignumber.js";
 import { instanceToInstance, instanceToPlain, plainToInstance } from "class-transformer";
 
 import GalaChainTokenContract from "../__test__/GalaChainTokenContract";
-import { fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import { fetchMintAllowanceSupply, fetchMintAllowanceSupplyAtTxTime } from "../mint/fetchMintAllowanceSupply";
 import { currency, nft } from "../testdata/index";
 import {
   InvalidDecimalError,
@@ -1020,6 +1021,133 @@ describe("GrantAllowance", () => {
       )
     );
     expect(getWrites()).toEqual({});
+  });
+
+  describe("grants admitted at the same time", () => {
+    const cappedClass = () =>
+      currency.tokenClass((t) => ({
+        ...t,
+        maxSupply: new BigNumber("100"),
+        maxCapacity: new BigNumber("1000")
+      }));
+
+    const mintGrant = async (user: string, quantity: string) => {
+      const tokenInstance = await createValidDTO(TokenInstanceQueryKey, currency.tokenInstanceKeyPlain());
+      return {
+        tokenInstance,
+        allowanceType: AllowanceType.Mint,
+        quantities: [{ user: asValidUserAlias(user), quantity: new BigNumber(quantity) }],
+        uses: new BigNumber("1"),
+        expires: 0
+      };
+    };
+
+    it("counts a grant written earlier in the same transaction against maxSupply", async () => {
+      // Given
+      const currencyClass = cappedClass();
+      const { ctx } = fixture(GalaChainTokenContract)
+        .registeredUsers(users.admin, users.testUser1, users.testUser2)
+        .callingUser(users.admin)
+        .savedState(currencyClass, currency.tokenInstance());
+      await grantAllowance(ctx, await mintGrant(users.testUser1.identityKey, "60"));
+
+      // When
+      const second = grantAllowance(ctx, await mintGrant(users.testUser2.identityKey, "60"));
+
+      // Then
+      await expect(second).rejects.toThrow(TotalSupplyExceededError);
+    });
+
+    it("still admits same-transaction grants that fit maxSupply together", async () => {
+      // Given
+      const currencyClass = cappedClass();
+      const { ctx } = fixture(GalaChainTokenContract)
+        .registeredUsers(users.admin, users.testUser1, users.testUser2)
+        .callingUser(users.admin)
+        .savedState(currencyClass, currency.tokenInstance());
+      await grantAllowance(ctx, await mintGrant(users.testUser1.identityKey, "60"));
+
+      // When
+      const second = await grantAllowance(ctx, await mintGrant(users.testUser2.identityKey, "40"));
+
+      // Then
+      expect(second).toHaveLength(1);
+      expect(await fetchMintAllowanceSupplyAtTxTime(ctx, currencyClass)).toEqual(new BigNumber("100"));
+    });
+
+    it("counts a grant committed by another transaction with the same timestamp", async () => {
+      // Given
+      const currencyClass = cappedClass();
+      const testFixture = fixture(GalaChainTokenContract)
+        .registeredUsers(users.admin, users.testUser1, users.testUser2)
+        .callingUser(users.admin)
+        .savedState(currencyClass, currency.tokenInstance());
+      const { ctx } = testFixture;
+      const committed = await createValidRangedChainObject(TokenMintAllowanceRequest, {
+        id: "-",
+        collection: currencyClass.collection,
+        category: currencyClass.category,
+        type: currencyClass.type,
+        additionalKey: currencyClass.additionalKey,
+        timeKey: inverseTime(ctx, 0),
+        totalKnownMintAllowancesCount: new BigNumber("0"),
+        grantedBy: users.admin.identityKey,
+        grantedTo: users.testUser1.identityKey,
+        created: ctx.txUnixTime,
+        quantity: new BigNumber("60"),
+        state: TokenMintStatus.Unknown,
+        epoch: inverseEpoch(ctx, 0),
+        expires: 0,
+        uses: new BigNumber("1")
+      });
+      committed.id = committed.requestId();
+      testFixture.savedRangeState([committed]);
+
+      // When
+      const grant = grantAllowance(ctx, await mintGrant(users.testUser2.identityKey, "60"));
+
+      // Then
+      await expect(grant).rejects.toThrow(TotalSupplyExceededError);
+    });
+
+    it("rejects a batch whose mint grants together exceed maxSupply", async () => {
+      // Given
+      const currencyClass = cappedClass();
+      const { ctx, contract } = fixture(GalaChainTokenContract)
+        .caClientIdentity("curator", "CuratorOrg")
+        .registeredUsers(users.admin, users.testUser1, users.testUser2)
+        .savedState(currencyClass, currency.tokenInstance());
+      const signedGrant = async (user: string, quantity: string, uniqueKey: string) =>
+        (
+          await createValidSubmitDTO(GrantAllowanceDto, {
+            tokenInstance: await createValidDTO(TokenInstanceQueryKey, currency.tokenInstanceKeyPlain()),
+            quantities: [{ user: asValidUserAlias(user), quantity: new BigNumber(quantity) }],
+            allowanceType: AllowanceType.Mint,
+            uses: new BigNumber("1"),
+            uniqueKey
+          })
+        )
+          .withOperation("asset-channel_basic-asset_GalaChainToken:GrantAllowance")
+          .signed(users.admin.privateKey);
+      const batch = plainToInstance(BatchDto, {
+        uniqueKey: "batch-two-grants",
+        operations: [
+          { method: "GrantAllowance", dto: await signedGrant(users.testUser1.identityKey, "60", "grant-1") },
+          { method: "GrantAllowance", dto: await signedGrant(users.testUser2.identityKey, "60", "grant-2") }
+        ]
+      });
+
+      // When
+      const response = await contract.BatchSubmit(ctx, batch);
+
+      // Then
+      expect(response).toEqual(
+        GalaChainResponse.Success([
+          expect.objectContaining({ Status: 1 }),
+          expect.objectContaining({ Status: 0, ErrorKey: "TOTAL_SUPPLY_EXCEEDED" })
+        ])
+      );
+    });
   });
 
   it("grants a finite-quantity mint allowance with unlimited uses", async () => {

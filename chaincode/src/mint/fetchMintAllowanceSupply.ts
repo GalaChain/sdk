@@ -164,6 +164,70 @@ export async function fetchMintAllowanceSupply(
 }
 
 /**
+ * Sums the mint allowance grants for one token class created at this transaction's time.
+ *
+ * fetchMintAllowanceSupply reads committed grants created before this transaction's time, so it
+ * misses two kinds of grants that also share this time: grants committed by another transaction
+ * with the same timestamp, and grants written earlier in this transaction, for example by a
+ * previous operation of the same batch. A range read only returns committed state, so this reads
+ * the committed rows for the current time and overlays this transaction's staged writes, which
+ * replace a committed row under the same key.
+ */
+export async function fetchMintAllowanceSupplyAtTxTime(
+  ctx: GalaChainContext,
+  tokenClass: TokenClass
+): Promise<BigNumber> {
+  const prefix =
+    ChainObject.joinKeyParts([
+      TokenMintAllowanceRequest.INDEX_KEY,
+      tokenClass.collection,
+      tokenClass.category,
+      tokenClass.type,
+      tokenClass.additionalKey,
+      inverseTime(ctx, 0)
+    ]) + ChainObject.MIN_UNICODE_RUNE_VALUE;
+
+  const quantities = new Map<string, BigNumber>();
+
+  for await (const kv of ctx.stub.getStateByRange(prefix, prefix + ChainObject.MAX_UNICODE_RUNE_VALUE)) {
+    if (kv.value && kv.value.length > 0) {
+      const entry = RangedChainObject.deserialize(
+        TokenMintAllowanceRequest,
+        Buffer.from(kv.value).toString("utf8")
+      );
+      quantities.set(kv.key, entry.quantity);
+    }
+  }
+
+  for (const key of Object.keys(ctx.stub.getDeletes())) {
+    if (key.startsWith(prefix)) {
+      quantities.delete(key);
+    }
+  }
+
+  for (const [key, value] of Object.entries(ctx.stub.getWrites())) {
+    if (!key.startsWith(prefix)) {
+      continue;
+    }
+    if (value.length === 0) {
+      quantities.delete(key);
+      continue;
+    }
+    const entry = RangedChainObject.deserialize(
+      TokenMintAllowanceRequest,
+      Buffer.from(value).toString("utf8")
+    );
+    quantities.set(key, entry.quantity);
+  }
+
+  let total = new BigNumber(0);
+  for (const quantity of quantities.values()) {
+    total = total.plus(quantity);
+  }
+  return total;
+}
+
+/**
  * Keeps mint allowance grants for one token class in the order of their created times. A grant
  * reads the newest grant of its class across the whole key range, including times after its own,
  * and is refused when that grant is newer. Fabric checks the range again at commit, so a grant

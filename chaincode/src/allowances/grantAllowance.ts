@@ -37,7 +37,11 @@ import { BigNumber } from "bignumber.js";
 import { instanceToPlain } from "class-transformer";
 
 import { fetchBalances } from "../balances";
-import { ensureLatestMintAllowanceGrant, fetchMintAllowanceSupply } from "../mint/fetchMintAllowanceSupply";
+import {
+  ensureLatestMintAllowanceGrant,
+  fetchMintAllowanceSupply,
+  fetchMintAllowanceSupplyAtTxTime
+} from "../mint/fetchMintAllowanceSupply";
 import { readMintSupply } from "../mint/fetchMintSupply";
 import { resolveUserAlias } from "../services";
 import { fetchTokenInstance } from "../token";
@@ -619,10 +623,20 @@ export async function grantAllowance(
     await ensureLatestMintAllowanceGrant(ctx, tokenClass);
     const knownMintAllowanceSupply = await fetchMintAllowanceSupply(ctx, tokenClass, 1);
 
+    // The read above stops before this transaction's time, so it misses grants created at the same
+    // time: ones committed by another transaction with the same timestamp, and ones written earlier
+    // in this transaction (for example by a previous operation of a batch). Count those for the
+    // capacity check, so several grants admitted together cannot promise more than the cap.
+    // The baseline stored on the new grant rows stays knownMintAllowanceSupply, which every grant
+    // written for this class in this transaction shares.
+    const grantedAtTxTime = await fetchMintAllowanceSupplyAtTxTime(ctx, tokenClass);
+
     // The reconstruction only counts grants recorded since the first request row, so add the
     // historical baseline seeded on the class at creation before checking cumulative capacity,
     // otherwise a positive seeded total is ignored and later grants can exceed it.
-    const totalKnownMintAllowanceSupply = tokenClass.totalMintAllowance.plus(knownMintAllowanceSupply);
+    const totalKnownMintAllowanceSupply = tokenClass.totalMintAllowance
+      .plus(knownMintAllowanceSupply)
+      .plus(grantedAtTxTime);
 
     // The minted-supply check below reads tokenClass.totalSupply directly. Reconcile it with the
     // mint-request history first, using the same baseline redemption uses, so a grant is not
