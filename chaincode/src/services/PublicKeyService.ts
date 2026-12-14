@@ -36,8 +36,10 @@ import { Context } from "fabric-contract-api";
 import { isAllowanceExpired, isAllowanceSpent } from "../allowances";
 import { assertNewKeyProofSigningDomainName } from "../contracts/signingDomainName";
 import { GalaChainContext } from "../types";
+import { TOTAL_RESULTS_LIMIT } from "../utils/state";
 import {
   OrphanedStateError,
+  OrphanedStateScanIncompleteError,
   PkExistsError,
   PkInvalidSignatureError,
   PkMissingError,
@@ -346,7 +348,9 @@ export class PublicKeyService {
    * of scope here and will be handled if they turn out to matter.
    *
    * The checks are bounded: the balance query and the allowance query both use
-   * the alias as the leading chain key and stop at the first match. Only
+   * the alias as the leading chain key and stop at the first match. A query
+   * that reaches the peer's row limit without a match fails rather than
+   * passing, because the rows it did not read could hold state. Only
    * allowances granted to the alias are checked; allowances granted by the
    * alias are not indexed by grantor and are left out of this check.
    */
@@ -364,21 +368,52 @@ export class PublicKeyService {
   }
 
   private static async holdsNonEmptyBalance(ctx: GalaChainContext, owner: UserAlias): Promise<boolean> {
-    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenBalance.INDEX_KEY, [owner]);
-    for await (const res of iterator) {
-      const balance = ChainObject.deserialize<TokenBalance>(
-        TokenBalance,
-        Buffer.from(res.value).toString("utf8")
-      );
+    return PublicKeyService.anyRowUnderAlias(ctx, TokenBalance.INDEX_KEY, owner, (value) => {
+      const balance = ChainObject.deserialize<TokenBalance>(TokenBalance, value);
       // Non-zero fungible quantity or any held NFT instance ids.
       if (balance.getAllowanceCheckInstanceIds().length > 0) {
         return true;
       }
       // An empty balance still carries curator-set destination restrictions. Under a new alias the
       // owner would receive into a fresh, unrestricted balance, so keep the restriction in force.
-      if (PublicKeyService.hasDestinationRestriction(ctx, balance)) {
+      return PublicKeyService.hasDestinationRestriction(ctx, balance);
+    });
+  }
+
+  /**
+   * Returns true at the first row stored under the alias that `matches` accepts.
+   *
+   * The peer stops a range query at TOTAL_RESULTS_LIMIT rows, so running out of rows at that count
+   * does not show that the alias holds nothing further on. A scan that reaches the limit without a
+   * match fails instead of being treated as complete.
+   */
+  private static async anyRowUnderAlias(
+    ctx: GalaChainContext,
+    indexKey: string,
+    alias: UserAlias,
+    matches: (value: string) => boolean
+  ): Promise<boolean> {
+    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(indexKey, [alias]);
+
+    // Rows hidden by deletes staged in this transaction are dropped by the cached iterator, but
+    // the peer still read them, so count them too.
+    const ledgerRowsBefore = ctx.stub.getReadRowCount();
+    let scanned = 0;
+    const reachedLimit = () =>
+      Math.max(scanned, ctx.stub.getReadRowCount() - ledgerRowsBefore) >= TOTAL_RESULTS_LIMIT;
+
+    for await (const res of iterator) {
+      scanned++;
+      if (matches(Buffer.from(res.value).toString("utf8"))) {
         return true;
       }
+      if (reachedLimit()) {
+        throw new OrphanedStateScanIncompleteError(alias, TOTAL_RESULTS_LIMIT);
+      }
+    }
+
+    if (reachedLimit()) {
+      throw new OrphanedStateScanIncompleteError(alias, TOTAL_RESULTS_LIMIT);
     }
     return false;
   }
@@ -401,18 +436,12 @@ export class PublicKeyService {
     // keyed by grantedTo, not by grantor, so there is no bounded query for
     // them. Walking the whole allowance table on every registration is not
     // acceptable, so grants made by the address are left out of this check.
-    const iterator = ctx.stub.getCachedStateByPartialCompositeKey(TokenAllowance.INDEX_KEY, [alias]);
-    for await (const res of iterator) {
-      const allowance = ChainObject.deserialize<TokenAllowance>(
-        TokenAllowance,
-        Buffer.from(res.value).toString("utf8")
+    return PublicKeyService.anyRowUnderAlias(ctx, TokenAllowance.INDEX_KEY, alias, (value) => {
+      const allowance = ChainObject.deserialize<TokenAllowance>(TokenAllowance, value);
+      return (
+        !isAllowanceExpired(ctx, allowance) && !isAllowanceSpent(allowance) && !allowance.quantity.isZero()
       );
-      if (isAllowanceExpired(ctx, allowance)) continue;
-      if (isAllowanceSpent(allowance)) continue;
-      if (allowance.quantity.isZero()) continue;
-      return true;
-    }
-    return false;
+    });
   }
 
   public static async registerUser(

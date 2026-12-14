@@ -12,7 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { ConflictError, NotFoundError, UnauthorizedError, isValidUserAlias } from "@gala-chain/api";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  isValidUserAlias
+} from "@gala-chain/api";
 
 export class PkExistsError extends ConflictError {
   constructor(user: string) {
@@ -41,6 +47,17 @@ export class OrphanedStateError extends ConflictError {
       `Address already holds assets or allowances under ${ethAlias}. ` +
         `They must be moved or used before registering the address under a new alias.`,
       { ethAlias }
+    );
+  }
+}
+
+export class OrphanedStateScanIncompleteError extends ForbiddenError {
+  constructor(ethAlias: string, limit: number) {
+    super(
+      `Could not confirm that ${ethAlias} holds no assets or allowances: ` +
+        `the check reached the limit of ${limit} rows. ` +
+        `Move or use the state held under ${ethAlias} before registering the address under a new alias.`,
+      { ethAlias, limit }
     );
   }
 }
