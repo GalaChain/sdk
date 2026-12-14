@@ -25,6 +25,7 @@ import {
   UpdateQuorumDto,
   UpdateSignersDto,
   UpdateUserRolesDto,
+  UserAlias,
   UserProfile,
   ValidationFailedError
 } from "@gala-chain/api";
@@ -43,6 +44,29 @@ import { getVersion } from "../utils/version";
 import { GalaContract } from "./GalaContract";
 import { EVALUATE, Evaluate, GalaTransaction, Submit } from "./GalaTransaction";
 import { requireRegistrarAuth } from "./authorize";
+
+async function callingUserRoster(ctx: GalaChainContext): Promise<UserAlias[]> {
+  const profile = await PublicKeyService.getUserProfile(ctx, ctx.callingUser);
+  return profile?.signers ?? [];
+}
+
+/**
+ * A roster entry stored as an eth| reference is matched as stored, before the reference is
+ * resolved. Its address may since have been registered under another alias or belong to a retired
+ * key, and resolving it would then retarget or reject it, leaving the entry impossible to remove.
+ * Membership and quorum are still checked when the signer is removed.
+ */
+async function resolveSignerToRemove(
+  ctx: GalaChainContext,
+  signerRef: string,
+  roster: UserAlias[]
+): Promise<UserAlias> {
+  const storedReference = ethAliasFromUserRef(signerRef);
+  if (storedReference !== undefined && roster.includes(storedReference)) {
+    return storedReference;
+  }
+  return resolveUserAlias(ctx, signerRef);
+}
 
 @Info({
   title: "PublicKeyContract",
@@ -143,8 +167,9 @@ export class PublicKeyContract extends GalaContract {
     description: "Removes a signer from the calling user's multisig setup."
   })
   public async RemoveSigner(ctx: GalaChainContext, dto: RemoveSignerDto): Promise<void> {
-    const signer = await resolveUserAlias(ctx, dto.signer);
-    await PublicKeyService.removeSigner(ctx, signer, ethAliasFromUserRef(dto.signer));
+    const roster = await callingUserRoster(ctx);
+    const signer = await resolveSignerToRemove(ctx, dto.signer, roster);
+    await PublicKeyService.removeSigner(ctx, signer);
   }
 
   @Submit({
@@ -153,7 +178,11 @@ export class PublicKeyContract extends GalaContract {
   })
   public async UpdateSigners(ctx: GalaChainContext, dto: UpdateSignersDto): Promise<void> {
     const toRemove = dto.toRemove ?? [];
-    const signersToRemove = await resolveUserAliases(ctx, toRemove);
+    const roster = await callingUserRoster(ctx);
+    const signersToRemove: UserAlias[] = [];
+    for (const ref of toRemove) {
+      signersToRemove.push(await resolveSignerToRemove(ctx, ref, roster));
+    }
     const signersToAdd = await resolveUserAliases(ctx, dto.toAdd);
 
     // Check for conflicts: same signer in both toAdd and toRemove
@@ -164,8 +193,8 @@ export class PublicKeyContract extends GalaContract {
       }
     }
 
-    for (let i = 0; i < signersToRemove.length; i++) {
-      await PublicKeyService.removeSigner(ctx, signersToRemove[i], ethAliasFromUserRef(toRemove[i]));
+    for (const signer of signersToRemove) {
+      await PublicKeyService.removeSigner(ctx, signer);
     }
 
     for (const signer of signersToAdd) {

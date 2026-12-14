@@ -46,6 +46,31 @@ import {
   getUserProfile
 } from "./authenticate.testutils.spec";
 
+// Registers the signer's address under its own alias, then rotates that account to a new key,
+// so the address becomes a retired key that no longer resolves to an active user.
+async function registerAndRotateAway(
+  chaincode: TestChaincode,
+  key: { privateKey: string; publicKey: string }
+): Promise<void> {
+  const user = asValidUserAlias("client|registered-signer");
+  const registerDto = (await createValidSubmitDTO(RegisterUserDto, { user, publicKey: key.publicKey }))
+    .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+    .withPublicKeySignedBy(key.privateKey)
+    .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+  expect(await chaincode.invoke("PublicKeyContract:RegisterUser", registerDto)).toEqual(transactionSuccess());
+
+  const newKey = signatures.genKeyPair();
+  const rotateDto = (
+    await createValidSubmitDTO(UpdatePublicKeyDto, { publicKey: newKey.publicKey, userAlias: user })
+  )
+    .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdatePublicKey")
+    .withPublicKeySignedBy(newKey.privateKey)
+    .signed(key.privateKey);
+  expect(await chaincode.invoke("PublicKeyContract:UpdatePublicKey", rotateDto)).toEqual(
+    transactionSuccess()
+  );
+}
+
 describe("PublicKeyContract Multisignature", () => {
   describe("RegisterUser", () => {
     it("should register user with 3 signers", async () => {
@@ -877,6 +902,42 @@ describe("PublicKeyContract Multisignature", () => {
       );
     });
 
+    it("removes a stored signer whose address now belongs to a retired key", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2, key3] = keys;
+      const staleSigner = `eth|${signatures.getEthAddress(key1.publicKey)}`;
+      await registerAndRotateAway(chaincode, key1);
+
+      const removeDto = (
+        await createValidSubmitDTO(RemoveSignerDto, {
+          signer: asValidUserRef(staleSigner),
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:RemoveSigner",
+          signerAddress: alias
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key2.privateKey)
+        .signed(key3.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:RemoveSigner", removeDto);
+
+      // Then
+      expect(response).toEqual(transactionSuccess());
+      expect(await getUserProfile(chaincode, alias)).toEqual(
+        transactionSuccess(
+          expect.objectContaining({
+            signers: [
+              `eth|${signatures.getEthAddress(key2.publicKey)}`,
+              `eth|${signatures.getEthAddress(key3.publicKey)}`
+            ].sort()
+          })
+        )
+      );
+    });
+
     it("rejects removing a signer that is not in the roster", async () => {
       // Given
       const chaincode = new TestChaincode([PublicKeyContract]);
@@ -942,6 +1003,43 @@ describe("PublicKeyContract Multisignature", () => {
           signatureQuorum: 1,
           signers: [user1.alias, user3.alias, user4.alias].sort()
         })
+      );
+    });
+
+    it("should remove a stored signer whose address now belongs to a retired key", async () => {
+      // Given
+      const chaincode = new TestChaincode([PublicKeyContract]);
+      const { keys, alias } = await createRegisteredMultiSigUser(chaincode, { keys: 3, quorum: 2 });
+      const [key1, key2, key3] = keys;
+      const staleSigner = `eth|${signatures.getEthAddress(key1.publicKey)}`;
+      await registerAndRotateAway(chaincode, key1);
+
+      const dto = (
+        await createValidSubmitDTO(UpdateSignersDto, {
+          dtoOperation: "asset-channel_basic-asset_PublicKeyContract:UpdateSigners",
+          signerAddress: alias,
+          toAdd: [],
+          toRemove: [asValidUserRef(staleSigner)]
+        })
+      )
+        .expiresInMs(60_000)
+        .signed(key2.privateKey)
+        .signed(key3.privateKey);
+
+      // When
+      const response = await chaincode.invoke("PublicKeyContract:UpdateSigners", dto);
+
+      // Then
+      expect(response).toEqual(transactionSuccess());
+      expect(await getUserProfile(chaincode, alias)).toEqual(
+        transactionSuccess(
+          expect.objectContaining({
+            signers: [
+              `eth|${signatures.getEthAddress(key2.publicKey)}`,
+              `eth|${signatures.getEthAddress(key3.publicKey)}`
+            ].sort()
+          })
+        )
       );
     });
 
