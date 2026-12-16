@@ -24,6 +24,11 @@ export interface HFClientConfig {
   userId?: string;
   userSecret?: string;
   connectionProfilePath: string;
+  /**
+   * Whether cached identities are shared across admin credentials for the same connection profile
+   * (`"reuse"`, the default) or scoped by those credentials (`"fresh"`). See `CredentialCheck`.
+   */
+  credentialCheck?: "reuse" | "fresh";
 }
 
 function forConnectionProfile(hf: HFClientConfig): ChainClientBuilder {
@@ -52,7 +57,9 @@ function forConnectionProfile(hf: HFClientConfig): ChainClientBuilder {
   }
 
   const { HFClientBuilder } = nodeRequire("./hf") as typeof import("./hf");
-  return new HFClientBuilder(hf.orgMsp, userId, adminPass, connectionProfile);
+  return new HFClientBuilder(hf.orgMsp, userId, adminPass, connectionProfile, {
+    credentialCheck: hf.credentialCheck
+  });
 }
 
 export interface RestApiClientConfig {

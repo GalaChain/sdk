@@ -764,6 +764,85 @@ describe("enrollment retry", () => {
     expect(certificateOf((await (await client.wallet).get("admin")) as never)).toBe("admin-cert");
   });
 
+  it("shares cached identities across admin secrets by default", async () => {
+    // Given a ready client for a profile
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgReuseDefault");
+    const first = new CAClient("OrgReuseDefault", "admin", "pw", profile);
+    await first.isReady();
+
+    // When a client with a different admin secret is built for the same profile
+    const second = new CAClient("OrgReuseDefault", "admin", "wrong", profile);
+    await second.isReady();
+
+    // Then it reuses the scope and never presents its secret to the CA
+    expect(second.credentialCheck).toBe("reuse");
+    expect(second.wallet).toBe(first.wallet);
+    expect(enroll).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a different admin secret against the CA in fresh mode", async () => {
+    // Given a ready client for a profile, and a CA that accepts only the right admin secret
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (enrollmentID === "admin" && enrollmentSecret !== "pw") {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    const profile = orgProfile("OrgFresh");
+    const first = new CAClient("OrgFresh", "admin", "pw", profile, { credentialCheck: "fresh" });
+    await first.getIdentityOrRegisterUser("alice");
+
+    // When clients with a wrong secret and with the same secret are built for the same profile
+    const wrong = new CAClient("OrgFresh", "admin", "wrong", profile, { credentialCheck: "fresh" });
+    const same = new CAClient("OrgFresh", "admin", "pw", profile, { credentialCheck: "fresh" });
+
+    // Then the wrong secret gets its own wallet and fails at the CA, and the same secret shares the scope
+    expect(wrong.wallet).not.toBe(first.wallet);
+    await expect(wrong.isReady()).rejects.toThrow("Authentication failure");
+    await expect(wrong.getIdentityOrRegisterUser("alice")).rejects.toThrow("Authentication failure");
+    expect(same.wallet).toBe(first.wallet);
+    expect(certificateOf(await same.getIdentityOrRegisterUser("alice"))).toBe("alice-cert");
+    expect(register).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a fresh mode scope separate from the default scope", async () => {
+    // Given
+    const profile = orgProfile("OrgFreshVsReuse");
+
+    // When
+    const reuse = new CAClient("OrgFreshVsReuse", "admin", "pw", profile);
+    const fresh = new CAClient("OrgFreshVsReuse", "admin", "pw", profile, { credentialCheck: "fresh" });
+
+    // Then
+    expect(fresh.wallet).not.toBe(reuse.wallet);
+  });
+
+  it("does not put the admin secret in the fresh mode scope", () => {
+    // Given
+    const secret = "a-very-distinctive-admin-secret";
+
+    // When
+    const client = new CAClient("OrgFreshScope", "admin", secret, orgProfile("OrgFreshScope"), {
+      credentialCheck: "fresh"
+    });
+
+    // Then
+    const scope = (client as unknown as { provisioningScope: string }).provisioningScope;
+    expect(scope).not.toContain(secret);
+    expect(scope).not.toContain(Buffer.from(secret).toString("base64"));
+  });
+
+  it("rejects an unknown credential check mode", () => {
+    // When & Then
+    expect(
+      () =>
+        new CAClient("OrgBadMode", "admin", "pw", orgProfile("OrgBadMode"), {
+          credentialCheck: "sometimes" as never
+        })
+    ).toThrow('Unsupported credentialCheck "sometimes"');
+  });
+
   it("does not let a stale refresh write over a newer invalidation", async () => {
     // Given a provisioned user whose refresh is still running
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));

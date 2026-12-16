@@ -16,3 +16,4 @@
 export { HFClientBuilder } from "./HFClientBuilder";
 export { HFClient } from "./HFClient";
 export { CAClient } from "./CAClient";
+export type { CAClientOptions, CredentialCheck } from "./CAClient";

@@ -12,20 +12,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { X509Certificate, createHash, randomBytes } from "crypto";
+import { X509Certificate, createHash, createHmac, randomBytes } from "crypto";
 import FabricCAServices from "fabric-ca-client";
 import { Wallet, Wallets } from "fabric-network";
 import { Identity } from "fabric-network/lib/impl/wallet/identity";
 import fs from "fs";
 
 /**
+ * How a CA client treats the admin credentials it is given when identities are already cached.
+ *
+ * - `"reuse"` (the default): the CA/wallet scope is the connection profile alone. A client built
+ *   with a different admin secret for the same profile shares the wallet and its cached
+ *   identities, so constructing it does not check that secret against the CA.
+ * - `"fresh"`: the scope also covers the admin credentials. A client with a different admin id or
+ *   secret gets its own wallet and must enroll the admin against the CA before it is ready, so a
+ *   wrong secret fails instead of reusing identities provisioned with another one. Clients built
+ *   with the same credentials still share their scope.
+ */
+export type CredentialCheck = "reuse" | "fresh";
+
+export interface CAClientOptions {
+  credentialCheck?: CredentialCheck;
+}
+
+/**
  * Enrolls and registers Fabric identities against a CA, caching the results in a wallet
  * keyed by CA/wallet scope and user id. Within that scope, identities are reused by user id:
  * once an identity for a user id exists in the wallet, later calls return it as-is and do not
  * contact the CA, so any enrollment secret passed afterward for that same user id is not
- * checked. Callers that need separate credential contexts for the same user id must use a
- * separate connection profile (a different CA/wallet scope) rather than relying on this
- * client to isolate them. A wallet is retained in that process-global cache for the life of
+ * checked. By default the scope is the connection profile alone, so clients built with different
+ * admin credentials for the same profile share it; pass `credentialCheck: "fresh"` to make the
+ * admin credentials part of the scope (see `CredentialCheck`). A wallet is retained in that process-global cache for the life of
  * the process unless a caller explicitly removes an identity with `invalidateIdentity` (to
  * force a refresh of one user) or the whole scope with `retireWallet` (once a connection
  * profile is no longer in use).
@@ -36,6 +53,7 @@ export class CAClient {
   public readonly asLocalhost: boolean;
   public readonly wallet: Promise<Wallet>;
   public readonly adminId: string;
+  public readonly credentialCheck: CredentialCheck;
   private readonly adminSecret: string;
   private readonly caClient: FabricCAServices;
   private readonly provisioningScope: string;
@@ -44,13 +62,23 @@ export class CAClient {
     orgMsp: string,
     adminId: string,
     adminSecret: string,
-    connectionProfile: Record<string, unknown>
+    connectionProfile: Record<string, unknown>,
+    options: CAClientOptions = {}
   ) {
+    const credentialCheck = options.credentialCheck ?? "reuse";
+    if (credentialCheck !== "reuse" && credentialCheck !== "fresh") {
+      throw new Error(`Unsupported credentialCheck "${String(credentialCheck)}"; use "reuse" or "fresh"`);
+    }
     this.orgMsp = orgMsp;
+    this.credentialCheck = credentialCheck;
     this.caHostName = getCAHostName(connectionProfile, orgMsp);
-    this.provisioningScope = walletCacheKey(orgMsp, connectionProfile);
+    const profileScope = walletCacheKey(orgMsp, connectionProfile);
+    this.provisioningScope =
+      credentialCheck === "fresh"
+        ? JSON.stringify([profileScope, credentialDigest(adminId, adminSecret)])
+        : profileScope;
     this.caClient = buildCAClient(connectionProfile, this.caHostName);
-    this.wallet = getGlobalWallet(this.orgMsp, connectionProfile);
+    this.wallet = getGlobalWallet(this.provisioningScope);
     this.adminId = adminId;
     this.adminSecret = adminSecret;
   }
@@ -721,8 +749,17 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-function getGlobalWallet(orgMsp: string, connectionProfile: Record<string, unknown>): Promise<Wallet> {
-  const key = walletCacheKey(orgMsp, connectionProfile);
+// A per-process key, so the scope of a "fresh" client identifies its credentials without carrying
+// them in a form that can be reversed or compared across processes.
+const credentialDigestKey = randomBytes(32);
+
+function credentialDigest(adminId: string, adminSecret: string): string {
+  return createHmac("sha256", credentialDigestKey)
+    .update(JSON.stringify([adminId, adminSecret]))
+    .digest("hex");
+}
+
+function getGlobalWallet(key: string): Promise<Wallet> {
   const existing = globalWallets.get(key);
   if (existing) {
     return existing;

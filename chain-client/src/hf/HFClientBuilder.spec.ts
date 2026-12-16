@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { CAClient } from "./CAClient";
 import { HFClientBuilder } from "./HFClientBuilder";
 
 const connect = jest.fn().mockResolvedValue(undefined);
@@ -62,6 +63,20 @@ describe("Fabric gateway connection options", () => {
 
     // Then
     expect(builder.asLocalhost).toBe(true);
+  });
+
+  it("passes the credential check option to its CA client", () => {
+    // Given
+    const caClient = CAClient as unknown as jest.Mock;
+    caClient.mockClear();
+
+    // When
+    new HFClientBuilder("Org1MSP", "admin", "pw", connectionProfile());
+    new HFClientBuilder("Org1MSP", "admin", "pw", connectionProfile(), { credentialCheck: "fresh" });
+
+    // Then
+    expect(caClient.mock.calls[0][4]).toEqual({});
+    expect(caClient.mock.calls[1][4]).toEqual({ credentialCheck: "fresh" });
   });
 
   it("passes the wallet label instead of the resolved identity object", async () => {
