@@ -172,6 +172,9 @@ export async function fetchMintAllowanceSupply(
  * previous operation of the same batch. A range read only returns committed state, so this reads
  * the committed rows for the current time and overlays this transaction's staged writes, which
  * replace a committed row under the same key.
+ *
+ * The peer stops a range query at TOTAL_RESULTS_LIMIT rows, so a read that reaches that count does
+ * not prove it saw every grant at this time. It fails instead of returning a partial sum.
  */
 export async function fetchMintAllowanceSupplyAtTxTime(
   ctx: GalaChainContext,
@@ -188,8 +191,17 @@ export async function fetchMintAllowanceSupplyAtTxTime(
     ]) + ChainObject.MIN_UNICODE_RUNE_VALUE;
 
   const quantities = new Map<string, BigNumber>();
+  let rowsRead = 0;
 
   for await (const kv of ctx.stub.getStateByRange(prefix, prefix + ChainObject.MAX_UNICODE_RUNE_VALUE)) {
+    rowsRead++;
+    if (rowsRead >= TOTAL_RESULTS_LIMIT) {
+      throw new ForbiddenError(
+        `Reached total results limit (${TOTAL_RESULTS_LIMIT}) while reading mint allowance grants ` +
+          `created at this transaction's time for token class ${classKeyString(tokenClass)}.`,
+        { tokenClass: classKeyString(tokenClass) }
+      );
+    }
     if (kv.value && kv.value.length > 0) {
       const entry = RangedChainObject.deserialize(
         TokenMintAllowanceRequest,
