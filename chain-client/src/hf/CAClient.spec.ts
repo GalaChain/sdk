@@ -417,6 +417,95 @@ describe("enrollment retry", () => {
     expect(certificateOf(identity)).toBe("dave-cert");
   });
 
+  it("registers again when a registration with a lost response never reached the CA", async () => {
+    // Given a registration that timed out without taking effect
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (
+        enrollmentID === "dave" &&
+        enrollmentSecret === (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret
+      ) {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockRejectedValue(
+      Object.assign(new Error("fabric-ca request identities/dave failed"), {
+        errors: [{ code: 63, message: "Failed to get User: sql: no rows in result set" }]
+      })
+    );
+    const client = new CAClient("OrgNeverRegistered", "admin", "pw", orgProfile("OrgNeverRegistered"));
+    await expect(client.getIdentityOrRegisterUser("dave")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried
+    const identity = await client.getIdentityOrRegisterUser("dave");
+
+    // Then the CA's answer that the id does not exist leads to a new registration with a new secret
+    const firstSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "dave", enrollmentSecret: secondSecret });
+    expect(identityUpdate).not.toHaveBeenCalled();
+    expect(certificateOf(identity)).toBe("dave-cert");
+  });
+
+  it("resets the secret when enrollment with a retained secret fails for an id the CA has", async () => {
+    // Given a registration that timed out but took effect, and a retained secret the CA no longer accepts
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (
+        enrollmentID === "frank" &&
+        enrollmentSecret === (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret
+      ) {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockImplementation(async (id: string) => ({
+      success: true,
+      result: { id, type: "client", affiliation: "org1" }
+    }));
+    const client = new CAClient("OrgCommittedLost", "admin", "pw", orgProfile("OrgCommittedLost"));
+    await expect(client.getIdentityOrRegisterUser("frank")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried
+    const identity = await client.getIdentityOrRegisterUser("frank");
+
+    // Then the id is recovered through a secret reset, not registered a second time
+    const resetReq = identityUpdate.mock.calls[0][1] as { enrollmentSecret: string };
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate.mock.calls[0][0]).toBe("frank");
+    expect(enroll).toHaveBeenLastCalledWith({
+      enrollmentID: "frank",
+      enrollmentSecret: resetReq.enrollmentSecret
+    });
+    expect(certificateOf(identity)).toBe("frank-cert");
+  });
+
+  it("keeps the retained secret when the CA cannot be asked about a failed enrollment", async () => {
+    // Given a timed-out registration, an enrollment that fails, and an identity lookup that fails
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => {
+      if (enrollmentID === "gina") {
+        throw new Error("enroll down");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const client = new CAClient("OrgLookupDown", "admin", "pw", orgProfile("OrgLookupDown"));
+    await expect(client.getIdentityOrRegisterUser("gina")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried while the CA lookup is unavailable
+    await expect(client.getIdentityOrRegisterUser("gina")).rejects.toThrow("enroll down");
+
+    // Then nothing is registered or reset, and the retained secret is used again
+    const retained = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).not.toHaveBeenCalled();
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "gina", enrollmentSecret: retained });
+  });
+
   it("recovers an id the CA already has as a client after the local wallet was lost", async () => {
     // Given a CA that already registered "erin" as a client in the admin's affiliation
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));

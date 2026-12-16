@@ -245,35 +245,82 @@ export class CAClient {
 
     let userSecret = registrationSecrets.get(key);
     if (userSecret === undefined) {
-      // Choose the secret here, and retain it before registering, instead of letting the CA
-      // generate one and returning it in the response. Holding it before the request means a
-      // registration whose response is lost can still be enrolled with a known secret rather
-      // than registering the same id twice (which a CA rejecting duplicate ids would reject).
-      userSecret = randomBytes(32).toString("base64");
-      registrationSecrets.set(key, userSecret);
-      try {
-        // The CA uses the registrar's affiliation when this request does not set one.
-        await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
-      } catch (error) {
-        // Drop the retained secret when the registration definitely did not take effect (the CA
-        // rejected it or was never reached), so a retry registers again instead of skipping
-        // registration and trying to enroll an id the CA never registered. Keep it only when the
-        // outcome is unknown (a timeout or a connection dropped after the request was sent),
-        // where the id may already be registered with this secret.
-        const outcomeUnknown = registrationOutcomeUnknown(error);
-        if (!outcomeUnknown && registrationSecrets.get(key) === userSecret) {
-          registrationSecrets.delete(key);
-        }
-        // The local wallet and the retained secrets live only in this process, so after a restart
-        // or a retired wallet an id this client registered earlier is rejected as a duplicate.
-        // Recover such an id through the CA instead of failing on every attempt.
-        if (!outcomeUnknown && (await this.isExistingClientIdentity(wallet, userId))) {
-          return this.resetSecretAndEnroll(wallet, userId);
-        }
-        throw error;
+      const registered = await this.registerWithRetainedSecret(wallet, userId, key);
+      if (typeof registered !== "string") {
+        return registered;
       }
+      userSecret = registered;
     }
 
+    try {
+      return await this.enrollRegistered(wallet, userId, key, userSecret);
+    } catch (error) {
+      if (error instanceof IdentityInvalidatedError) {
+        throw error;
+      }
+      // Enrollment with the retained secret failed. That secret may belong to a registration whose
+      // response was lost and that never took effect, or to one the CA has since changed. Ask the CA
+      // which it is instead of retrying the same secret forever.
+      const state = await this.lookupIdentity(wallet, userId);
+      if (state === "client") {
+        // The id exists as a client this admin may manage: give it a fresh secret and enroll once.
+        this.releaseSecret(key, userSecret);
+        return this.resetSecretAndEnroll(wallet, userId);
+      }
+      if (state === "absent") {
+        // The registration never took effect: register again with a new secret.
+        this.releaseSecret(key, userSecret);
+        const registered = await this.registerWithRetainedSecret(wallet, userId, key);
+        if (typeof registered !== "string") {
+          return registered;
+        }
+        return this.enrollRegistered(wallet, userId, key, registered);
+      }
+      // The CA could not be asked, or the id is not one this client registers: keep the secret so a
+      // later attempt can reconcile again, and report the enrollment failure.
+      throw error;
+    }
+  }
+
+  // Registers `userId` with a secret chosen and retained before the request. Returns that secret for
+  // enrollment, or the enrolled identity when the CA already had the id and it was recovered.
+  private async registerWithRetainedSecret(
+    wallet: Wallet,
+    userId: string,
+    key: string
+  ): Promise<string | Identity> {
+    // Choose the secret here, and retain it before registering, instead of letting the CA
+    // generate one and returning it in the response. Holding it before the request means a
+    // registration whose response is lost can still be enrolled with a known secret rather
+    // than registering the same id twice (which a CA rejecting duplicate ids would reject).
+    const userSecret = randomBytes(32).toString("base64");
+    registrationSecrets.set(key, userSecret);
+    try {
+      // The CA uses the registrar's affiliation when this request does not set one.
+      await registerUser(this.caClient, this.adminId, wallet, userId, userSecret);
+      return userSecret;
+    } catch (error) {
+      // Drop the retained secret when the registration definitely did not take effect (the CA
+      // rejected it or was never reached), so a retry registers again instead of skipping
+      // registration and trying to enroll an id the CA never registered. Keep it only when the
+      // outcome is unknown (a timeout or a connection dropped after the request was sent),
+      // where the id may already be registered with this secret. A later attempt enrolls with it
+      // and, if that fails, reconciles with the CA.
+      const outcomeUnknown = registrationOutcomeUnknown(error);
+      if (!outcomeUnknown) {
+        this.releaseSecret(key, userSecret);
+      }
+      // The local wallet and the retained secrets live only in this process, so after a restart
+      // or a retired wallet an id this client registered earlier is rejected as a duplicate.
+      // Recover such an id through the CA instead of failing on every attempt.
+      if (!outcomeUnknown && (await this.lookupIdentity(wallet, userId)) === "client") {
+        return this.resetSecretAndEnroll(wallet, userId);
+      }
+      throw error;
+    }
+  }
+
+  private async enrollRegistered(wallet: Wallet, userId: string, key: string, userSecret: string) {
     const enrolled = await enrollUser(
       this.caClient,
       wallet,
@@ -285,10 +332,14 @@ export class CAClient {
     // The registration has now been consumed by a successful enrollment, so release the retained
     // secret: secrets are held only while a registration is pending, not for every user for the
     // life of the scope.
+    this.releaseSecret(key, userSecret);
+    return enrolled;
+  }
+
+  private releaseSecret(key: string, userSecret: string): void {
     if (registrationSecrets.get(key) === userSecret) {
       registrationSecrets.delete(key);
     }
-    return enrolled;
   }
 
   // Drops a cached identity whose certificate is past its notAfter date, so the next provisioning
@@ -327,26 +378,45 @@ export class CAClient {
     return provider.getUserContext(adminIdentity, this.adminId);
   }
 
-  // True when the CA already has `userId` as a client identity in the admin's own affiliation,
-  // which is what this client's registration creates. Only such an id is recovered by a secret
-  // reset; any other existing identity, or a failed lookup, leaves the registration error as is.
-  private async isExistingClientIdentity(wallet: Wallet, userId: string): Promise<boolean> {
+  // Asks the CA what it holds for `userId`:
+  // - "client": a client identity in the admin's own affiliation, which is what this client's
+  //   registration creates. Only such an id is recovered by a secret reset.
+  // - "absent": the CA reports that no such identity exists.
+  // - "other": an identity this client does not manage.
+  // - "unknown": the lookup failed for any other reason.
+  private async lookupIdentity(
+    wallet: Wallet,
+    userId: string
+  ): Promise<"client" | "absent" | "other" | "unknown"> {
+    let adminUser;
+    let identityService: FabricCAServices.IdentityService;
     try {
-      const adminUser = await this.adminUserContext(wallet);
-      const identityService = this.caClient.newIdentityService();
-      const [user, admin] = await Promise.all([
-        identityService.getOne(userId, adminUser),
-        identityService.getOne(this.adminId, adminUser)
-      ]);
-      const userInfo = user?.success ? (user.result as { type?: unknown; affiliation?: unknown }) : undefined;
-      const adminInfo = admin?.success ? (admin.result as { affiliation?: unknown }) : undefined;
-      return (
-        userInfo?.type === "client" &&
-        typeof adminInfo?.affiliation === "string" &&
-        userInfo.affiliation === adminInfo.affiliation
-      );
+      adminUser = await this.adminUserContext(wallet);
+      identityService = this.caClient.newIdentityService();
     } catch {
-      return false;
+      return "unknown";
+    }
+    let userInfo: { type?: unknown; affiliation?: unknown } | undefined;
+    try {
+      const user = await identityService.getOne(userId, adminUser);
+      if (!user?.success) {
+        return identityNotFound(user) ? "absent" : "unknown";
+      }
+      userInfo = user.result as { type?: unknown; affiliation?: unknown };
+    } catch (error) {
+      return identityNotFound(error) ? "absent" : "unknown";
+    }
+    try {
+      const admin = await identityService.getOne(this.adminId, adminUser);
+      const adminInfo = admin?.success ? (admin.result as { affiliation?: unknown }) : undefined;
+      if (typeof adminInfo?.affiliation !== "string") {
+        return "unknown";
+      }
+      return userInfo?.type === "client" && userInfo.affiliation === adminInfo.affiliation
+        ? "client"
+        : "other";
+    } catch {
+      return "unknown";
     }
   }
 
@@ -579,6 +649,21 @@ async function registerUser(
   } as FabricCAServices.IRegisterRequest;
 
   await caClient.register(request, adminUser);
+}
+
+// True only when the CA answered that the identity does not exist: Fabric CA reports a missing
+// identity with error code 63 and a "no rows" or "not found" message. Any other failure (a
+// database error under the same code, a network error, an authorization error) is not taken as
+// proof of absence.
+function identityNotFound(response: unknown): boolean {
+  const errors = (response as { errors?: unknown })?.errors;
+  if (!Array.isArray(errors)) {
+    return false;
+  }
+  return errors.some((entry) => {
+    const { code, message } = (entry ?? {}) as { code?: unknown; message?: unknown };
+    return code === 63 && typeof message === "string" && /no rows|not found|does not exist/i.test(message);
+  });
 }
 
 // A registration failure leaves the outcome unknown only when the request may have reached the
