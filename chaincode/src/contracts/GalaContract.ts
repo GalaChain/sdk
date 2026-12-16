@@ -28,8 +28,8 @@ import {
   GetObjectDto,
   GetObjectHistoryDto,
   HasPendingApplyRequestsDto,
+  UnauthorizedError,
   UserAlias,
-  UserProfile,
   ValidationFailedError,
   createValidDTO,
   isValidUserAlias,
@@ -301,6 +301,10 @@ export abstract class GalaContract extends Contract {
     if (dto.callerPublicKey) {
       const ethAddr = signatures.getEthAddress(signatures.getNonCompactHexPublicKey(dto.callerPublicKey));
       const savedProfile = await PublicKeyService.getUserProfile(ctx, ethAddr);
+      // A signature by a retired key does not authenticate, so neither does its preview.
+      if (savedProfile?.alias === invalidatedUserAlias) {
+        throw new UnauthorizedError("The public key used to sign this preview has been retired.");
+      }
       const userProfile = savedProfile ?? PublicKeyService.getDefaultUserProfile(ethAddr);
       ctx.setDryRunOnBehalfOf({
         ...userProfile
@@ -572,7 +576,9 @@ export abstract class GalaContract extends Contract {
  * The profile an authenticated call by this alias would run with: an eth| alias's profile by its
  * address (following the key registered under the alias after a rotation) or the default profile
  * of an unregistered address; a multisig profile stored under the alias; or the profile of the
- * key registered under a client alias. An alias with none of these keeps the default roles.
+ * key registered under a client alias. A service| alias runs with no roles, as a chaincode caller
+ * does. Any other alias is not registered, so the preview fails as the real call would, instead of
+ * running with default roles.
  */
 async function dryRunProfileFor(ctx: GalaChainContext, alias: UserAlias) {
   const profileOfKeyUnder = async (keyAlias: UserAlias) => {
@@ -591,6 +597,13 @@ async function dryRunProfileFor(ctx: GalaChainContext, alias: UserAlias) {
     return saved ?? PublicKeyService.getDefaultUserProfile(ethAddress);
   }
 
+  if (alias.startsWith("service|")) {
+    return { alias, roles: [], signers: [], signatureQuorum: 0 };
+  }
+
   const profile = (await PublicKeyService.getUserProfile(ctx, alias)) ?? (await profileOfKeyUnder(alias));
-  return profile ?? { alias, roles: [...UserProfile.DEFAULT_ROLES] };
+  if (profile === undefined) {
+    throw new ValidationFailedError(`User ${alias} is not registered.`, { userId: alias });
+  }
+  return profile;
 }

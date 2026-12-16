@@ -33,6 +33,7 @@ import {
 import { ChainUser } from "@gala-chain/client";
 import {
   TestChaincode,
+  fixture,
   transactionError,
   transactionErrorKey,
   transactionErrorMessageContains,
@@ -49,7 +50,7 @@ import TestGalaContract, {
   SuperheroDto,
   SuperheroQueryDto
 } from "../__test__/TestGalaContract";
-import { PublicKeyService } from "../services";
+import { PublicKeyService, invalidatedUserAlias } from "../services";
 import * as tracing from "../tracing";
 import { _resetTracingForTests } from "../tracing";
 import { GalaChainContext, GalaChainOtel } from "../types";
@@ -827,6 +828,115 @@ describe("GalaContract.DryRun", () => {
         })
       )
     );
+  });
+});
+
+describe("GalaContract.DryRun caller profile", () => {
+  it("fails like the real call when simulating an unregistered client alias", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: "client|not-registered" as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("client|not-registered is not registered"));
+  });
+
+  it("simulates a service alias with no roles, as a chaincode caller runs", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      signerAddress: "service|some-chaincode" as UserAlias,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then - the method allows no origin chaincodes, so the role check refuses the caller
+    expect(response).toEqual(
+      transactionSuccess(
+        expect.objectContaining({
+          response: expect.objectContaining({
+            ErrorKey: "MISSING_ROLE",
+            ErrorPayload: expect.objectContaining({
+              callingUser: "service|some-chaincode",
+              callingUserRoles: []
+            })
+          })
+        })
+      )
+    );
+  });
+
+  it("refuses to simulate a caller whose public key has been retired", async () => {
+    // Given
+    const user = ChainUser.withRandomKeys();
+    const retired = await createValidChainObject(UserProfile, {
+      alias: invalidatedUserAlias as UserAlias,
+      ethAddress: user.ethAddress,
+      roles: [],
+      signatureQuorum: 1
+    });
+    const chaincode = new TestChaincode([TestGalaContract], {
+      [`\u0000GCUP\u0000${user.ethAddress}\u0000`]: retired.serialize()
+    });
+    const dryRunDto = await createValidDTO(DryRunDto, {
+      method: "GetAuthCtxData",
+      callerPublicKey: user.publicKey,
+      dto: instanceToPlain(new ChainCallDTO()) as Record<string, unknown>
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:DryRun", dryRunDto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("has been retired"));
+  });
+
+  it("does not present a multisig roster as the signers of a preview", () => {
+    // Given
+    const { ctx } = fixture(TestGalaContract);
+    const signers = ["client|signer-a", "client|signer-b"] as UserAlias[];
+
+    // When
+    ctx.setDryRunOnBehalfOf({
+      alias: "client|multisig" as UserAlias,
+      roles: [...UserProfile.DEFAULT_ROLES],
+      signers,
+      signatureQuorum: 2
+    });
+
+    // Then
+    expect(ctx.isMultisig).toBe(true);
+    expect(ctx.callingUserAllowedSigners).toEqual(signers);
+    expect(ctx.callingUserSignatureQuorum).toEqual(2);
+    expect(() => ctx.callingUserSignedBy).toThrow("A dry run carries no signatures");
+  });
+
+  it("presents the caller as the only signer of a single-key preview", () => {
+    // Given
+    const { ctx } = fixture(TestGalaContract);
+
+    // When
+    ctx.setDryRunOnBehalfOf({
+      alias: "client|single" as UserAlias,
+      roles: [...UserProfile.DEFAULT_ROLES],
+      signatureQuorum: 1
+    });
+
+    // Then
+    expect(ctx.isMultisig).toBe(false);
+    expect(ctx.callingUserSignedBy).toEqual(["client|single"]);
+    expect(ctx.callingUserAllowedSigners).toEqual(["client|single"]);
+    expect(ctx.callingUserSignatureQuorum).toEqual(1);
   });
 });
 

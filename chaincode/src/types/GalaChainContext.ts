@@ -253,7 +253,9 @@ export class GalaChainContext extends Context {
 
   get callingUserSignedBy(): UserAlias[] {
     if (this.callingUserSignedByValue === undefined) {
-      const msg = `No signed by users known for user ${this.callingUserValue}`;
+      const msg = this.isDryRun
+        ? `A dry run carries no signatures, so the signers of ${this.callingUserValue} are unknown`
+        : `No signed by users known for user ${this.callingUserValue}`;
       const error = new UnauthorizedError(msg);
       this.loggerInstance?.log("error", error?.stack ?? msg);
       throw error;
@@ -368,16 +370,29 @@ export class GalaChainContext extends Context {
     this.callingUserValue = d.alias;
     this.callingUserRolesValue = d.roles ?? [];
     this.callingUserEthAddressValue = d.ethAddress;
-    // A preview carries no signatures, so the actual signer set is unknown. Keep the
-    // known profile metadata (signers and quorum) and present the allowed signers as
-    // the simulated signers so a handler inspecting multisig, quorum or allowed signers
-    // takes the same branch it would for a real authenticated call. A profile with
-    // defined signers is multisig; otherwise the single caller stands in as the signer.
-    const allowedSigners = d.signers ?? [d.alias];
-    this.callingUserSignedByValue = allowedSigners;
-    this.callingUserSignatureQuorumValue = d.signatureQuorum ?? 0;
-    this.callingUserAllowedSignersValue = allowedSigners;
-    this.isMultisigValue = d.signers !== undefined;
+    // Mirror what authentication would report for this profile.
+    // - A service| caller authenticates as a chaincode: no signers and no quorum.
+    // - A single-key profile is signed by its own key, so that key is the signer.
+    // - A multisig profile keeps its quorum and allowed signers, but a preview carries
+    //   no signatures, so which of them would sign is unknown. Leave the signed-by set
+    //   unset, so a handler that depends on it fails clearly instead of treating the
+    //   whole roster as having signed.
+    if (d.alias.startsWith("service|")) {
+      this.callingUserSignedByValue = [];
+      this.callingUserSignatureQuorumValue = 0;
+      this.callingUserAllowedSignersValue = [];
+      this.isMultisigValue = false;
+    } else if (d.signers === undefined) {
+      this.callingUserSignedByValue = [d.alias];
+      this.callingUserSignatureQuorumValue = d.signatureQuorum ?? 1;
+      this.callingUserAllowedSignersValue = [d.alias];
+      this.isMultisigValue = false;
+    } else {
+      this.callingUserSignedByValue = undefined;
+      this.callingUserSignatureQuorumValue = d.signatureQuorum ?? 0;
+      this.callingUserAllowedSignersValue = d.signers;
+      this.isMultisigValue = true;
+    }
     this.isDryRun = true;
     // The stub was created before dry run was known. Mark it as a simulation now so a
     // simulated handler cannot join same-channel external writes to the transaction.
