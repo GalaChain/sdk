@@ -120,7 +120,7 @@ async function deleteIndexIfExists<T extends ChainObject>(
 export async function deindexTokenSwapRequest(
   ctx: GalaChainContext,
   swap: TokenSwapRequest,
-  storedKey: string = swap.getCompositeKey()
+  storedKey: string = swap.swapRequestId || swap.getCompositeKey()
 ) {
   const { offeredBy, offeredTo, offered, wanted } = swap;
 

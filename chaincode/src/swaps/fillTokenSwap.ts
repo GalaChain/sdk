@@ -34,7 +34,7 @@ import { fetchOrCreateBalance } from "../balances";
 import { fetchTokenInstance, fetchTokenInstances } from "../token";
 import { TransferTokenFailedError, transferToken } from "../transfer";
 import { GalaChainContext } from "../types";
-import { getObjectByKey, putChainObject } from "../utils";
+import { getObjectByKey, putChainObject, putChainObjectAtKey } from "../utils";
 import { InvalidDecimalError, SwapDtoValidationError, SwapTokenFailedError } from "./SwapError";
 import { reserveDistinctOrdinal } from "./reserveDistinctOrdinal";
 
@@ -151,6 +151,12 @@ export async function fillTokenSwap(
 
   // This will throw an error if it can't be found
   const tokenSwap = await getObjectByKey(ctx, TokenSwapRequest, swapRequestId);
+
+  // The key the swap was read from is its identity (see terminateTokenSwap). Keep it
+  // as the id and write the record back there, not at a key recomputed from its fields.
+  if (!tokenSwap.swapRequestId) {
+    tokenSwap.swapRequestId = swapRequestId;
+  }
 
   // Validate if the expected token swap matches the actual token swap
   if (expectedTokenSwap !== undefined) {
@@ -368,8 +374,8 @@ export async function fillTokenSwap(
     // Put the new swap fill
     await putChainObject(ctx, newSwapFill);
 
-    // Put the updated swap request
-    await putChainObject(ctx, tokenSwap);
+    // Put the updated swap request back at the key it was read from
+    await putChainObjectAtKey(ctx, swapRequestId, tokenSwap);
 
     return newSwapFill;
   } else {

@@ -25,7 +25,7 @@ import {
 } from "@gala-chain/api";
 import { plainToInstance } from "class-transformer";
 
-import { getObjectByKey, getObjectsByKeys, putChainObject } from "../utils";
+import { getObjectByKey, getObjectsByKeys, putChainObject, putChainObjectAtKey } from "../utils";
 
 export interface EnsureTokenSwapIndexing {
   swapRequestIds: string[];
@@ -68,14 +68,13 @@ export async function ensureTokenSwapIndexing(
       swapRequestId = storedKey;
       swap.swapRequestId = storedKey;
 
-      // Only persist in place. Writing when the recomputed key diverges would
-      // leave a duplicate primary record at the wrong key.
-      if (swap.getCompositeKey() === storedKey) {
-        await putChainObject(ctx, swap);
+      // Persist the backfilled id in place, at the key the record was read from,
+      // so it does not remain only in memory. Writing at the recomputed key instead
+      // would leave a duplicate primary record when the two keys differ.
+      await putChainObjectAtKey(ctx, storedKey, swap);
 
-        noOp = false;
-        writes.push(swap);
-      }
+      noOp = false;
+      writes.push(swap);
     }
 
     for (const offered of swap.offered) {

@@ -16,7 +16,7 @@ import { TokenSwapRequest } from "@gala-chain/api";
 
 import { unlockToken } from "../locks";
 import { GalaChainContext } from "../types";
-import { getObjectByKey, putChainObject } from "../utils";
+import { getObjectByKey, putChainObjectAtKey } from "../utils";
 import { SwapDtoValidationError } from "./SwapError";
 
 export async function terminateTokenSwap(
@@ -29,6 +29,13 @@ export async function terminateTokenSwap(
 
   // This will throw an error if it can't be found
   const tokenSwap = await getObjectByKey(ctx, TokenSwapRequest, swapRequestId);
+
+  // The key the swap was read from is its identity: the record lives there and its
+  // reservation holds were named with it when the swap was requested. A legacy record
+  // can produce a different key from its fields today, so never recompute it.
+  if (!tokenSwap.swapRequestId) {
+    tokenSwap.swapRequestId = swapRequestId;
+  }
 
   if (tokenSwap.offeredBy !== ctx.callingUser) {
     chainValidationErrors.push(
@@ -51,14 +58,14 @@ export async function terminateTokenSwap(
     // otherwise free an unrelated same-name hold and leave the reservation in place.
     await unlockToken(ctx, {
       tokenInstanceKey: instanceQuantity.tokenInstance,
-      name: tokenSwap.getCompositeKey(),
+      name: swapRequestId,
       quantity: instanceQuantity.quantity.times(tokenSwap.uses.minus(tokenSwap.usesSpent)),
       owner: tokenSwap.offeredBy,
       useTokenAuthority: false
     }).catch((e) => {
       chainValidationErrors.push(
         `UnlockToken() failed for token ${instanceQuantity.tokenInstance.toStringKey()}, ` +
-          `callingUser: ${ctx.callingUser}, swap: ${tokenSwap.getCompositeKey()}`
+          `callingUser: ${ctx.callingUser}, swap: ${swapRequestId}`
       );
     });
   }
@@ -68,7 +75,7 @@ export async function terminateTokenSwap(
   if (chainValidationErrors.length === 0) {
     // Expire it
     tokenSwap.expires = transactionTime;
-    await putChainObject(ctx, tokenSwap);
+    await putChainObjectAtKey(ctx, swapRequestId, tokenSwap);
 
     // todo: consider deleting objects from world state when token swaps are terminated
     // see ./cleanExpiredSwaps.ts

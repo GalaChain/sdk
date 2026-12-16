@@ -121,6 +121,54 @@ export async function putChainObject(ctx: GalaChainContext, data: ChainObject): 
 /**
  * @description
  *
+ * Validate the provided `ChainObject` and write it back at `key`, the key it was
+ * read from, instead of the key its fields produce today.
+ *
+ * Use this when updating a record that may predate a change in how its key is
+ * derived. Writing such a record with `putChainObject` would create a second copy
+ * at the recomputed key and leave the original in place.
+ *
+ * Throws `ObjectValidationFailedError` on validation failure.
+ *
+ * @param ctx
+ * @param key - The world state key the record was fetched from.
+ * @param data
+ * @returns
+ */
+export async function putChainObjectAtKey(
+  ctx: GalaChainContext,
+  key: string,
+  data: ChainObject
+): Promise<void> {
+  return withStateSpan(
+    ctx,
+    "state.putChainObjectAtKey",
+    {
+      "gala.state.operation": "putChainObjectAtKey",
+      "gala.state.object_type": data.constructor?.name ?? "ChainObject",
+      "fabric.state.key": formatOtelStateKey(key)
+    },
+    async () => {
+      // The key may come from the caller. Only accept a key in the record's own
+      // namespace, so a record can never be written over an object of another type.
+      const indexKey = (data.constructor as { INDEX_KEY?: unknown }).INDEX_KEY;
+      const namespace =
+        typeof indexKey === "string"
+          ? ChainObject.COMPOSITEKEY_NS + indexKey + ChainObject.MIN_UNICODE_RUNE_VALUE
+          : undefined;
+      if (namespace === undefined || !key.startsWith(namespace)) {
+        throw new ObjectKeyMismatchError(key, data.getCompositeKey());
+      }
+
+      await data.validateOrReject();
+      return ctx.stub.putState(key, Buffer.from(data.serialize()));
+    }
+  );
+}
+
+/**
+ * @description
+ *
  * Validate the provided `RangedChainObject`, serialize it into an appropriate format
  * for on-chain storage, and queue a `putState` call in the `GalaChainStub`.
  * Will write the data to World State indexed by its simple key upon successful
