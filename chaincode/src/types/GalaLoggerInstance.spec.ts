@@ -17,7 +17,14 @@ import { Writable } from "stream";
 import * as winston from "winston";
 
 import TestGalaContract from "../__test__/TestGalaContract";
-import { GalaLoggerInstanceImpl, createReadableLogger } from "./GalaLoggerInstance";
+import {
+  GalaLoggerInstanceImpl,
+  REDACTED,
+  createReadableLogger,
+  logRedactionConfig,
+  maskIdentifiers,
+  redactFields
+} from "./GalaLoggerInstance";
 
 it("should not throw when timeline metadata cannot be serialized", () => {
   // Given
@@ -188,4 +195,157 @@ it("should keep a caller-controlled message on one readable line", () => {
   expect(output.split("\n")).toHaveLength(1);
   expect(output).toContain("first line\\x0a2026-01-01");
   expect(output).not.toContain("\u001b[2J");
+});
+
+describe("log redaction", () => {
+  const alias = "client|5c806869e7fd0e2384461ce9";
+  const ethAlias = "eth|36A2ea1bB2B92fBba8ECC1e0D9C5D2F0aF4E5C11";
+  const publicKey = "02" + "ab".repeat(32);
+  const base64Key = "Aj8vP2v1m0Qh2sXYf6kVbQ9u3+Wd1zE7r0Lq8NcTa5Yx";
+  const txId = "f".repeat(64);
+
+  const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T => {
+    const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+    }
+    try {
+      return run();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+
+  const captureRecords = (logger: GalaLoggerInstanceImpl) => {
+    logger.instance.level = "debug";
+    const records: Record<string, unknown>[] = [];
+    jest.spyOn(logger.instance, "log").mockImplementation((record: unknown) => {
+      records.push(record as Record<string, unknown>);
+      return logger.instance;
+    });
+    return records;
+  };
+
+  it("should be off by default", () => {
+    // When
+    const config = logRedactionConfig({});
+
+    // Then
+    expect(config.enabled).toBe(false);
+    expect([...config.allowedFields]).toEqual(["dtoOperation", "dtoExpiresAt"]);
+  });
+
+  it("should read the allowlist from the environment", () => {
+    // When
+    const config = logRedactionConfig({
+      LOG_REDACTION: "true",
+      LOG_REDACTION_ALLOWED_FIELDS: "method, tokenClass ,"
+    });
+
+    // Then
+    expect(config.enabled).toBe(true);
+    expect([...config.allowedFields]).toEqual(["method", "tokenClass"]);
+  });
+
+  it("should keep the structure and allowed fields of a DTO and redact the rest", () => {
+    // Given
+    const metadata = [
+      {
+        dto: {
+          dtoOperation: "op",
+          to: alias,
+          quantity: "10",
+          tokenInstance: { collection: "GALA" },
+          tags: ["a"]
+        }
+      }
+    ];
+
+    // When
+    const redacted = redactFields(metadata, new Set(["dtoOperation"]));
+
+    // Then
+    expect(redacted).toEqual([
+      {
+        dto: {
+          dtoOperation: "op",
+          to: REDACTED,
+          quantity: REDACTED,
+          tokenInstance: { collection: REDACTED },
+          tags: [REDACTED]
+        }
+      }
+    ]);
+  });
+
+  it("should mask aliases, addresses, keys and signatures but keep transaction ids", () => {
+    // Given
+    const text =
+      `Transfer from ${alias} to ${ethAlias} (0x36A2ea1bB2B92fBba8ECC1e0D9C5D2F0aF4E5C11), ` +
+      `key ${publicKey}, base64 ${base64Key}, tx ${txId}`;
+
+    // When
+    const masked = maskIdentifiers(text);
+
+    // Then
+    expect(masked).toEqual(
+      `Transfer from client|${REDACTED} to eth|${REDACTED} (0x${REDACTED}), ` +
+        `key ${REDACTED}, base64 ${REDACTED}, tx ${txId}`
+    );
+  });
+
+  it("should keep file paths in stack traces", () => {
+    // Given
+    const frame =
+      "    at transfer (/Users/someone/IdeaProjects/gala/tools/sdk/chaincode/src/transfer/transferToken.ts:68:13)";
+
+    // When
+    const masked = maskIdentifiers(frame);
+
+    // Then
+    expect(masked).toEqual(frame);
+  });
+
+  it("should leave timeline records unchanged when redaction is off", () => {
+    // Given
+    const { ctx } = withEnv({ LOG_REDACTION: undefined }, () => fixture(TestGalaContract));
+    const logger = withEnv({ LOG_REDACTION: undefined }, () => new GalaLoggerInstanceImpl(ctx));
+    const records = captureRecords(logger);
+
+    // When
+    logger.logTimeline("Begin Transaction", "ctx", [{ dto: { to: alias } }]);
+
+    // Then
+    expect(JSON.parse(records[0].message as string).metaData).toEqual([{ dto: { to: alias } }]);
+  });
+
+  it("should redact timeline metadata, parameters and error text when redaction is on", () => {
+    // Given
+    const { ctx } = fixture(TestGalaContract);
+    jest
+      .spyOn(ctx.stub, "getFunctionAndParameters")
+      .mockReturnValue({ fcn: "TestGalaContract:Transfer", params: [`{"to":"${alias}"}`] });
+    const logger = withEnv(
+      { LOG_REDACTION: "true", LOG_REDACTION_ALLOWED_FIELDS: undefined },
+      () => new GalaLoggerInstanceImpl(ctx)
+    );
+    const records = captureRecords(logger);
+    const error = new Error(`Insufficient balance for ${alias}`);
+
+    // When
+    logger.logTimeline("Failed Transaction", "ctx", [{ dtoOperation: "op", to: alias }], error);
+    logger.warn(`Failed to transfer to ${alias}`);
+
+    // Then
+    const timeline = JSON.parse(records[0].message as string);
+    expect(timeline.metaData).toEqual([{ dtoOperation: "op", to: REDACTED }]);
+    expect(timeline.info.context.parameters).toEqual([`${REDACTED} (${`{"to":"${alias}"}`.length} chars)`]);
+    expect(records[0].stack).toContain(`Insufficient balance for client|${REDACTED}`);
+    expect(JSON.stringify(records)).not.toContain(alias);
+    expect(records[1].message).toContain(`Failed to transfer to client|${REDACTED}`);
+  });
 });
