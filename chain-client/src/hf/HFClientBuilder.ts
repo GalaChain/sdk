@@ -15,7 +15,7 @@
 import { Contract, Gateway, Network } from "fabric-network";
 
 import { ChainClientBuilder, ContractConfig } from "../generic";
-import { CAClient } from "./CAClient";
+import { CAClient, CAClientOptions } from "./CAClient";
 import { HFClient } from "./HFClient";
 import { validateConnectionProfile } from "./validateConnectionProfile";
 
@@ -37,7 +37,8 @@ export class HFClientBuilder extends ChainClientBuilder {
     public readonly orgMsp: string,
     adminId: string,
     adminSecret: string,
-    private readonly connectionProfile: Record<string, unknown>
+    private readonly connectionProfile: Record<string, unknown>,
+    options: CAClientOptions = {}
   ) {
     super();
 
@@ -47,7 +48,9 @@ export class HFClientBuilder extends ChainClientBuilder {
     // iterates an omitted one. A client-only organization lists no peers.
     normalizeOrgPeers(connectionProfile);
 
-    this.caClient = new CAClient(orgMsp, adminId, adminSecret, connectionProfile);
+    // By default, clients for the same connection profile share cached identities regardless of the
+    // admin secret; `credentialCheck: "fresh"` scopes them by admin credentials as well.
+    this.caClient = new CAClient(orgMsp, adminId, adminSecret, connectionProfile, options);
 
     // if there are both orderers and channels in the connection profile, then we don't need to use service discovery
     this.useServiceDiscovery = !(

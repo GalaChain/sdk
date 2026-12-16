@@ -18,6 +18,8 @@ import type { CAClient as CAClientType } from "./hf/CAClient";
 import type { HFClient as HFClientType } from "./hf/HFClient";
 import type { HFClientBuilder as HFClientBuilderType } from "./hf/HFClientBuilder";
 
+export type { CAClientOptions, CredentialCheck } from "./hf/CAClient";
+
 export * from "./gcclient";
 export * from "./rest-api";
 export * from "./generic";

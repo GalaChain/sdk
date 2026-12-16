@@ -417,6 +417,95 @@ describe("enrollment retry", () => {
     expect(certificateOf(identity)).toBe("dave-cert");
   });
 
+  it("registers again when a registration with a lost response never reached the CA", async () => {
+    // Given a registration that timed out without taking effect
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (
+        enrollmentID === "dave" &&
+        enrollmentSecret === (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret
+      ) {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockRejectedValue(
+      Object.assign(new Error("fabric-ca request identities/dave failed"), {
+        errors: [{ code: 63, message: "Failed to get User: sql: no rows in result set" }]
+      })
+    );
+    const client = new CAClient("OrgNeverRegistered", "admin", "pw", orgProfile("OrgNeverRegistered"));
+    await expect(client.getIdentityOrRegisterUser("dave")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried
+    const identity = await client.getIdentityOrRegisterUser("dave");
+
+    // Then the CA's answer that the id does not exist leads to a new registration with a new secret
+    const firstSecret = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    const secondSecret = (register.mock.calls[1][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(secondSecret).not.toBe(firstSecret);
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "dave", enrollmentSecret: secondSecret });
+    expect(identityUpdate).not.toHaveBeenCalled();
+    expect(certificateOf(identity)).toBe("dave-cert");
+  });
+
+  it("resets the secret when enrollment with a retained secret fails for an id the CA has", async () => {
+    // Given a registration that timed out but took effect, and a retained secret the CA no longer accepts
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (
+        enrollmentID === "frank" &&
+        enrollmentSecret === (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret
+      ) {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockImplementation(async (id: string) => ({
+      success: true,
+      result: { id, type: "client", affiliation: "org1" }
+    }));
+    const client = new CAClient("OrgCommittedLost", "admin", "pw", orgProfile("OrgCommittedLost"));
+    await expect(client.getIdentityOrRegisterUser("frank")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried
+    const identity = await client.getIdentityOrRegisterUser("frank");
+
+    // Then the id is recovered through a secret reset, not registered a second time
+    const resetReq = identityUpdate.mock.calls[0][1] as { enrollmentSecret: string };
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate.mock.calls[0][0]).toBe("frank");
+    expect(enroll).toHaveBeenLastCalledWith({
+      enrollmentID: "frank",
+      enrollmentSecret: resetReq.enrollmentSecret
+    });
+    expect(certificateOf(identity)).toBe("frank-cert");
+  });
+
+  it("keeps the retained secret when the CA cannot be asked about a failed enrollment", async () => {
+    // Given a timed-out registration, an enrollment that fails, and an identity lookup that fails
+    register.mockRejectedValueOnce(Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }));
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => {
+      if (enrollmentID === "gina") {
+        throw new Error("enroll down");
+      }
+      return enrolled(enrollmentID);
+    });
+    identityGetOne.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const client = new CAClient("OrgLookupDown", "admin", "pw", orgProfile("OrgLookupDown"));
+    await expect(client.getIdentityOrRegisterUser("gina")).rejects.toThrow("request timed out");
+
+    // When provisioning is retried while the CA lookup is unavailable
+    await expect(client.getIdentityOrRegisterUser("gina")).rejects.toThrow("enroll down");
+
+    // Then nothing is registered or reset, and the retained secret is used again
+    const retained = (register.mock.calls[0][0] as { enrollmentSecret: string }).enrollmentSecret;
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(identityUpdate).not.toHaveBeenCalled();
+    expect(enroll).toHaveBeenLastCalledWith({ enrollmentID: "gina", enrollmentSecret: retained });
+  });
+
   it("recovers an id the CA already has as a client after the local wallet was lost", async () => {
     // Given a CA that already registered "erin" as a client in the admin's affiliation
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
@@ -611,6 +700,196 @@ describe("enrollment retry", () => {
     // Then
     await expect(provisioning).rejects.toThrow("invalidated while it was being provisioned");
     expect(await (await client.wallet).get("alice")).toBeUndefined();
+  });
+
+  it("does not report ready on a shared admin identity another client invalidated", async () => {
+    // Given two clients in the same scope that are both ready
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgSharedAdmin");
+    const first = new CAClient("OrgSharedAdmin", "admin", "pw", profile);
+    const second = new CAClient("OrgSharedAdmin", "admin", "pw", profile);
+    await first.isReady();
+    await second.isReady();
+    expect(enroll).toHaveBeenCalledTimes(1);
+
+    // When one client invalidates the shared admin identity
+    await first.invalidateIdentity("admin");
+    await second.isReady();
+
+    // Then the other client enrolls the admin again and the wallet holds it
+    expect(enroll).toHaveBeenCalledTimes(2);
+    expect(await (await second.wallet).get("admin")).toBeDefined();
+  });
+
+  it("re-enrolls instead of reporting ready when the admin identity left the wallet", async () => {
+    // Given a ready client whose admin identity is then removed from the shared wallet directly
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgAdminGone", "admin", "pw", orgProfile("OrgAdminGone"));
+    await client.isReady();
+    await (await client.wallet).remove("admin");
+
+    // When
+    const ready = await client.isReady();
+
+    // Then
+    expect(ready).toBe(true);
+    expect(enroll).toHaveBeenCalledTimes(2);
+    expect(await (await client.wallet).get("admin")).toBeDefined();
+  });
+
+  it("does not write an admin enrollment that finished after the admin was invalidated", async () => {
+    // Given an admin enrollment that is still running
+    let finishAdminEnrollment: () => void = () => undefined;
+    let calls = 0;
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise<void>((resolve) => (finishAdminEnrollment = resolve));
+        return { certificate: "stale-admin-cert", key: { toBytes: () => "stale-key" } };
+      }
+      return enrolled(enrollmentID);
+    });
+    const client = new CAClient("OrgStaleAdmin", "admin", "pw", orgProfile("OrgStaleAdmin"));
+    const firstReady = client.isReady();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the admin is invalidated before that enrollment finishes
+    await client.invalidateIdentity("admin");
+    finishAdminEnrollment();
+
+    // Then the stale enrollment is rejected and never reaches the wallet
+    await expect(firstReady).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await (await client.wallet).get("admin")).toBeUndefined();
+    await client.isReady();
+    expect(certificateOf((await (await client.wallet).get("admin")) as never)).toBe("admin-cert");
+  });
+
+  it("shares cached identities across admin secrets by default", async () => {
+    // Given a ready client for a profile
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgReuseDefault");
+    const first = new CAClient("OrgReuseDefault", "admin", "pw", profile);
+    await first.isReady();
+
+    // When a client with a different admin secret is built for the same profile
+    const second = new CAClient("OrgReuseDefault", "admin", "wrong", profile);
+    await second.isReady();
+
+    // Then it reuses the scope and never presents its secret to the CA
+    expect(second.credentialCheck).toBe("reuse");
+    expect(second.wallet).toBe(first.wallet);
+    expect(enroll).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a different admin secret against the CA in fresh mode", async () => {
+    // Given a ready client for a profile, and a CA that accepts only the right admin secret
+    enroll.mockImplementation(async ({ enrollmentID, enrollmentSecret }: Record<string, string>) => {
+      if (enrollmentID === "admin" && enrollmentSecret !== "pw") {
+        throw new Error("Authentication failure");
+      }
+      return enrolled(enrollmentID);
+    });
+    const profile = orgProfile("OrgFresh");
+    const first = new CAClient("OrgFresh", "admin", "pw", profile, { credentialCheck: "fresh" });
+    await first.getIdentityOrRegisterUser("alice");
+
+    // When clients with a wrong secret and with the same secret are built for the same profile
+    const wrong = new CAClient("OrgFresh", "admin", "wrong", profile, { credentialCheck: "fresh" });
+    const same = new CAClient("OrgFresh", "admin", "pw", profile, { credentialCheck: "fresh" });
+
+    // Then the wrong secret gets its own wallet and fails at the CA, and the same secret shares the scope
+    expect(wrong.wallet).not.toBe(first.wallet);
+    await expect(wrong.isReady()).rejects.toThrow("Authentication failure");
+    await expect(wrong.getIdentityOrRegisterUser("alice")).rejects.toThrow("Authentication failure");
+    expect(same.wallet).toBe(first.wallet);
+    expect(certificateOf(await same.getIdentityOrRegisterUser("alice"))).toBe("alice-cert");
+    expect(register).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a fresh mode scope separate from the default scope", async () => {
+    // Given
+    const profile = orgProfile("OrgFreshVsReuse");
+
+    // When
+    const reuse = new CAClient("OrgFreshVsReuse", "admin", "pw", profile);
+    const fresh = new CAClient("OrgFreshVsReuse", "admin", "pw", profile, { credentialCheck: "fresh" });
+
+    // Then
+    expect(fresh.wallet).not.toBe(reuse.wallet);
+  });
+
+  it("does not put the admin secret in the fresh mode scope", () => {
+    // Given
+    const secret = "a-very-distinctive-admin-secret";
+
+    // When
+    const client = new CAClient("OrgFreshScope", "admin", secret, orgProfile("OrgFreshScope"), {
+      credentialCheck: "fresh"
+    });
+
+    // Then
+    const scope = (client as unknown as { provisioningScope: string }).provisioningScope;
+    expect(scope).not.toContain(secret);
+    expect(scope).not.toContain(Buffer.from(secret).toString("base64"));
+  });
+
+  it("rejects an unknown credential check mode", () => {
+    // When & Then
+    expect(
+      () =>
+        new CAClient("OrgBadMode", "admin", "pw", orgProfile("OrgBadMode"), {
+          credentialCheck: "sometimes" as never
+        })
+    ).toThrow('Unsupported credentialCheck "sometimes"');
+  });
+
+  it("takes back an admin identity whose wallet write overlapped an invalidation", async () => {
+    // Given a wallet whose first admin write is still in progress
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgWriteRace", "admin", "pw", orgProfile("OrgWriteRace"));
+    const wallet = await client.wallet;
+    const put = wallet.put.bind(wallet);
+    let finishPut: () => void = () => undefined;
+    jest.spyOn(wallet, "put").mockImplementationOnce(async (id, identity) => {
+      await new Promise<void>((resolve) => (finishPut = resolve));
+      await put(id, identity);
+    });
+    const firstReady = client.isReady();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the admin is invalidated while that write is in progress
+    await client.invalidateIdentity("admin");
+    finishPut();
+
+    // Then the overlapping enrollment is rejected and its identity is not left in the wallet
+    await expect(firstReady).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await wallet.get("admin")).toBeUndefined();
+  });
+
+  it("does not let a stale refresh write over a newer invalidation", async () => {
+    // Given a provisioned user whose refresh is still running
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    let finishReenroll: () => void = () => undefined;
+    reenroll.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finishReenroll = resolve));
+      return { certificate: "stale-recert", key: { toBytes: () => "stale-rekey" } };
+    });
+    const client = new CAClient("OrgStaleRefresh", "admin", "pw", orgProfile("OrgStaleRefresh"));
+    await client.getIdentityOrRegisterUser("alice");
+    await client.invalidateIdentity("alice");
+    const refreshing = client.getIdentityOrRegisterUser("alice");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the identity is invalidated again before that refresh finishes
+    await client.invalidateIdentity("alice");
+    finishReenroll();
+
+    // Then the stale refresh neither returns nor stores its identity, and does not reset the secret
+    await expect(refreshing).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await (await client.wallet).get("alice")).toBeUndefined();
+    expect(identityUpdate).not.toHaveBeenCalled();
   });
 });
 
