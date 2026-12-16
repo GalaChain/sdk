@@ -39,7 +39,6 @@ export class CAClient {
   private readonly adminSecret: string;
   private readonly caClient: FabricCAServices;
   private readonly provisioningScope: string;
-  private adminEnrollment: Promise<Identity> | undefined;
 
   constructor(
     orgMsp: string,
@@ -56,12 +55,20 @@ export class CAClient {
     this.adminSecret = adminSecret;
   }
 
+  /**
+   * The admin identity for this CA/wallet scope. Every client in the scope shares one admin
+   * enrollment, versioned by the admin's identity generation: once any client invalidates the admin
+   * identity, every client in the scope starts a new enrollment instead of reusing the old one.
+   */
   public get enrolledAdmin(): Promise<Identity> {
-    if (this.adminEnrollment) {
-      return this.adminEnrollment;
+    const key = onboardingKey(this.provisioningScope, this.adminId);
+    const generation = identityGenerations.get(key) ?? 0;
+    const current = adminEnrollments.get(key);
+    if (current !== undefined && current.generation === generation) {
+      return current.promise;
     }
 
-    const pending = this.wallet
+    const pending: Promise<Identity> = this.wallet
       .then((wallet) =>
         enrollUser(this.caClient, wallet, this.orgMsp, this.adminId, this.adminSecret, this.provisioningScope)
       )
@@ -72,19 +79,37 @@ export class CAClient {
         return identity;
       })
       .catch((error: unknown) => {
-        if (this.adminEnrollment === pending) {
-          this.adminEnrollment = undefined;
+        if (adminEnrollments.get(key)?.promise === pending) {
+          adminEnrollments.delete(key);
         }
         throw error;
       });
 
-    this.adminEnrollment = pending;
+    adminEnrollments.set(key, { generation, promise: pending });
     return pending;
   }
 
+  /**
+   * Resolves once the admin identity is enrolled and still present in the shared wallet. A finished
+   * admin enrollment is checked against the wallet before reporting ready, so a client does not
+   * report ready after another client in the same scope removed the admin identity.
+   */
   public async isReady(): Promise<boolean> {
-    await this.enrolledAdmin;
-    return true;
+    const key = onboardingKey(this.provisioningScope, this.adminId);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const pending = this.enrolledAdmin;
+      await pending;
+      const wallet = await this.wallet;
+      if ((await wallet.get(this.adminId)) !== undefined) {
+        return true;
+      }
+      // The admin identity left the wallet after this enrollment finished: drop that readiness so
+      // the next attempt enrolls again.
+      if (adminEnrollments.get(key)?.promise === pending) {
+        adminEnrollments.delete(key);
+      }
+    }
+    throw new Error(`The admin identity (${this.adminId}) is not available in the wallet`);
   }
 
   /**
@@ -129,7 +154,7 @@ export class CAClient {
     if (stored !== undefined && sameCertificate(stored, identity)) {
       await wallet.remove(userId);
     }
-    throw new Error(`Identity ${userId} was invalidated while it was being provisioned; request it again`);
+    throw new IdentityInvalidatedError(userId);
   }
 
   /**
@@ -154,7 +179,8 @@ export class CAClient {
     const existing = await wallet.get(userId);
     await wallet.remove(userId);
     if (userId === this.adminId) {
-      this.adminEnrollment = undefined;
+      // Drop the scope-wide admin readiness, so no client in this scope reports ready on it.
+      adminEnrollments.delete(onboardingKey(this.provisioningScope, userId));
       return;
     }
     if (existing !== undefined) {
@@ -184,6 +210,11 @@ export class CAClient {
     for (const key of [...refreshCredentials.keys()]) {
       if (scopeOfOnboardingKey(key) === this.provisioningScope) {
         refreshCredentials.delete(key);
+      }
+    }
+    for (const key of [...adminEnrollments.keys()]) {
+      if (scopeOfOnboardingKey(key) === this.provisioningScope) {
+        adminEnrollments.delete(key);
       }
     }
   }
@@ -273,8 +304,12 @@ export class CAClient {
     try {
       // Re-enroll the existing id with its current certificate and key while they are still usable.
       // This refreshes the credentials against the CA without registering an id it already knows.
-      return await reenrollUser(this.caClient, wallet, this.orgMsp, userId, current);
-    } catch {
+      return await reenrollUser(this.caClient, wallet, this.orgMsp, userId, current, this.provisioningScope);
+    } catch (error) {
+      // A refresh overtaken by another invalidation is obsolete, not a sign of unusable credentials.
+      if (error instanceof IdentityInvalidatedError) {
+        throw error;
+      }
       // The current certificate or key is not usable (expired, missing or rejected), so fall back
       // to resetting the id's secret through the CA and enrolling once with it. The id is still
       // never registered a second time.
@@ -335,6 +370,25 @@ const userProvisioning = new Map<string, Promise<Identity>>();
 const registrationSecrets = new Map<string, string>();
 const refreshCredentials = new Map<string, Identity>();
 const identityGenerations = new Map<string, number>();
+const adminEnrollments = new Map<string, { generation: number; promise: Promise<Identity> }>();
+
+// Each identity in a CA/wallet scope has a generation that invalidateIdentity advances. Enrollment
+// work captures the generation when it starts and does not write its result once it has changed.
+function currentGeneration(provisioningScope: string, userId: string): number {
+  return identityGenerations.get(onboardingKey(provisioningScope, userId)) ?? 0;
+}
+
+class IdentityInvalidatedError extends Error {
+  constructor(userId: string) {
+    super(`Identity ${userId} was invalidated while it was being provisioned; request it again`);
+  }
+}
+
+function assertStillCurrent(provisioningScope: string, userId: string, generation: number): void {
+  if (currentGeneration(provisioningScope, userId) !== generation) {
+    throw new IdentityInvalidatedError(userId);
+  }
+}
 
 function sameCertificate(a: Identity, b: Identity): boolean {
   const certificateOf = (identity: Identity) =>
@@ -407,7 +461,8 @@ const pendingEnrollments = new Map<string, Promise<Identity>>();
  * Enrolls `userId` with the CA using `userSecret` and stores the resulting identity in
  * `wallet`, unless `wallet` already holds an identity for `userId`. In that case the existing
  * identity is reused and returned without contacting the CA, so `userSecret` is ignored and
- * not checked against the CA for this call.
+ * not checked against the CA for this call. An enrollment that finishes after the identity was
+ * invalidated in this scope is rejected and not written to `wallet`.
  */
 export async function enrollUser(
   caClient: FabricCAServices,
@@ -424,10 +479,12 @@ export async function enrollUser(
     return identity;
   }
 
-  // Key the in-flight guard by CA/wallet scope together with the user id, and share
+  // Key the in-flight guard by CA/wallet scope, user id and identity generation, and share
   // the actual enrollment promise, so concurrent callers in the same scope await the
-  // same outcome instead of coordinating unrelated CAs through a process-wide user id.
-  const key = onboardingKey(provisioningScope, userId);
+  // same outcome instead of coordinating unrelated CAs through a process-wide user id, and a
+  // caller arriving after an invalidation never joins an enrollment that began before it.
+  const generation = currentGeneration(provisioningScope, userId);
+  const key = JSON.stringify([provisioningScope, userId, generation]);
   const inFlight = pendingEnrollments.get(key);
   if (inFlight) {
     return inFlight;
@@ -448,6 +505,7 @@ export async function enrollUser(
       mspId: orgMspId,
       type: "X.509"
     };
+    assertStillCurrent(provisioningScope, userId, generation);
     await wallet.put(userId, x509Identity);
 
     return x509Identity;
@@ -472,8 +530,10 @@ async function reenrollUser(
   wallet: Wallet,
   orgMspId: string,
   userId: string,
-  current: Identity
+  current: Identity,
+  provisioningScope: string
 ): Promise<Identity> {
+  const generation = currentGeneration(provisioningScope, userId);
   const provider = wallet.getProviderRegistry().getProvider(current.type);
   const currentUser = await provider.getUserContext(current, userId);
 
@@ -487,6 +547,7 @@ async function reenrollUser(
     mspId: orgMspId,
     type: "X.509"
   };
+  assertStillCurrent(provisioningScope, userId, generation);
   await wallet.put(userId, x509Identity);
 
   return x509Identity;

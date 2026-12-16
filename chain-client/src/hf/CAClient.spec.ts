@@ -612,6 +612,93 @@ describe("enrollment retry", () => {
     await expect(provisioning).rejects.toThrow("invalidated while it was being provisioned");
     expect(await (await client.wallet).get("alice")).toBeUndefined();
   });
+
+  it("does not report ready on a shared admin identity another client invalidated", async () => {
+    // Given two clients in the same scope that are both ready
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const profile = orgProfile("OrgSharedAdmin");
+    const first = new CAClient("OrgSharedAdmin", "admin", "pw", profile);
+    const second = new CAClient("OrgSharedAdmin", "admin", "pw", profile);
+    await first.isReady();
+    await second.isReady();
+    expect(enroll).toHaveBeenCalledTimes(1);
+
+    // When one client invalidates the shared admin identity
+    await first.invalidateIdentity("admin");
+    await second.isReady();
+
+    // Then the other client enrolls the admin again and the wallet holds it
+    expect(enroll).toHaveBeenCalledTimes(2);
+    expect(await (await second.wallet).get("admin")).toBeDefined();
+  });
+
+  it("re-enrolls instead of reporting ready when the admin identity left the wallet", async () => {
+    // Given a ready client whose admin identity is then removed from the shared wallet directly
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgAdminGone", "admin", "pw", orgProfile("OrgAdminGone"));
+    await client.isReady();
+    await (await client.wallet).remove("admin");
+
+    // When
+    const ready = await client.isReady();
+
+    // Then
+    expect(ready).toBe(true);
+    expect(enroll).toHaveBeenCalledTimes(2);
+    expect(await (await client.wallet).get("admin")).toBeDefined();
+  });
+
+  it("does not write an admin enrollment that finished after the admin was invalidated", async () => {
+    // Given an admin enrollment that is still running
+    let finishAdminEnrollment: () => void = () => undefined;
+    let calls = 0;
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise<void>((resolve) => (finishAdminEnrollment = resolve));
+        return { certificate: "stale-admin-cert", key: { toBytes: () => "stale-key" } };
+      }
+      return enrolled(enrollmentID);
+    });
+    const client = new CAClient("OrgStaleAdmin", "admin", "pw", orgProfile("OrgStaleAdmin"));
+    const firstReady = client.isReady();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the admin is invalidated before that enrollment finishes
+    await client.invalidateIdentity("admin");
+    finishAdminEnrollment();
+
+    // Then the stale enrollment is rejected and never reaches the wallet
+    await expect(firstReady).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await (await client.wallet).get("admin")).toBeUndefined();
+    await client.isReady();
+    expect(certificateOf((await (await client.wallet).get("admin")) as never)).toBe("admin-cert");
+  });
+
+  it("does not let a stale refresh write over a newer invalidation", async () => {
+    // Given a provisioned user whose refresh is still running
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    let finishReenroll: () => void = () => undefined;
+    reenroll.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finishReenroll = resolve));
+      return { certificate: "stale-recert", key: { toBytes: () => "stale-rekey" } };
+    });
+    const client = new CAClient("OrgStaleRefresh", "admin", "pw", orgProfile("OrgStaleRefresh"));
+    await client.getIdentityOrRegisterUser("alice");
+    await client.invalidateIdentity("alice");
+    const refreshing = client.getIdentityOrRegisterUser("alice");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the identity is invalidated again before that refresh finishes
+    await client.invalidateIdentity("alice");
+    finishReenroll();
+
+    // Then the stale refresh neither returns nor stores its identity, and does not reset the secret
+    await expect(refreshing).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await (await client.wallet).get("alice")).toBeUndefined();
+    expect(identityUpdate).not.toHaveBeenCalled();
+  });
 });
 
 describe("pending enrollment ids", () => {
