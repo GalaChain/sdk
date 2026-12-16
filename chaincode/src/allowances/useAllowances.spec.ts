@@ -55,6 +55,33 @@ describe("useAllowances", () => {
     await expect(useAllowances(ctx, new BigNumber("50"), [allowance], AllowanceType.Lock)).rejects.toThrow();
   });
 
+  it("records a claim only for allowances with a finite quantity or finite uses", async () => {
+    // Given
+    const { ctx, getWrites } = fixture(GalaChainTokenContract).registeredUsers(
+      users.testUser1,
+      users.tokenHolder
+    );
+    const fullyUnlimited = plainToInstance(TokenAllowance, {
+      ...currency.tokenAllowancePlain(ctx.txUnixTime),
+      grantedTo: users.testUser1.identityKey,
+      grantedBy: users.tokenHolder.identityKey,
+      allowanceType: AllowanceType.Lock,
+      quantity: new BigNumber(Infinity),
+      quantitySpent: new BigNumber("0"),
+      uses: new BigNumber(Infinity),
+      usesSpent: new BigNumber("0")
+    });
+
+    // When
+    const result = await useAllowances(ctx, new BigNumber("50"), [fullyUnlimited], AllowanceType.Lock);
+    await ctx.stub.flushWrites();
+
+    // Then
+    expect(result).toBe(true);
+    const claimWritten = Object.keys(getWrites()).some((key) => key.includes(TokenClaim.INDEX_KEY));
+    expect(claimWritten).toBe(false);
+  });
+
   it("does not charge later finite grants once an unlimited grant covers the quantity", async () => {
     // Given - an unlimited grant followed by a finite grant for the same action
     const { ctx } = fixture(GalaChainTokenContract).registeredUsers(users.testUser1, users.tokenHolder);

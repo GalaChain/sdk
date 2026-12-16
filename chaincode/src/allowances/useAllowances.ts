@@ -84,6 +84,8 @@ export async function useAllowances(
     // An allowance with both unlimited quantity and unlimited uses authorizes the
     // full remaining quantity on its own. Clear the remaining amount and stop so
     // that later finite grants are not charged for quantity already authorized here.
+    // No TokenClaim is written for this use: the allowance has no use counter to key
+    // a claim by, so claim history covers limited allowances only (see TokenClaim).
     if (!quantityIsFinite && !usesAreFinite) {
       hasInfiniteAllowances = true;
       quantityRemaining = new BigNumber(0);
@@ -116,7 +118,7 @@ export async function useAllowances(
       tokenAllowance.expires = ctx.txUnixTime;
     }
 
-    // Create a claim on the allowance
+    // Record this use of a limited allowance, keyed by its 1-based use count.
     const newClaim = new TokenClaim();
 
     newClaim.ownerKey = tokenAllowance.grantedTo;

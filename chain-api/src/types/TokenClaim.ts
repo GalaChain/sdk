@@ -29,18 +29,26 @@ import { ChainObject } from "./ChainObject";
 import { UserAlias } from "./UserAlias";
 import { AllowanceType } from "./common";
 
-// A Token Claim is the other side of an allowance
-// A person may have an allowance to do something,
-// but it is not used and the token is not held until
-// a claim is made
-
-// This class is a prototype for future use.
-// If we need to move away from the Balance approach
-// where the Balance is updated with locks/uses then
-// we will need to aggregate Claims to determine the
-// usable balance
-
-// TODO possible legacy, maybe we can use claims as an array in allowance
+/**
+ * @description
+ *
+ * A record of one use of a token allowance.
+ *
+ * A claim is written each time an allowance is used, but only when the allowance
+ * has a finite quantity, a finite number of uses, or both. The claim key ends with
+ * `claimSequence`, which is the allowance's 1-based count of uses, so every use of
+ * a limited allowance has its own record.
+ *
+ * Using a fully unlimited allowance (unlimited quantity and unlimited uses) writes
+ * no claim. Such an allowance keeps no use counter, so any claim key for it would
+ * either collide across concurrent uses in one block or need a per-use counter that
+ * makes those uses conflict with each other. The claim history therefore covers
+ * limited allowances only. To trace how a fully unlimited allowance was used, read
+ * the transaction history of the operations that consumed it (for example the
+ * transfer, burn, lock or mint that the allowance authorized).
+ *
+ * Balances are not derived from claims; they are updated directly by each operation.
+ */
 export class TokenClaim extends ChainObject {
   @Exclude()
   public static INDEX_KEY = "GCTC";

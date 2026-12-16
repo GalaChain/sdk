@@ -317,7 +317,11 @@ export class GrantAllowanceDto extends SubmitCallDTO {
   allowanceType: AllowanceType;
 
   @JSONSchema({
-    description: "How many times each allowance can be used."
+    description:
+      "How many times each allowance can be used. " +
+      "Each use of an allowance with a finite quantity or finite uses is recorded as a TokenClaim. " +
+      "Uses of an allowance with both unlimited quantity and unlimited uses are not recorded as claims; " +
+      "trace them through the transaction history instead."
   })
   @BigNumberIsPositive()
   @BigNumberIsIntegerOrInfinity()
