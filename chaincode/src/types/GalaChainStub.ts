@@ -44,55 +44,73 @@ function copyBytesMap(map: Record<string, Uint8Array>): Record<string, Uint8Arra
 }
 
 /**
- * Wrap a range/partial-key/pagination response so every row a `for await` caller
- * consumes from it calls `onRow`. These reads never go through getCachedState, so
- * nothing else counts the rows they return toward the batch sandbox's reads budget.
+ * Wrap a range, partial-key, paginated or history response so every ledger row a caller
+ * consumes from it calls `onRow` exactly once, whichever way the caller reads it:
+ *
+ * - awaiting the response and calling `.next()` on the resolved iterator (for a paginated
+ *   response, on its `iterator` property), which is also what Fabric's own async iteration
+ *   does under the hood, and
+ * - `for await` over the response itself, for stubs whose async iteration does not go
+ *   through a resolved iterator (for example in-memory test stubs).
+ *
+ * These reads never go through getCachedState, so nothing else counts the rows they return
+ * toward the read budget. A row is counted when the underlying iterator returns it, before
+ * any overlay filtering by the caller, so rows a caller later skips are still charged.
  */
-function countAsyncIteratorRows<T extends AsyncIterable<unknown>>(response: T, onRow: () => void): T {
-  const originalAsyncIterator = response[Symbol.asyncIterator].bind(response);
-  (response as AsyncIterable<unknown>)[Symbol.asyncIterator] = () => {
-    const iterator = originalAsyncIterator();
-    return {
-      next: async () => {
-        const result = await iterator.next();
-        if (!result.done) {
-          onRow();
-        }
-        return result;
-      },
-      return: iterator.return?.bind(iterator)
-    };
-  };
-  return response;
-}
+function countIteratorRows<T>(response: T, onRow: () => void): T {
+  // Rows this response counted through its resolved iterator. Async iteration compares it
+  // before and after each step, so a row Fabric's async iteration already counted through
+  // the resolved iterator is not counted a second time.
+  let rowsCountedByResolvedIterator = 0;
 
-/**
- * Wrap a history response so every row consumed calls `onRow`. getHistoryForKey has
- * no `for await` caller: the only reader awaits the promise and calls `.next()` on
- * the resolved iterator directly, so the row count has to be attached there instead
- * of on `Symbol.asyncIterator`.
- */
-function countHistoryRows<T extends Promise<{ next: () => Promise<{ done?: boolean }> }>>(
-  response: T,
-  onRow: () => void
-): T {
-  // Attached before this function returns, so it resolves ahead of any `then`/`await`
-  // the caller registers afterwards, and mutates the same resolved iterator they read.
-  // The .catch keeps the child promise handled when `response` rejects — the caller
-  // handles the original rejection, but without .catch the child would reject unobserved
-  // and a runtime configured to terminate on unhandled rejections could stop the process.
-  response
-    .then((iterator) => {
-      const originalNext = iterator.next.bind(iterator);
-      iterator.next = async () => {
-        const result = await originalNext();
-        if (!result.done) {
-          onRow();
+  const thenable = response as unknown as Partial<PromiseLike<unknown>>;
+  if (typeof thenable?.then === "function") {
+    // Attached before this function returns, so it resolves ahead of any `then`/`await`
+    // the caller registers afterwards, and mutates the same resolved iterator they read.
+    // The .catch keeps the child promise handled when `response` rejects — the caller
+    // handles the original rejection, but without .catch the child would reject unobserved
+    // and a runtime configured to terminate on unhandled rejections could stop the process.
+    Promise.resolve(thenable as PromiseLike<unknown>)
+      .then((resolved) => {
+        const holder = resolved as { iterator?: unknown } | undefined;
+        const iterator = (holder?.iterator ?? holder) as
+          | { next?: () => Promise<{ done?: boolean }> }
+          | undefined;
+        if (typeof iterator?.next !== "function") {
+          return;
         }
-        return result;
+        const originalNext = iterator.next.bind(iterator);
+        iterator.next = async () => {
+          const result = await originalNext();
+          if (!result?.done) {
+            rowsCountedByResolvedIterator++;
+            onRow();
+          }
+          return result;
+        };
+      })
+      .catch(() => undefined);
+  }
+
+  const iterable = response as unknown as Partial<AsyncIterable<unknown>>;
+  const originalAsyncIterator = iterable?.[Symbol.asyncIterator];
+  if (typeof originalAsyncIterator === "function") {
+    (iterable as AsyncIterable<unknown>)[Symbol.asyncIterator] = () => {
+      const iterator = originalAsyncIterator.call(iterable);
+      return {
+        next: async () => {
+          const before = rowsCountedByResolvedIterator;
+          const result = await iterator.next();
+          if (!result.done && rowsCountedByResolvedIterator === before) {
+            onRow();
+          }
+          return result;
+        },
+        return: iterator.return?.bind(iterator)
       };
-    })
-    .catch(() => {});
+    };
+  }
+
   return response;
 }
 
@@ -148,6 +166,12 @@ class StubCache {
   // populate readDependencies (there is no single key to dedupe against), so they are
   // counted separately and added to it in getReadRowCount.
   private iteratorRowsRead = 0;
+
+  // Single-key reads sent to the underlying stub. Counted on every physical getState call,
+  // including a raw getState that bypasses getCachedState, and including reads made by a
+  // nested context, because a nested stub reads through this one. A cache hit in
+  // getCachedState sends nothing and is not counted.
+  private pointReadsSent = 0;
 
   // Fabric refuses any write in a transaction that ran a paginated query. Track it so a
   // flush fails with a clear error here, and unit tests see the same rule as a peer.
@@ -221,6 +245,7 @@ class StubCache {
         "fabric.state.key": stateKeyAttr(key)
       },
       async (span) => {
+        this.pointReadsSent++;
         const result = await this.stub.getState(key);
         span?.setAttribute("fabric.state.value_size", result?.length ?? 0);
         span?.setAttribute("fabric.state.found", (result?.length ?? 0) > 0);
@@ -233,7 +258,7 @@ class StubCache {
   getStateByRange(startKey: string, endKey: string): FabricIterable<CachedKV> {
     // No span here: this only creates an iterator (would always be ~0ms).
     // Higher-level state helpers time the full iteration.
-    return countAsyncIteratorRows(
+    return countIteratorRows(
       this.stub.getStateByRange(startKey, endKey) as FabricIterable<CachedKV>,
       () => this.iteratorRowsRead++
     );
@@ -241,7 +266,7 @@ class StubCache {
 
   getStateByPartialCompositeKey(objectType: string, attributes: string[]): FabricIterable<CachedKV> {
     // No span here: iterator creation only. See state.getObjectsByPartialCompositeKey*.
-    return countAsyncIteratorRows(
+    return countIteratorRows(
       this.stub.getStateByPartialCompositeKey(objectType, attributes) as FabricIterable<CachedKV>,
       () => this.iteratorRowsRead++
     );
@@ -255,7 +280,7 @@ class StubCache {
   ): ReturnType<ChaincodeStub["getStateByPartialCompositeKeyWithPagination"]> {
     // No span here: iterator creation only. See state.getObjectsByPartialCompositeKeyWithPagination.
     this.paginatedQueryRun = true;
-    return countAsyncIteratorRows(
+    return countIteratorRows(
       this.stub.getStateByPartialCompositeKeyWithPagination(objectType, attributes, pageSize, bookmark),
       () => this.iteratorRowsRead++
     );
@@ -263,7 +288,7 @@ class StubCache {
 
   getHistoryForKey(key: string): ReturnType<ChaincodeStub["getHistoryForKey"]> {
     // No span here: may return a Promise/iterator before work runs. See state.getObjectHistory.
-    return countHistoryRows(this.stub.getHistoryForKey(key), () => this.iteratorRowsRead++);
+    return countIteratorRows(this.stub.getHistoryForKey(key), () => this.iteratorRowsRead++);
   }
 
   async getCachedState(key: string): Promise<Uint8Array> {
@@ -558,11 +583,13 @@ class StubCache {
     return copyBytesMap(this.readDependencies);
   }
 
-  // Total rows this execution read: single keys (deduped by key) plus every row
-  // consumed from a range, partial-key, paginated or history iterator (not deduped,
-  // since each one is a separate ledger row read).
+  // Total ledger rows this execution read: every single-key read sent to the underlying
+  // stub, plus every row consumed from a range, partial-key, paginated or history iterator.
+  // Reads made by a nested context are included, because a nested stub reads through this
+  // one. Neither part is deduped, since each is a separate read from the ledger. This is the
+  // work count; getReads() is the separate read set reported to callers and is unchanged.
   getReadRowCount(): number {
-    return Object.keys(this.readDependencies).length + this.iteratorRowsRead;
+    return this.pointReadsSent + this.iteratorRowsRead;
   }
 
   getWrites(): Record<string, Uint8Array> {
