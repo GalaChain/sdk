@@ -1424,6 +1424,83 @@ describe("GalaContract.Batch", () => {
     );
   });
 
+  it("should count raw getState reads toward the reads limit", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch-raw",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "human", uniqueKey: "unique-key-3" } }
+      ]
+    });
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "GetKv", dto: { key: "test-key-1" } },
+        { method: "GetKv", dto: { key: "test-key-2" } },
+        { method: "GetKv", dto: { key: "test-key-3" } }
+      ],
+      readsLimit: 2
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([
+        transactionSuccess("robot"),
+        transactionSuccess("zerg"),
+        transactionErrorKey("BATCH_READ_LIMIT_EXCEEDED")
+      ])
+    );
+  });
+
+  it("should drop a response that would exceed the response size budget and fail the rest", async () => {
+    // Given
+    const chaincode = new TestChaincode([TestGalaContract]);
+    const batchSubmit = plainToInstance(BatchDto, {
+      uniqueKey: "unique-key-batch-bytes",
+      operations: [
+        { method: "PutKv", dto: { key: "test-key-1", value: "robot", uniqueKey: "unique-key-1" } },
+        { method: "PutKv", dto: { key: "test-key-2", value: "zerg", uniqueKey: "unique-key-2" } },
+        { method: "PutKv", dto: { key: "test-key-3", value: "x".repeat(200), uniqueKey: "unique-key-3" } },
+        { method: "PutKv", dto: { key: "test-key-4", value: "y", uniqueKey: "unique-key-4" } }
+      ]
+    });
+    await chaincode.invoke("TestGalaContract:BatchSubmit", batchSubmit.serialize());
+
+    const sizeOf = (value: string) => Buffer.byteLength(serialize(GalaChainResponse.Success(value)));
+    const limit = sizeOf("robot") + sizeOf("zerg") + 50;
+    const replaced = jest.replaceProperty(BatchDto, "EVALUATE_RESPONSE_BYTES_LIMIT", limit);
+
+    const batchEvaluate = plainToInstance(BatchDto, {
+      operations: [
+        { method: "GetCachedKv", dto: { key: "test-key-1" } },
+        { method: "GetCachedKv", dto: { key: "test-key-2" } },
+        { method: "GetCachedKv", dto: { key: "test-key-3" } },
+        { method: "GetCachedKv", dto: { key: "test-key-4" } }
+      ]
+    });
+
+    // When
+    const response = await chaincode.invoke("TestGalaContract:BatchEvaluate", batchEvaluate.serialize());
+    replaced.restore();
+
+    // Then
+    expect(response).toEqual(
+      transactionSuccess([
+        transactionSuccess("robot"),
+        transactionSuccess("zerg"),
+        transactionErrorKey("BATCH_RESPONSE_SIZE_LIMIT_EXCEEDED"),
+        transactionErrorKey("BATCH_RESPONSE_SIZE_LIMIT_EXCEEDED")
+      ])
+    );
+  });
+
   it("should count rows fetched by a paginated read toward the reads limit", async () => {
     // Given
     const chaincode = new TestChaincode([TestGalaContract]);

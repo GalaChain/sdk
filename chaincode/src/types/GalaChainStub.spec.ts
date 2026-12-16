@@ -1049,3 +1049,111 @@ describe("otel fallback parent on stub", () => {
     expect(stored).toBe(fakeSpan);
   });
 });
+
+describe("read row count", () => {
+  // A range response shaped like Fabric's: a promise of an iterator whose own async
+  // iteration awaits the promise and calls the resolved iterator's next().
+  const fabricLikeRange = (keys: string[]) => {
+    const rows = keys.map((key) => ({ key, value: Buffer.from(key) }));
+    let index = 0;
+    const iterator = {
+      next: async () =>
+        index < rows.length ? { done: false, value: rows[index++] } : { done: true, value: undefined },
+      close: async () => undefined
+    };
+    const promise = Promise.resolve(iterator) as Promise<typeof iterator> & AsyncIterable<CachedKV>;
+    promise[Symbol.asyncIterator] = () => ({
+      next: async () => {
+        const resolved = await promise;
+        return (await resolved.next()) as IteratorResult<CachedKV>;
+      }
+    });
+    return promise;
+  };
+
+  it("should count a raw getState read", async () => {
+    // Given
+    const { gcStub } = setupTest({ a: "1", b: "2" });
+
+    // When
+    await gcStub.getState("a");
+    await gcStub.getState("a");
+    await gcStub.getState("b");
+
+    // Then
+    expect(gcStub.getReadRowCount()).toEqual(3);
+    expect(Object.keys(gcStub.getReads())).toEqual([]);
+  });
+
+  it("should count rows read with explicit next() on the resolved iterator", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    internalStub.getStateByRange = jest.fn(() =>
+      fabricLikeRange(["a", "b", "c"])
+    ) as unknown as typeof internalStub.getStateByRange;
+
+    // When
+    const iterator = (await gcStub.getStateByRange("a", "z")) as unknown as {
+      next: () => Promise<{ done?: boolean }>;
+    };
+    while (!(await iterator.next()).done) {
+      // consume
+    }
+
+    // Then
+    expect(gcStub.getReadRowCount()).toEqual(3);
+  });
+
+  it("should count each row once when Fabric's async iteration goes through the resolved iterator", async () => {
+    // Given
+    const { internalStub, gcStub } = setupTest();
+    internalStub.getStateByRange = jest.fn(() =>
+      fabricLikeRange(["a", "b", "c"])
+    ) as unknown as typeof internalStub.getStateByRange;
+
+    // When
+    const keys: string[] = [];
+    for await (const kv of gcStub.getStateByRange("a", "z")) {
+      keys.push(kv.key);
+    }
+
+    // Then
+    expect(keys).toEqual(["a", "b", "c"]);
+    expect(gcStub.getReadRowCount()).toEqual(3);
+  });
+
+  it("should charge rows an overlay hides from the caller", async () => {
+    // Given
+    const objectType = "TEST";
+    const { internalStub, gcStub } = setupTest();
+    const key1 = internalStub.createCompositeKey(objectType, ["1"]);
+    const key2 = internalStub.createCompositeKey(objectType, ["2"]);
+    await internalStub.putState(key1, Buffer.from("one"));
+    await internalStub.putState(key2, Buffer.from("two"));
+    await gcStub.deleteState(key1);
+
+    // When
+    const keys: string[] = [];
+    for await (const kv of gcStub.getCachedStateByPartialCompositeKey(objectType, [])) {
+      keys.push(kv.key);
+    }
+
+    // Then
+    expect(keys).toEqual([key2]);
+    expect(gcStub.getReadRowCount()).toEqual(2);
+  });
+
+  it("should count a nested context's reads in the enclosing stub", async () => {
+    // Given
+    const { gcStub } = setupTest({ a: "1", b: "2" });
+    const nested = createGalaChainStub(gcStub, true, 0);
+
+    // When
+    await nested.getCachedState("a");
+    await nested.getState("b");
+
+    // Then
+    expect(nested.getReadRowCount()).toEqual(2);
+    expect(gcStub.getReadRowCount()).toEqual(2);
+  });
+});

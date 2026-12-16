@@ -508,6 +508,13 @@ export class BatchDto extends ChainCallDTO {
   public static readonly WRITES_HARD_LIMIT: number = 100_000;
   public static readonly READS_DEFAULT_LIMIT: number = 10_000;
   public static readonly READS_HARD_LIMIT: number = 100_000;
+  /**
+   * Total serialized size of the responses a batch evaluate keeps, in bytes. A response that
+   * would take the total past this limit is not kept: it and every later operation in the
+   * batch fail with an error saying the operation can be repeated in a smaller batch. The
+   * limit sits well below the peer's maximum response size.
+   */
+  public static readonly EVALUATE_RESPONSE_BYTES_LIMIT: number = 16 * 1024 * 1024;
 
   @JSONSchema({
     description:

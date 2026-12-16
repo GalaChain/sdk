@@ -108,6 +108,105 @@ export function winstonConfig(): winston.LoggerOptions {
   return logger;
 }
 
+/**
+ * Opt-in redaction for the transaction logs written through GalaLoggerInstance.
+ *
+ * Off by default, so existing log output is unchanged. Deployments whose log audience should
+ * not see request content set `LOG_REDACTION=true`. Then:
+ *
+ * - DTO and result metadata in timeline records keeps its structure, but every value whose
+ *   field name is not in the allowlist is replaced with `[redacted]`. The allowlist is
+ *   `LOG_REDACTION_ALLOWED_FIELDS` (comma-separated field names), or
+ *   {@link DEFAULT_LOG_REDACTION_ALLOWED_FIELDS} when that is not set.
+ * - Raw transaction parameters are replaced with their length.
+ * - Identifiers are masked in every message and error text, including exception messages
+ *   and stacks: user aliases (`eth|…`, `client|…`, `service|…`, `ton|…`), Ethereum
+ *   addresses, and long hex or base64 values such as public keys and signatures.
+ *   Transaction ids (64 hex characters) are kept so records can still be correlated.
+ *
+ * Access to and retention of the logs remain the deployment's responsibility.
+ */
+export interface LogRedactionConfig {
+  enabled: boolean;
+  allowedFields: ReadonlySet<string>;
+}
+
+export const DEFAULT_LOG_REDACTION_ALLOWED_FIELDS: ReadonlyArray<string> = ["dtoOperation", "dtoExpiresAt"];
+
+export const REDACTED = "[redacted]";
+
+// Redaction stops descending past this depth and replaces the rest with REDACTED, so a
+// deeply nested value cannot make redaction itself expensive.
+const MAX_REDACTION_DEPTH = 16;
+
+export function logRedactionConfig(
+  env: Record<string, string | undefined> = process.env
+): LogRedactionConfig {
+  const enabled = env.LOG_REDACTION?.toLowerCase() === "true";
+  const configured = env.LOG_REDACTION_ALLOWED_FIELDS;
+  const allowedFields = new Set(
+    configured === undefined
+      ? DEFAULT_LOG_REDACTION_ALLOWED_FIELDS
+      : configured
+          .split(",")
+          .map((field) => field.trim())
+          .filter((field) => field.length > 0)
+  );
+  return { enabled, allowedFields };
+}
+
+/**
+ * Keep the structure of a logged value but replace every value whose field name is not
+ * allowed. Objects and arrays are descended into, so a wrapper such as `{ dto: … }` shows its
+ * nested field names; a value outside any allowed field becomes REDACTED.
+ */
+export function redactFields(value: unknown, allowedFields: ReadonlySet<string>, depth = 0): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (depth >= MAX_REDACTION_DEPTH) {
+    return REDACTED;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactFields(item, allowedFields, depth + 1));
+  }
+  if (typeof value === "object") {
+    const redacted: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+      if (allowedFields.has(key)) {
+        redacted[key] = field;
+      } else if (field !== null && typeof field === "object") {
+        redacted[key] = redactFields(field, allowedFields, depth + 1);
+      } else {
+        redacted[key] = field === undefined ? undefined : REDACTED;
+      }
+    }
+    return redacted;
+  }
+  return REDACTED;
+}
+
+const identifierPatterns: ReadonlyArray<[RegExp, string]> = [
+  // User aliases. The prefix stays, so the kind of identity remains visible.
+  [/\b(eth|client|service|ton)\|[^\s"'`,;()[\]{}<>]+/g, `$1|${REDACTED}`],
+  // Ethereum addresses with a 0x prefix.
+  [/\b0x[0-9a-fA-F]{40,}\b/g, `0x${REDACTED}`],
+  // Long hex values: public keys (66 or 130 characters), signatures and similar. Exactly
+  // 64 characters is left alone, because that is the length of a transaction id.
+  [/\b(?:[0-9a-fA-F]{65,}|[0-9a-fA-F]{40,63})\b/g, REDACTED],
+  // Long base64 values (public keys, signatures). Requiring a digit or '+' keeps ordinary
+  // long words and file paths in stack traces (letters and '/') from matching.
+  [/(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]*[0-9+])[A-Za-z0-9+/]{43,}={0,2}/g, REDACTED]
+];
+
+/** Mask user aliases, addresses, keys and signatures in free text. */
+export function maskIdentifiers(text: string): string {
+  return identifierPatterns.reduce(
+    (masked, [pattern, replacement]) => masked.replace(pattern, replacement),
+    text
+  );
+}
+
 export const createLoggerInstance = (ctx: Context): Logger =>
   logger.getLogger(ctx.stub.getFunctionAndParameters().fcn);
 
@@ -128,6 +227,8 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
   public instance: Logger;
   private readonly prefix: string;
   private readonly ctx: GalaChainContext;
+
+  private readonly redaction: LogRedactionConfig = logRedactionConfig();
 
   private readonly uniqueId: string = nanoid();
   private readonly createdAt: bigint = hrtime.bigint();
@@ -165,9 +266,16 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
       creator: this.ctx.stub?.getCreator()?.mspid,
       txId: this.ctx?.stub?.getTxID(),
       chaincode: fcn?.fcn,
-      parameters: batchIndex === undefined ? fcn?.params : [],
+      parameters: this.loggedParameters(batchIndex === undefined ? fcn?.params : []),
       createdAt: this.createdAtDate
     };
+  }
+
+  private loggedParameters(params: string[]): string[] {
+    if (!this.redaction.enabled || !Array.isArray(params)) {
+      return params;
+    }
+    return params.map((param) => `${REDACTED} (${String(param).length} chars)`);
   }
 
   private get commonMeta(): ILoggerCommons {
@@ -222,10 +330,17 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
     msg: string | (Record<string, unknown> & { message: string })
   ) {
     const timestamp = Date.now();
-    const record =
+    const record: Record<string, unknown> & { level: string; message: string } =
       typeof msg === "string"
         ? { timestamp, level, message: `${this.prefix} ${msg}` }
         : { timestamp, ...msg, level, message: msg["message"] };
+
+    if (this.redaction.enabled) {
+      record.message = maskIdentifiers(String(record.message));
+      if (typeof record.stack === "string") {
+        record.stack = maskIdentifiers(record.stack);
+      }
+    }
 
     this.instance.log(record);
   }
@@ -264,7 +379,9 @@ export class GalaLoggerInstanceImpl implements GalaLoggerInstance {
       // special case for cron call to prevent bloated logs
       const isContractAPIRequest = this.ctx?.stub?.getFunctionAndParameters()?.fcn.endsWith("GetContractAPI");
       if (!isContractAPIRequest) {
-        args.metaData = metaData;
+        args.metaData = this.redaction.enabled
+          ? (redactFields(metaData, this.redaction.allowedFields) as unknown[] | undefined)
+          : metaData;
         args.info = this.commonMeta;
       }
 

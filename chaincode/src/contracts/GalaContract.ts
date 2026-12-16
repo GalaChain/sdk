@@ -33,6 +33,7 @@ import {
   ValidationFailedError,
   createValidDTO,
   isValidUserAlias,
+  serialize,
   signatures
 } from "@gala-chain/api";
 import { Contract } from "fabric-contract-api";
@@ -65,6 +66,15 @@ export class BatchReadLimitExceededError extends ValidationFailedError {
   constructor(readsLimit: number) {
     super(
       `Batch reads limit of ${readsLimit} keys exceeded. ` +
+        `This operation can be repeated with a smaller batch.`
+    );
+  }
+}
+
+export class BatchResponseSizeLimitExceededError extends ValidationFailedError {
+  constructor(bytesLimit: number) {
+    super(
+      `Batch evaluate response size limit of ${bytesLimit} bytes exceeded. ` +
         `This operation can be repeated with a smaller batch.`
     );
   }
@@ -510,6 +520,9 @@ export abstract class GalaContract extends Contract {
     const softReadsLimit = batchDto.readsLimit ?? BatchDto.READS_DEFAULT_LIMIT;
     const readsLimit = Math.min(softReadsLimit, BatchDto.READS_HARD_LIMIT);
     let readsCount = 0;
+    const responseBytesLimit = BatchDto.EVALUATE_RESPONSE_BYTES_LIMIT;
+    let responseBytes = 0;
+    let responseBytesExceeded = false;
 
     for (const [index, op] of batchDto.operations.entries()) {
       const response = await ctx.otel.send(
@@ -533,6 +546,9 @@ export abstract class GalaContract extends Contract {
             if (readsCount >= readsLimit) {
               throw new BatchReadLimitExceededError(readsLimit);
             }
+            if (responseBytesExceeded) {
+              throw new BatchResponseSizeLimitExceededError(responseBytesLimit);
+            }
 
             const method = getApiMethod(
               this,
@@ -554,6 +570,21 @@ export abstract class GalaContract extends Contract {
           // Each operation gets a fresh sandbox, so its read set reflects only the
           // rows that operation read. Sum it into the running total across the batch.
           readsCount += sandboxCtx.stub.getReadRowCount();
+
+          // Measure the response before keeping it. A response that would take the batch
+          // past its response size budget is dropped and replaced with an error, and every
+          // later operation fails without running, so the kept responses never exceed it.
+          if (!responseBytesExceeded) {
+            const size = Buffer.byteLength(serialize(opResponse));
+            if (responseBytes + size > responseBytesLimit) {
+              responseBytesExceeded = true;
+              opResponse = GalaChainResponse.Error(
+                new BatchResponseSizeLimitExceededError(responseBytesLimit)
+              );
+            } else {
+              responseBytes += size;
+            }
+          }
 
           const nestedFailed = GalaChainResponse.isError(opResponse);
           span?.setAttribute("gala.batch.op_success", !nestedFailed);
