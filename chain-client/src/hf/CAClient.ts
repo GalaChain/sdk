@@ -488,6 +488,26 @@ function assertStillCurrent(provisioningScope: string, userId: string, generatio
   }
 }
 
+// Writes an enrollment result only while its generation is current, and takes it back out if an
+// invalidation landed while the write was in progress.
+async function putIfStillCurrent(
+  wallet: Wallet,
+  provisioningScope: string,
+  userId: string,
+  generation: number,
+  identity: Identity
+): Promise<void> {
+  assertStillCurrent(provisioningScope, userId, generation);
+  await wallet.put(userId, identity);
+  if (currentGeneration(provisioningScope, userId) !== generation) {
+    const stored = await wallet.get(userId);
+    if (stored !== undefined && sameCertificate(stored, identity)) {
+      await wallet.remove(userId);
+    }
+    throw new IdentityInvalidatedError(userId);
+  }
+}
+
 function sameCertificate(a: Identity, b: Identity): boolean {
   const certificateOf = (identity: Identity) =>
     (identity as { credentials?: { certificate?: string } }).credentials?.certificate;
@@ -603,8 +623,7 @@ export async function enrollUser(
       mspId: orgMspId,
       type: "X.509"
     };
-    assertStillCurrent(provisioningScope, userId, generation);
-    await wallet.put(userId, x509Identity);
+    await putIfStillCurrent(wallet, provisioningScope, userId, generation, x509Identity);
 
     return x509Identity;
   })().finally(() => {
@@ -645,8 +664,7 @@ async function reenrollUser(
     mspId: orgMspId,
     type: "X.509"
   };
-  assertStillCurrent(provisioningScope, userId, generation);
-  await wallet.put(userId, x509Identity);
+  await putIfStillCurrent(wallet, provisioningScope, userId, generation, x509Identity);
 
   return x509Identity;
 }

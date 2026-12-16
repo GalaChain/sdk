@@ -843,6 +843,30 @@ describe("enrollment retry", () => {
     ).toThrow('Unsupported credentialCheck "sometimes"');
   });
 
+  it("takes back an admin identity whose wallet write overlapped an invalidation", async () => {
+    // Given a wallet whose first admin write is still in progress
+    enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
+    const client = new CAClient("OrgWriteRace", "admin", "pw", orgProfile("OrgWriteRace"));
+    const wallet = await client.wallet;
+    const put = wallet.put.bind(wallet);
+    let finishPut: () => void = () => undefined;
+    jest.spyOn(wallet, "put").mockImplementationOnce(async (id, identity) => {
+      await new Promise<void>((resolve) => (finishPut = resolve));
+      await put(id, identity);
+    });
+    const firstReady = client.isReady();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // When the admin is invalidated while that write is in progress
+    await client.invalidateIdentity("admin");
+    finishPut();
+
+    // Then the overlapping enrollment is rejected and its identity is not left in the wallet
+    await expect(firstReady).rejects.toThrow("invalidated while it was being provisioned");
+    expect(await wallet.get("admin")).toBeUndefined();
+  });
+
   it("does not let a stale refresh write over a newer invalidation", async () => {
     // Given a provisioned user whose refresh is still running
     enroll.mockImplementation(async ({ enrollmentID }: { enrollmentID: string }) => enrolled(enrollmentID));
