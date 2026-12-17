@@ -20,6 +20,7 @@ import {
   SubmitCallDTO,
   TokenBalance,
   UpdatePublicKeyDto,
+  UpdateUserRolesDto,
   UserAlias,
   UserProfile,
   UserRef,
@@ -218,8 +219,12 @@ describe("eth| user migrates to ML-DSA-65", () => {
     );
 
     // Profile is moved to the address of the ML-DSA-65 key, and keeps the alias
-    expect(await getUserProfile(chaincode, mlDsaAddress)).toEqual(
-      transactionSuccess(expect.objectContaining({ alias: userAlias, ethAddress: mlDsaAddress }))
+    const profile = await getUserProfile(chaincode, mlDsaAddress);
+    expect(profile).toEqual(transactionSuccess(expect.objectContaining({ alias: userAlias })));
+
+    // An ML-DSA-65 key has no Ethereum address
+    expect(profile).not.toEqual(
+      transactionSuccess(expect.objectContaining({ ethAddress: expect.anything() }))
     );
 
     // Profile at the secp256k1 address is invalidated
@@ -240,10 +245,12 @@ describe("eth| user migrates to ML-DSA-65", () => {
       transactionSuccess(
         expect.objectContaining({
           alias: userAlias,
-          ethAddress: mlDsaAddress,
           roles: Array.from(UserProfile.DEFAULT_ROLES).sort()
         })
       )
+    );
+    expect(response).not.toEqual(
+      transactionSuccess(expect.objectContaining({ ethAddress: expect.anything() }))
     );
   });
 
@@ -459,6 +466,25 @@ describe("client| user migrates to ML-DSA-65", () => {
 
     // Then
     expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
+  });
+  it("should keep the profile at the ML-DSA-65 address when roles change", async () => {
+    // Given
+    const roles = [...UserProfile.DEFAULT_ROLES, "CUSTOM_ROLE"].sort();
+    const dto = (await createValidSubmitDTO(UpdateUserRolesDto, { user: userAlias, roles }))
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:UpdateUserRoles")
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdateUserRoles", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+    expect(await getUserProfile(chaincode, mlDsaAddress)).toEqual(
+      transactionSuccess(expect.objectContaining({ alias: userAlias, roles }))
+    );
+    expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(mlDsaKey, userAlias))).toEqual(
+      transactionSuccess(userAlias)
+    );
   });
 });
 

@@ -91,11 +91,12 @@ export class PublicKeyService {
     ctx: GalaChainContext,
     userAlias: UserAlias,
     roles: string[] | undefined,
-    address: { ethAddress?: string } | undefined,
+    address: { ethAddress?: string; address?: string } | undefined,
     signers: UserAlias[] | undefined,
     signatureQuorum: number
   ): Promise<void> {
-    const upKeyPart = address?.ethAddress ?? userAlias;
+    // `address` keys the profile without making it an Ethereum address (ML-DSA-65 keys)
+    const upKeyPart = address?.ethAddress ?? address?.address ?? userAlias;
     const key = PublicKeyService.getUserProfileKey(ctx, upKeyPart);
     const obj = new UserProfile();
     obj.alias = userAlias;
@@ -112,6 +113,20 @@ export class PublicKeyService {
 
     const data = Buffer.from(obj.serialize());
     await ctx.stub.putState(key, data);
+  }
+
+  /**
+   * An ML-DSA-65 key has an address, which keys its user profile, but no Ethereum
+   * address: nobody holds a secp256k1 key for it on Ethereum. So the profile's
+   * ethAddress is left unset.
+   */
+  private static profileAddress(
+    publicKey: string | undefined,
+    address: string
+  ): { ethAddress?: string; address?: string } {
+    return publicKey !== undefined && signatures.mlDsa65.isPublicKey(publicKey)
+      ? { address }
+      : { ethAddress: address };
   }
 
   public static async invalidateUserProfile(ctx: GalaChainContext, address: string): Promise<void> {
@@ -479,7 +494,7 @@ export class PublicKeyService {
       await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
     }
 
-    const addressObj = signers ? {} : { ethAddress: address };
+    const addressObj = signers ? {} : PublicKeyService.profileAddress(publicKey, address);
 
     // Keep roles already assigned to a provisional profile being upgraded;
     // otherwise assign the default roles for a fresh registration.
@@ -529,7 +544,12 @@ export class PublicKeyService {
     }
 
     const currentPublicKeyObj = await PublicKeyService.getPublicKey(ctx, userAlias);
-    const oldAddress = ctx.callingUserAddress;
+    // An ML-DSA-65 user has no Ethereum address, and was authenticated against the stored key
+    const currentKey = currentPublicKeyObj?.publicKey;
+    const oldAddress =
+      currentKey !== undefined && signatures.mlDsa65.isPublicKey(currentKey)
+        ? PublicKeyService.getUserAddress(currentKey)
+        : ctx.callingUserAddress;
 
     // If public key exists, verify ownership by checking address match
     if (currentPublicKeyObj !== undefined) {
@@ -587,7 +607,7 @@ export class PublicKeyService {
 
     const newNormalizedPublicKey = PublicKeyService.normalizePublicKey(newPublicKey);
 
-    const addressObj = { ethAddress: newAddress };
+    const addressObj = PublicKeyService.profileAddress(newPublicKey, newAddress);
 
     // Keep the roles already granted to a provisional role-only profile at the
     // new address by merging them into the rotated profile, the same way
@@ -655,7 +675,8 @@ export class PublicKeyService {
       ctx,
       user,
       Array.from(newRolesSet).sort(),
-      userProfile,
+      // the profile of an ML-DSA-65 user has no ethAddress, but is still keyed by address
+      { ethAddress: userProfile.ethAddress, address },
       userProfile.signers,
       userProfile.signatureQuorum
     );
