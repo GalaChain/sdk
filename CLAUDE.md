@@ -52,7 +52,7 @@ GalaChain SDK is a TypeScript monorepo for blockchain development on Hyperledger
 - **Chain Objects**: Validated data objects stored on blockchain (extend ChainObject)
 - **DTOs**: Data Transfer Objects for API communication with validation decorators
 - **GalaChainContext**: Extended chaincode context with additional utilities
-- **Authentication**: secp256k1 signatures (Ethereum-compatible, including EIP-712 typed data) and ML-DSA-65 (post-quantum, after key rotation via UpdatePublicKey)
+- **Authentication**: secp256k1 signatures (Ethereum-compatible, including EIP-712 typed data) and ML-DSA-65 (post-quantum, registered with RegisterUser or rotated to with UpdatePublicKey)
 
 ### Key Functional Areas
 The chaincode package is organized by business domains:

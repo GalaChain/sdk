@@ -48,13 +48,14 @@ import { PublicKeyContract } from "./PublicKeyContract";
 import { getPublicKey, getUserProfile } from "./authenticate.testutils.spec";
 
 /**
- * A user moves from a secp256k1 key to an ML-DSA-65 key.
+ * A user moves from a secp256k1 key to an ML-DSA-65 key, or registers with one.
  *
  * Each top-level describe block is one story. Its tests share one chaincode and run
  * in order, each one continuing from the state the previous one left.
  *
  * What the flow shows:
- * - A user switches to ML-DSA-65 only with UpdatePublicKey, and keeps the alias.
+ * - An existing user switches to ML-DSA-65 with UpdatePublicKey, and keeps the alias.
+ *   A new client| user may register with an ML-DSA-65 key directly.
  * - An ML-DSA-65 key cannot be recovered from a signature, and is too large to send
  *   with every call, so ML-DSA-65 DTOs carry signerAddress. The chain verifies them
  *   against the key stored for the user. signerPublicKey with an ML-DSA-65 key is
@@ -396,20 +397,6 @@ describe("client| user migrates to ML-DSA-65", () => {
   const mlDsaKey = signatures.mlDsa65.genKeyPair();
   const mlDsaAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
 
-  it("should reject registration with an ML-DSA-65 key", async () => {
-    // Given
-    const dto = await registerUserDto(userAlias, mlDsaKey);
-
-    // When
-    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
-
-    // Then
-    expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
-    expect(response).toEqual(
-      transactionErrorMessageContains("Registration with an ML-DSA-65 key is not supported")
-    );
-  });
-
   it("should register the user with a secp256k1 key", async () => {
     // Given
     const dto = await registerUserDto(userAlias, secpKey);
@@ -488,6 +475,77 @@ describe("client| user migrates to ML-DSA-65", () => {
   });
 });
 
+describe("client| user registers with ML-DSA-65", () => {
+  const chaincode = new TestChaincode([PublicKeyContract, TestContract]);
+
+  const userAlias = asValidUserAlias(`client|user-${randomUUID()}`);
+  const mlDsaKey = signatures.mlDsa65.genKeyPair();
+  const mlDsaAddress = signatures.mlDsa65.getAddress(mlDsaKey.publicKey);
+
+  it("should reject registration when the new-key proof is signed by a different ML-DSA-65 key", async () => {
+    // Given
+    const otherKey = signatures.mlDsa65.genKeyPair();
+    const dto = await registerUserDto(userAlias, { ...otherKey, publicKey: mlDsaKey.publicKey });
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("VALIDATION_FAILED"));
+    expect(response).toEqual(transactionErrorMessageContains("Invalid ML-DSA-65 public key signature"));
+  });
+
+  it("should register the user with an ML-DSA-65 key", async () => {
+    // Given
+    const dto = await registerUserDto(userAlias, mlDsaKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(userAlias));
+    expect(await getPublicKey(chaincode, userAlias)).toEqual(
+      transactionSuccess({ publicKey: PublicKeyService.normalizePublicKey(mlDsaKey.publicKey) })
+    );
+  });
+
+  it("should accept the alias or the address as signerAddress", async () => {
+    // When & Then
+    expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(mlDsaKey, userAlias))).toEqual(
+      transactionSuccess(userAlias)
+    );
+    expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(mlDsaKey, mlDsaAddress))).toEqual(
+      transactionSuccess(userAlias)
+    );
+  });
+
+  it("should return a profile without ethAddress", async () => {
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:GetMyProfile",
+      getMyProfileDto(mlDsaKey, mlDsaAddress)
+    );
+
+    // Then
+    expect(response).toEqual(transactionSuccess(expect.objectContaining({ alias: userAlias })));
+    expect(response).not.toEqual(
+      transactionSuccess(expect.objectContaining({ ethAddress: expect.anything() }))
+    );
+  });
+
+  it("should reject registering the same ML-DSA-65 key under another alias", async () => {
+    // Given
+    const otherAlias = asValidUserAlias(`client|user-${randomUUID()}`);
+    const dto = await registerUserDto(otherAlias, mlDsaKey);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorMessageContains("User profile is already saved"));
+  });
+});
+
 describe("secp256k1 user (no ML-DSA-65): the stored-key comparison protects it too", () => {
   const state: Record<string, string> = {};
   const chaincode = new TestChaincode([PublicKeyContract, TestContract], state);
@@ -544,9 +602,8 @@ describe("assets sent to the address of an ML-DSA-65 key", () => {
   });
   balance.addQuantity(new BigNumber(1));
 
-  const chaincode = new TestChaincode([PublicKeyContract, TestContract], {
-    [balance.getCompositeKey()]: balance.serialize()
-  });
+  const state: Record<string, string> = { [balance.getCompositeKey()]: balance.serialize() };
+  const chaincode = new TestChaincode([PublicKeyContract, TestContract], state);
 
   it("should not block the rotation", async () => {
     // Given
@@ -569,6 +626,25 @@ describe("assets sent to the address of an ML-DSA-65 key", () => {
     expect(await chaincode.invoke("TestContract:WhoAmI", await whoAmIDto(mlDsaKey, userAlias))).toEqual(
       transactionSuccess(userAlias)
     );
+  });
+
+  it("should not block registration with an ML-DSA-65 key", async () => {
+    // Given
+    const newUserAlias = asValidUserAlias(`client|user-${randomUUID()}`);
+    const newKey = signatures.mlDsa65.genKeyPair();
+    const newAddress = signatures.mlDsa65.getAddress(newKey.publicKey);
+    const newBalance = new TokenBalance({ ...balance, owner: asValidUserAlias(`eth|${newAddress}`) });
+    newBalance.addQuantity(new BigNumber(1));
+    state[newBalance.getCompositeKey()] = newBalance.serialize();
+
+    // When
+    const response = await chaincode.invoke(
+      "PublicKeyContract:RegisterUser",
+      await registerUserDto(newUserAlias, newKey)
+    );
+
+    // Then
+    expect(response).toEqual(transactionSuccess(newUserAlias));
   });
 });
 

@@ -842,7 +842,12 @@ export class RegisterUserDto extends SubmitCallDTO {
   @RejectMixedPublicKeyAndSigners()
   user: UserAlias;
 
-  @JSONSchema({ description: "Public secp256k1 key (compact or non-compact, hex or base64)." })
+  @JSONSchema({
+    description:
+      "Public key: a secp256k1 key (compact or non-compact, hex or base64), " +
+      "or an ML-DSA-65 key (1952 bytes, hex or base64). " +
+      "A user with an ML-DSA-65 key signs DTOs with signerAddress, not signerPublicKey."
+  })
   @ValidateIf((o) => !o.signers)
   @IsString()
   @IsNotEmpty()

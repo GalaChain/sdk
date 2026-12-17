@@ -396,13 +396,6 @@ export class PublicKeyService {
       throw new ValidationFailedError("Cannot use both publicKey and signers");
     }
 
-    if (publicKey && signatures.mlDsa65.isPublicKey(publicKey)) {
-      throw new ValidationFailedError(
-        "Registration with an ML-DSA-65 key is not supported. Register with a secp256k1 key, " +
-          "then rotate to the ML-DSA-65 key with UpdatePublicKey."
-      );
-    }
-
     const isMultisig = signers && !publicKey;
 
     if (!isMultisig && signatureQuorum !== 1) {
@@ -442,7 +435,8 @@ export class PublicKeyService {
         publicKey
       );
       if (!isSignatureValid) {
-        throw new ValidationFailedError(`Invalid secp256k1 public key signature`);
+        const scheme = signatures.mlDsa65.isPublicKey(publicKey) ? "ML-DSA-65" : "secp256k1";
+        throw new ValidationFailedError(`Invalid ${scheme} public key signature`);
       }
     }
 
@@ -481,8 +475,9 @@ export class PublicKeyService {
     // eth| alias to the provided alias. Reject it while the eth| alias still
     // holds state that the new alias could not reach, so the owner moves or
     // uses it first. Only skipped when the address registers under its own
-    // eth| alias, where there is no such transition.
-    if (publicKey && !signers) {
+    // eth| alias, where there is no such transition, and for an ML-DSA-65 key,
+    // for the reason given in updatePublicKey.
+    if (publicKey && !signers && !signatures.mlDsa65.isPublicKey(publicKey)) {
       const selfCustodyAlias = asValidUserAlias(`eth|${address}`);
       if (userAlias !== selfCustodyAlias) {
         await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, selfCustodyAlias);
