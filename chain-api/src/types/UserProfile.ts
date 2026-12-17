@@ -74,7 +74,9 @@ export class UserProfile extends ChainObject {
   alias: UserAlias;
 
   @JSONSchema({
-    description: `Eth address of the user.`
+    description:
+      "Ethereum address of the user's secp256k1 key. " +
+      "Not set for an ML-DSA-65 key, which has no Ethereum address."
   })
   @IsOptional()
   @IsEthAddress()

@@ -14,12 +14,21 @@
  */
 import eth from "./eth";
 import { ethereumPersonalSignPrefix, getPayloadToSign, personalSignMessage } from "./getPayloadToSign";
+import mlDsa65 from "./mlDsa65";
 
+/** Verifies a secp256k1 or ML-DSA-65 signature, depending on the public key type. */
 function isValidSignature(signature: string, obj: object, publicKey: string): boolean {
+  if (mlDsa65.isPublicKey(publicKey)) {
+    return mlDsa65.isValid(signature, obj, publicKey);
+  }
   return eth.isValid(signature, obj, publicKey);
 }
 
+/** Signs with a secp256k1 or ML-DSA-65 key, depending on the private key type. */
 function getSignature(obj: object, privateKey: string | Buffer): string {
+  if (typeof privateKey === "string" && mlDsa65.isSecretKey(privateKey)) {
+    return mlDsa65.getSignature(obj, privateKey);
+  }
   const keyBuff = typeof privateKey === "string" ? eth.normalizePrivateKey(privateKey) : privateKey;
   return eth.getSignature(obj, keyBuff);
 }
@@ -30,5 +39,6 @@ export default {
   getPayloadToSign,
   personalSignMessage,
   isValidSignature,
-  getSignature
+  getSignature,
+  mlDsa65
 } as const;

@@ -91,11 +91,12 @@ export class PublicKeyService {
     ctx: GalaChainContext,
     userAlias: UserAlias,
     roles: string[] | undefined,
-    address: { ethAddress?: string } | undefined,
+    address: { ethAddress?: string; address?: string } | undefined,
     signers: UserAlias[] | undefined,
     signatureQuorum: number
   ): Promise<void> {
-    const upKeyPart = address?.ethAddress ?? userAlias;
+    // `address` keys the profile without making it an Ethereum address (ML-DSA-65 keys)
+    const upKeyPart = address?.ethAddress ?? address?.address ?? userAlias;
     const key = PublicKeyService.getUserProfileKey(ctx, upKeyPart);
     const obj = new UserProfile();
     obj.alias = userAlias;
@@ -114,6 +115,20 @@ export class PublicKeyService {
     await ctx.stub.putState(key, data);
   }
 
+  /**
+   * An ML-DSA-65 key has an address, which keys its user profile, but no Ethereum
+   * address: nobody holds a secp256k1 key for it on Ethereum. So the profile's
+   * ethAddress is left unset.
+   */
+  private static profileAddress(
+    publicKey: string | undefined,
+    address: string
+  ): { ethAddress?: string; address?: string } {
+    return publicKey !== undefined && signatures.mlDsa65.isPublicKey(publicKey)
+      ? { address }
+      : { ethAddress: address };
+  }
+
   public static async invalidateUserProfile(ctx: GalaChainContext, address: string): Promise<void> {
     const key = PublicKeyService.getUserProfileKey(ctx, address);
     const userProfile = await createValidChainObject(UserProfile, {
@@ -127,6 +142,9 @@ export class PublicKeyService {
   }
 
   public static getUserAddress(publicKey: string): string {
+    if (signatures.mlDsa65.isPublicKey(publicKey)) {
+      return signatures.mlDsa65.getAddress(publicKey);
+    }
     return signatures.getEthAddress(signatures.getNonCompactHexPublicKey(publicKey));
   }
 
@@ -417,7 +435,8 @@ export class PublicKeyService {
         publicKey
       );
       if (!isSignatureValid) {
-        throw new ValidationFailedError(`Invalid secp256k1 public key signature`);
+        const scheme = signatures.mlDsa65.isPublicKey(publicKey) ? "ML-DSA-65" : "secp256k1";
+        throw new ValidationFailedError(`Invalid ${scheme} public key signature`);
       }
     }
 
@@ -456,8 +475,9 @@ export class PublicKeyService {
     // eth| alias to the provided alias. Reject it while the eth| alias still
     // holds state that the new alias could not reach, so the owner moves or
     // uses it first. Only skipped when the address registers under its own
-    // eth| alias, where there is no such transition.
-    if (publicKey && !signers) {
+    // eth| alias, where there is no such transition, and for an ML-DSA-65 key,
+    // for the reason given in updatePublicKey.
+    if (publicKey && !signers && !signatures.mlDsa65.isPublicKey(publicKey)) {
       const selfCustodyAlias = asValidUserAlias(`eth|${address}`);
       if (userAlias !== selfCustodyAlias) {
         await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, selfCustodyAlias);
@@ -469,7 +489,7 @@ export class PublicKeyService {
       await PublicKeyService.putPublicKey(ctx, publicKey, userAlias);
     }
 
-    const addressObj = signers ? {} : { ethAddress: address };
+    const addressObj = signers ? {} : PublicKeyService.profileAddress(publicKey, address);
 
     // Keep roles already assigned to a provisional profile being upgraded;
     // otherwise assign the default roles for a fresh registration.
@@ -519,7 +539,12 @@ export class PublicKeyService {
     }
 
     const currentPublicKeyObj = await PublicKeyService.getPublicKey(ctx, userAlias);
-    const oldAddress = ctx.callingUserAddress;
+    // An ML-DSA-65 user has no Ethereum address, and was authenticated against the stored key
+    const currentKey = currentPublicKeyObj?.publicKey;
+    const oldAddress =
+      currentKey !== undefined && signatures.mlDsa65.isPublicKey(currentKey)
+        ? PublicKeyService.getUserAddress(currentKey)
+        : ctx.callingUserAddress;
 
     // If public key exists, verify ownership by checking address match
     if (currentPublicKeyObj !== undefined) {
@@ -565,14 +590,19 @@ export class PublicKeyService {
     // would leave that state unreachable under the alias, so reject the
     // rotation until the owner moves or uses it first. Skipped when the alias
     // is that same eth| alias, where there is no such transition.
+    //
+    // Skipped also for an ML-DSA-65 key. Such a key cannot act as the eth| user of
+    // its address (it authenticates only against a stored key), so state held there
+    // is unreachable with or without the rotation. The check would protect nothing,
+    // and would let anyone block the rotation by sending assets to the address.
     const newSelfCustodyAlias = asValidUserAlias(`eth|${newAddress}`);
-    if (userAlias !== newSelfCustodyAlias) {
+    if (userAlias !== newSelfCustodyAlias && !signatures.mlDsa65.isPublicKey(newPublicKey)) {
       await PublicKeyService.ensureAddressHoldsNoOrphanableState(ctx, newSelfCustodyAlias);
     }
 
     const newNormalizedPublicKey = PublicKeyService.normalizePublicKey(newPublicKey);
 
-    const addressObj = { ethAddress: newAddress };
+    const addressObj = PublicKeyService.profileAddress(newPublicKey, newAddress);
 
     // Keep the roles already granted to a provisional role-only profile at the
     // new address by merging them into the rotated profile, the same way
@@ -640,7 +670,8 @@ export class PublicKeyService {
       ctx,
       user,
       Array.from(newRolesSet).sort(),
-      userProfile,
+      // the profile of an ML-DSA-65 user has no ethAddress, but is still keyed by address
+      { ethAddress: userProfile.ethAddress, address },
       userProfile.signers,
       userProfile.signatureQuorum
     );

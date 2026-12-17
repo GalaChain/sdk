@@ -16,7 +16,7 @@ import { signatures } from "../utils";
 import { asValidUserAlias } from "./UserAlias";
 import { UpdatePublicKeyDto, createValidSubmitDTO } from "./dtos";
 
-it("should allow to sign and verify public key with different signing schemes", async () => {
+it("should allow to sign and verify public key with a different key", async () => {
   // Given
   const pk1 = signatures.genKeyPair();
   const pk2 = signatures.genKeyPair();
