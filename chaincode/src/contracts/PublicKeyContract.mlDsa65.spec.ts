@@ -133,6 +133,15 @@ async function registerUserDto(userAlias: UserAlias, key: KeyPair): Promise<Regi
     .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
 }
 
+/** WhoAmI as a multisig, with one vote per key, in order. */
+async function multisigWhoAmIDto(multisigAlias: UserAlias, ...votes: KeyPair[]): Promise<SubmitCallDTO> {
+  const dto = (await createValidSubmitDTO(SubmitCallDTO, {}))
+    .withOperation("asset-channel_basic-asset_TestContract:WhoAmI")
+    .withSigner(multisigAlias);
+  dto.dtoExpiresAt = Date.now() + 60_000;
+  return votes.reduce((signed, key) => signed.signed(key.privateKey), dto);
+}
+
 /** Writes a user profile at an address directly into state, bypassing the contract. */
 async function putUserProfile(state: Record<string, string>, address: string, userAlias: UserAlias) {
   const profile = await createValidChainObject(UserProfile, {
@@ -549,15 +558,6 @@ describe("multisig member migrates to ML-DSA-65", () => {
 
   const multisigAlias = asValidUserAlias(`client|multisig-${randomUUID()}`);
 
-  /** WhoAmI as the 2-of-2 multisig, with one vote per key, in order. */
-  async function multisigWhoAmIDto(...votes: KeyPair[]): Promise<SubmitCallDTO> {
-    const dto = (await createValidSubmitDTO(SubmitCallDTO, {}))
-      .withOperation("asset-channel_basic-asset_TestContract:WhoAmI")
-      .withSigner(multisigAlias);
-    dto.dtoExpiresAt = Date.now() + 60_000;
-    return votes.reduce((signed, key) => signed.signed(key.privateKey), dto);
-  }
-
   it("should register a 2-of-2 multisig of two secp256k1 users", async () => {
     // Given
     await chaincode.invoke(
@@ -584,7 +584,10 @@ describe("multisig member migrates to ML-DSA-65", () => {
     // Then
     expect(response).toEqual(transactionSuccess(multisigAlias));
     expect(
-      await chaincode.invoke("TestContract:WhoAmI", await multisigWhoAmIDto(memberSecpKey, otherMemberKey))
+      await chaincode.invoke(
+        "TestContract:WhoAmI",
+        await multisigWhoAmIDto(multisigAlias, memberSecpKey, otherMemberKey)
+      )
     ).toEqual(transactionSuccess(multisigAlias));
   });
 
@@ -606,7 +609,7 @@ describe("multisig member migrates to ML-DSA-65", () => {
 
   it("should accept the ML-DSA-65 vote together with the secp256k1 vote", async () => {
     // Given
-    const dto = await multisigWhoAmIDto(memberMlDsaKey, otherMemberKey);
+    const dto = await multisigWhoAmIDto(multisigAlias, memberMlDsaKey, otherMemberKey);
 
     // When
     const response = await chaincode.invoke("TestContract:WhoAmI", dto);
@@ -617,7 +620,7 @@ describe("multisig member migrates to ML-DSA-65", () => {
 
   it("should count a single ML-DSA-65 vote as one signature", async () => {
     // Given
-    const dto = await multisigWhoAmIDto(memberMlDsaKey);
+    const dto = await multisigWhoAmIDto(multisigAlias, memberMlDsaKey);
 
     // When
     const response = await chaincode.invoke("TestContract:WhoAmI", dto);
@@ -628,7 +631,7 @@ describe("multisig member migrates to ML-DSA-65", () => {
 
   it("should reject the retired secp256k1 vote", async () => {
     // Given
-    const dto = await multisigWhoAmIDto(memberSecpKey, otherMemberKey);
+    const dto = await multisigWhoAmIDto(multisigAlias, memberSecpKey, otherMemberKey);
 
     // When
     const response = await chaincode.invoke("TestContract:WhoAmI", dto);
@@ -640,7 +643,7 @@ describe("multisig member migrates to ML-DSA-65", () => {
   it("should reject an ML-DSA-65 vote by a key outside the roster", async () => {
     // Given
     const outsiderKey = signatures.mlDsa65.genKeyPair();
-    const dto = await multisigWhoAmIDto(outsiderKey, otherMemberKey);
+    const dto = await multisigWhoAmIDto(multisigAlias, outsiderKey, otherMemberKey);
 
     // When
     const response = await chaincode.invoke("TestContract:WhoAmI", dto);
@@ -651,12 +654,88 @@ describe("multisig member migrates to ML-DSA-65", () => {
 
   it("should reject the same ML-DSA-65 vote twice", async () => {
     // Given
-    const dto = await multisigWhoAmIDto(memberMlDsaKey, memberMlDsaKey);
+    const dto = await multisigWhoAmIDto(multisigAlias, memberMlDsaKey, memberMlDsaKey);
 
     // When
     const response = await chaincode.invoke("TestContract:WhoAmI", dto);
 
     // Then
     expect(response).toEqual(transactionErrorMessageContains("Duplicate signer"));
+  });
+});
+
+describe("multisig of eth| users, one migrates to ML-DSA-65", () => {
+  const chaincode = new TestChaincode([PublicKeyContract, TestContract]);
+
+  // eth| members don't need registration: the alias comes from the secp256k1 key
+  const ethMemberKey = signatures.genKeyPair();
+  const ethMemberAlias = asValidUserAlias(`eth|${signatures.getEthAddress(ethMemberKey.publicKey)}`);
+
+  const migratingMemberSecpKey = signatures.genKeyPair();
+  const migratingMemberAlias = asValidUserAlias(
+    `eth|${signatures.getEthAddress(migratingMemberSecpKey.publicKey)}`
+  );
+  const migratingMemberMlDsaKey = signatures.mlDsa65.genKeyPair();
+
+  const multisigAlias = asValidUserAlias(`client|multisig-${randomUUID()}`);
+
+  it("should register a 2-of-2 multisig of two eth| users", async () => {
+    // Given
+    const dto = (
+      await createValidSubmitDTO(RegisterUserDto, {
+        user: multisigAlias,
+        signers: [ethMemberAlias, migratingMemberAlias],
+        signatureQuorum: 2
+      })
+    )
+      .withOperation("asset-channel_basic-asset_PublicKeyContract:RegisterUser")
+      .signed(process.env.DEV_ADMIN_PRIVATE_KEY as string);
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:RegisterUser", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess(multisigAlias));
+  });
+
+  it("should rotate one eth| member to the ML-DSA-65 key", async () => {
+    // Given
+    const dto = await updatePublicKeyDto({
+      userAlias: migratingMemberAlias,
+      newPublicKey: migratingMemberMlDsaKey.publicKey,
+      proofKey: migratingMemberMlDsaKey,
+      currentKey: migratingMemberSecpKey
+    });
+
+    // When
+    const response = await chaincode.invoke("PublicKeyContract:UpdatePublicKey", dto);
+
+    // Then
+    expect(response).toEqual(transactionSuccess());
+  });
+
+  it("should accept the eth| secp256k1 vote and the ML-DSA-65 vote, in either order", async () => {
+    // Given
+    const secpFirst = await multisigWhoAmIDto(multisigAlias, ethMemberKey, migratingMemberMlDsaKey);
+    const mlDsaFirst = await multisigWhoAmIDto(multisigAlias, migratingMemberMlDsaKey, ethMemberKey);
+
+    // When
+    const secpFirstResponse = await chaincode.invoke("TestContract:WhoAmI", secpFirst);
+    const mlDsaFirstResponse = await chaincode.invoke("TestContract:WhoAmI", mlDsaFirst);
+
+    // Then
+    expect(secpFirstResponse).toEqual(transactionSuccess(multisigAlias));
+    expect(mlDsaFirstResponse).toEqual(transactionSuccess(multisigAlias));
+  });
+
+  it("should reject the retired secp256k1 vote of the migrated eth| member", async () => {
+    // Given
+    const dto = await multisigWhoAmIDto(multisigAlias, ethMemberKey, migratingMemberSecpKey);
+
+    // When
+    const response = await chaincode.invoke("TestContract:WhoAmI", dto);
+
+    // Then
+    expect(response).toEqual(transactionErrorKey("RETIRED_PUBLIC_KEY"));
   });
 });
