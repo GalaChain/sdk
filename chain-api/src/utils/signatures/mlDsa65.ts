@@ -26,15 +26,16 @@ import { getPayloadToSign } from "./getPayloadToSign";
  * fixed by FIPS 204 and never overlaps with secp256k1. Keys and signatures are
  * base64 on output; hex (optionally 0x-prefixed) is also accepted on input.
  *
- * Signing covers the raw `getPayloadToSign` bytes (pure ML-DSA, no pre-hash), with
- * the fixed FIPS 204 context string "GalaChain". Network separation comes from the
- * `domainName` field inside the payload, as for secp256k1.
+ * Signing covers the raw `getPayloadToSign` bytes (pure ML-DSA, no pre-hash), with the
+ * signing domain (`domainName`, e.g. "GalaChain" on mainnet) as the FIPS 204 context
+ * string. A payload without `domainName` can't be signed or verified. The chain requires
+ * `domainName` to be its own signing domain, so a signature made for another network
+ * fails verification.
  */
 
 export const ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
 export const ML_DSA_65_SECRET_KEY_BYTES = 4032;
 export const ML_DSA_65_SIGNATURE_BYTES = 3309;
-export const ML_DSA_65_CONTEXT = "GalaChain";
 
 // Loaded on first use, not at import time: the package is ESM-only, so loading it
 // eagerly would break Jest suites of every @gala-chain/api consumer, including
@@ -44,8 +45,12 @@ function mlDsa(): typeof MlDsa65 {
   return require("@noble/post-quantum/ml-dsa.js").ml_dsa65;
 }
 
-function context(): Uint8Array {
-  return new Uint8Array(Buffer.from(ML_DSA_65_CONTEXT, "utf8"));
+/** The FIPS 204 context: the signing domain of the payload, if it has one. */
+function context(obj: object): Uint8Array | undefined {
+  const domainName = (obj as { domainName?: unknown }).domainName;
+  return typeof domainName === "string" && domainName.length > 0
+    ? new Uint8Array(Buffer.from(domainName, "utf8"))
+    : undefined;
 }
 
 function decode(input: string, expectedBytes: number): Uint8Array | undefined {
@@ -121,20 +126,25 @@ function getAddress(publicKey: string): string {
 
 function getSignature(obj: object, secretKey: string): string {
   const sk = decodeOrThrow(secretKey, ML_DSA_65_SECRET_KEY_BYTES, "secret key");
+  const ctx = context(obj);
+  if (ctx === undefined) {
+    throw new ValidationFailedError("ML-DSA-65 signing requires domainName");
+  }
   const message = new Uint8Array(getPayloadToSign(obj));
-  const signature = mlDsa().sign(message, sk, { context: context() });
+  const signature = mlDsa().sign(message, sk, { context: ctx });
   return Buffer.from(signature).toString("base64");
 }
 
-function isValid(signature: string, obj: object | string, publicKey: string): boolean {
+function isValid(signature: string, obj: object, publicKey: string): boolean {
   try {
     const sig = decode(signature, ML_DSA_65_SIGNATURE_BYTES);
     const pk = decode(publicKey, ML_DSA_65_PUBLIC_KEY_BYTES);
-    if (sig === undefined || pk === undefined) {
+    const ctx = context(obj);
+    if (sig === undefined || pk === undefined || ctx === undefined) {
       return false;
     }
-    const message = new Uint8Array(typeof obj === "string" ? Buffer.from(obj) : getPayloadToSign(obj));
-    return mlDsa().verify(sig, message, pk, { context: context() });
+    const message = new Uint8Array(getPayloadToSign(obj));
+    return mlDsa().verify(sig, message, pk, { context: ctx });
   } catch (e) {
     return false;
   }

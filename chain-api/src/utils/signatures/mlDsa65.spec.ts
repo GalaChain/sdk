@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { instanceToInstance } from "class-transformer";
 
 import { normalizePublicKey } from "../../types/PublicKey";
 import { ChainCallDTO } from "../../types/dtos";
@@ -114,13 +115,31 @@ describe("signing DTOs", () => {
     expect(dto.isSignatureValid(publicKey)).toBe(false);
   });
 
-  it("rejects a signature made without the GalaChain context", () => {
+  it("uses the signing domain as the FIPS 204 context", () => {
+    // Given
     const dto = unsignedDto(address);
     const message = new Uint8Array(getPayloadToSign(dto));
-    const noContext = ml_dsa65.sign(message, new Uint8Array(Buffer.from(privateKey, "base64")));
-    dto.signature = Buffer.from(noContext).toString("base64");
+    const sk = new Uint8Array(Buffer.from(privateKey, "base64"));
+    const sign = (context?: string) =>
+      Buffer.from(
+        ml_dsa65.sign(message, sk, context ? { context: new Uint8Array(Buffer.from(context)) } : undefined)
+      ).toString("base64");
 
-    expect(dto.isSignatureValid(publicKey)).toBe(false);
+    // When & Then
+    expect(mlDsa65.isValid(sign("GalaChainDev"), dto, publicKey)).toBe(true);
+    expect(mlDsa65.isValid(sign("GalaChain"), dto, publicKey)).toBe(false);
+    expect(mlDsa65.isValid(sign(), dto, publicKey)).toBe(false);
+  });
+
+  it("requires domainName to sign and to verify", () => {
+    // Given
+    const signed = unsignedDto(address).signed(privateKey);
+    const noDomain = instanceToInstance(signed);
+    delete noDomain.domainName;
+
+    // When & Then
+    expect(() => mlDsa65.getSignature(noDomain, privateKey)).toThrow("requires domainName");
+    expect(mlDsa65.isValid(signed.signature!, noDomain, publicKey)).toBe(false);
   });
 
   it("rejects a signature by a different ML-DSA-65 key", () => {
